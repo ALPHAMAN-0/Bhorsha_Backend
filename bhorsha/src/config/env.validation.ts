@@ -23,6 +23,10 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('DB_NAME is required');
   }
 
+  if (config.DB_SSL && config.DB_SSL !== 'true' && config.DB_SSL !== 'false') {
+    errors.push('DB_SSL must be true or false');
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }

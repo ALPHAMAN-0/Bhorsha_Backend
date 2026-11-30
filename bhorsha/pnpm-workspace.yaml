@@ -1,3 +1,5 @@
 allowBuilds:
-  '@scarf/scarf': set this to true or false
-  bcrypt: set this to true or false
+  # Usage telemetry pulled in by Swagger UI; the app doesn't need it.
+  '@scarf/scarf': false
+  # Native password hashing: its install step picks or builds the binary for the platform.
+  bcrypt: true

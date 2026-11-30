@@ -1,0 +1,52 @@
+# Render Blueprint: the Bhorsha API as a free web service.
+# The database is not here. It runs on Neon (free Postgres); see bhorsha/doc/DEPLOY.md.
+#
+# Render dashboard -> New -> Blueprint -> pick this repo. Render asks for every
+# value marked `sync: false` (the Neon connection details).
+services:
+  - type: web
+    name: bhorsha-api
+    runtime: node
+    plan: free
+    region: singapore # closest Render region to Dhaka; create the Neon project in Singapore too
+    rootDir: bhorsha
+    # --prod=false: NODE_ENV=production would otherwise skip devDependencies, and the
+    # Nest CLI and TypeScript that `build` needs are devDependencies.
+    # pnpm is pinned through npx so the build doesn't depend on Render's own pnpm.
+    buildCommand: npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build
+    startCommand: node dist/main
+    healthCheckPath: /api/v1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Neon connection, from the Neon dashboard -> Connect (use the direct host, not "-pooler")
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: DB_LOGGING
+        value: "false"
+      # Render generates a long random secret once, on the first deploy.
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: ALLOW_X_USER_ID
+        value: "false"
+      # The design value is 12. Raise it (e.g. 600) for Swagger demos.
+      - key: RIDER_REQUEST_TTL_SECONDS
+        value: "12"

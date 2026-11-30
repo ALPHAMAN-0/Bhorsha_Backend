@@ -83,6 +83,7 @@ docker compose down -v
 | `DB_HOST`, `DB_PORT` | `localhost`, `5433` | Where the API finds the database. **Required** |
 | `DB_USER`, `DB_PASSWORD`, `DB_NAME` | `bhorsha`, `bhorsha123`, `bhorsha` | The API's database login. `DB_USER` and `DB_NAME` are **required** |
 | `DB_POOL_MAX`, `DB_LOGGING` | `10`, `false` | Connection pool size; `true` logs every SQL query |
+| `DB_SSL` | `false` | `true` connects to the database over SSL. Hosted Postgres such as Neon needs it ([free hosting](doc/DEPLOY.md)) |
 | `DATABASE_URL` | `postgresql://…@localhost:5433/bhorsha` | The same connection as one URL, for DBeaver or TablePlus. The API doesn't read it |
 | `NODE_ENV` | `development` | `production` turns the `x-user-id` fallback off for good |
 | `JWT_ACCESS_SECRET` | placeholder | Signs login tokens. **Required**; use your own random value |
@@ -347,6 +348,10 @@ Two things about route order matter:
 5. **Transactions.** Use a `QueryRunner` or `dataSource.transaction()`, and take locks in the order of [databaseSQL.md §9](doc/databaseSQL.md#9-transactions-the-api-must-run).
 6. **Wire it.** Register the entity with `TypeOrmModule.forFeature()` in your module, and the module in `app.module.ts`. Entity columns must match the real table in databaseSQL.md, because `synchronize` is off.
 7. **Test.** Put a `*.spec.ts` next to the service, add an `it` for the endpoint to `test/all-endpoints.e2e-spec.ts`, and run `pnpm test`, `pnpm test:endpoints`, `pnpm lint` and `pnpm build` before you push.
+
+## Free hosting
+
+The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](doc/DEPLOY.md) has the steps. `render.yaml` at the repo root sets up Render, and `scripts/load-hosted-db.sh` loads the tables and demo data into Neon.
 
 ## Scripts and tests
 

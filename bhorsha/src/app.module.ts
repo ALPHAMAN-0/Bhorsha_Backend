@@ -35,6 +35,8 @@ import { TrustModule } from './modules/trust/trust.module.js';
         synchronize: false, // the Docker image already creates the tables
         parseInt8: true,
         logging: config.get('DB_LOGGING') === 'true',
+        // Hosted Postgres (Neon) only accepts SSL; the local Docker database has none.
+        ssl: config.get('DB_SSL') === 'true',
         extra: { max: Number(config.get('DB_POOL_MAX', 10)) },
       }),
     }),
