@@ -1,10 +1,11 @@
-import { Module } from '@nestjs/common';
+import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { LoggerMiddleware } from './common/middleware/logger.middleware.js';
 import { validateEnv } from './config/env.validation.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { FleetModule } from './modules/fleet/fleet.module.js';
@@ -61,4 +62,8 @@ import { TrustModule } from './modules/trust/trust.module.js';
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(LoggerMiddleware).forRoutes('{*splat}');
+  }
+}
