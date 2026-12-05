@@ -18,6 +18,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { CreateJoinRequestDto, JOIN_REQUEST_EXAMPLES } from './dto/create-join-request.dto.js';
 import { JoinRequestsService } from './join-requests.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 /** The rider's side of sharing: find a shared ride or route offer, ask to join, answer. */
 @ApiTags('Rider Domain')
@@ -44,6 +45,7 @@ export class JoinRequestsController {
     );
   }
 
+  @Audit('JOIN_REQUEST_CREATED', 'join_requests')
   @Post('join-requests')
   @ApiOperation({
     summary: "Ask to join a driver's shared ride or route offer (Rider)",
@@ -63,6 +65,7 @@ export class JoinRequestsController {
     return this.joinRequestsService.findMyJoinRequests(user);
   }
 
+  @Audit('JOIN_REQUEST_ACCEPTED', 'join_requests')
   @Post('join-requests/:id/accept')
   @ApiOperation({
     summary: "Accept a join request (driver) or an invite (rider): the seat transaction",
@@ -72,6 +75,7 @@ export class JoinRequestsController {
     return this.joinRequestsService.respondJoinRequest(id, user, true);
   }
 
+  @Audit('JOIN_REQUEST_DECLINED', 'join_requests')
   @Post('join-requests/:id/decline')
   @ApiOperation({ summary: 'Decline a join request (driver) or an invite (rider)' })
   @ApiHeader({ name: 'x-user-id', description: 'Driver (for a request) or rider (for an invite)', required: false, example: '5' })

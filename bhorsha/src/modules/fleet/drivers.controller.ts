@@ -5,6 +5,7 @@ import { CurrentUserId } from '../../common/decorators/current-user-id.decorator
 import { DriversService } from './drivers.service.js';
 import { UpdateLocationDto } from './dto/update-location.dto.js';
 import { UpdateStatusDto } from './dto/update-status.dto.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiDriverDomain()
 @Controller('drivers')
@@ -18,6 +19,7 @@ export class DriversController {
   }
 
   @ApiOperation({ summary: 'Go online or offline' })
+  @Audit('DRIVER_STATUS_CHANGED', 'driver_profiles')
   @Patch('me/status')
   updateStatus(
     @CurrentUserId() userId: number,
@@ -27,6 +29,8 @@ export class DriversController {
   }
 
   @ApiOperation({ summary: 'Update my current location' })
+  // Not audited: drivers send their location every few seconds, and location
+  // history has its own 90-day limit (README NFR-08).
   @Put('me/location')
   updateLocation(
     @CurrentUserId() userId: number,

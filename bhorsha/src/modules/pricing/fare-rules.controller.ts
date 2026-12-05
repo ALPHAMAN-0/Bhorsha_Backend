@@ -8,6 +8,7 @@ import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { UpdateFareRuleDto } from './dto/update-fare-rule.dto.js';
 import { FareRulesService } from './fare-rules.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiTags('Fare rules')
 @Roles(Role.ADMIN)
@@ -22,6 +23,7 @@ export class FareRulesController {
     return this.fareRules.list(query);
   }
 
+  @Audit('FARE_RULE_UPDATED', 'fare_rules')
   @Patch(':id')
   @ApiOperation({
     summary: 'Change a fare rule (Admin)',

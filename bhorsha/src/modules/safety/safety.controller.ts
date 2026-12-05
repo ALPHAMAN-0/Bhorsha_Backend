@@ -5,6 +5,7 @@ import type { AuthUser } from '../../common/guards/auth-user.js';
 import { RidesService } from '../trips/rides.service.js';
 import { SOS_EXAMPLES, SosLocationDto, TriggerSosDto } from './dto/trigger-sos.dto.js';
 import { SafetyService } from './safety.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 /** SOS alerts. For an alert about a ride, trips checks that the sender is on it. */
 @ApiTags('Rider Domain')
@@ -15,6 +16,7 @@ export class SafetyController {
     private readonly safetyService: SafetyService,
   ) {}
 
+  @Audit('SOS_SENT', 'rides')
   @Post('rides/:id/sos')
   @ApiOperation({
     summary: 'Send an SOS for a ride you are on (emailed to the safety inbox)',
@@ -32,6 +34,7 @@ export class SafetyController {
     return this.safetyService.triggerSos(user.id, ride, dto.lat, dto.lng);
   }
 
+  @Audit('SOS_SENT', 'users')
   @Post('sos')
   @ApiOperation({
     summary: 'Send an SOS, with or without a ride (emailed to the safety inbox)',

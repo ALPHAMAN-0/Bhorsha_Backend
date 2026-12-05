@@ -8,6 +8,7 @@ import { Role } from './entities/user.entity.js';
 import { DriverVerificationService } from './driver-verification.service.js';
 import { ListDriversQueryDto } from './dto/list-drivers-query.dto.js';
 import { VerifyDriverDto } from './dto/verify-driver.dto.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 /**
  * Admin side of /drivers. The driver's own routes (/drivers/me...) live in
@@ -27,6 +28,7 @@ export class DriverVerificationController {
   }
 
   @Roles(Role.ADMIN)
+  @Audit('DRIVER_VERIFICATION_DECIDED', 'driver_profiles')
   @Patch(':id/verify')
   @ApiOperation({
     summary: 'Approve or reject a driver (Admin)',

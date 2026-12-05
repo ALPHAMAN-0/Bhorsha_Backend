@@ -4,6 +4,7 @@ import { ApiDriverDomain } from '../../common/decorators/api-driver-domain.decor
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
 import { CreateInviteDto } from './dto/create-invite.dto.js';
 import { RideInvitesService } from './ride-invites.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiDriverDomain()
 @Controller('rides')
@@ -11,6 +12,7 @@ export class RideInvitesController {
   constructor(private readonly rideInvitesService: RideInvitesService) {}
 
   @ApiOperation({ summary: 'Invite a waiting rider to my shared ride' })
+  @Audit('RIDE_INVITE_SENT', 'join_requests')
   @Post(':id/invites')
   invite(
     @CurrentUserId() userId: number,

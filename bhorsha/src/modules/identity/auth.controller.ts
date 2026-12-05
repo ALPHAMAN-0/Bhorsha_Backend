@@ -4,6 +4,7 @@ import { Public } from '../../common/decorators/public.decorator.js';
 import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { REGISTER_EXAMPLES, RegisterDto } from './dto/register.dto.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -11,6 +12,7 @@ export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Public()
+  @Audit('USER_REGISTERED', 'users')
   @Post('register')
   @ApiOperation({
     summary: 'Register a rider or a driver',
