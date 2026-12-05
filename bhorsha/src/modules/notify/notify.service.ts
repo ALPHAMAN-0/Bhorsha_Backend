@@ -7,6 +7,8 @@ export interface EmailDispatchOptions {
   html: string;
   text?: string;
   priority?: 'high' | 'normal';
+  /** The sender name the rider sees. SOS alerts keep the default. */
+  fromName?: string;
 }
 
 @Injectable()
@@ -66,7 +68,7 @@ export class NotifyService {
         } else if (step === 4 && code === '354') {
           step = 5;
           const body = [
-            `From: "Bhorsha Safety Desk" <${this.from}>`,
+            `From: "${opts.fromName ?? 'Bhorsha Safety Desk'}" <${this.from}>`,
             `To: <${opts.to}>`,
             `Subject: ${opts.subject}`,
             `X-Priority: ${opts.priority === 'high' ? '1 (Highest)' : '3 (Normal)'}`,

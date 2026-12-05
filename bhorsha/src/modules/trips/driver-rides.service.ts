@@ -16,6 +16,7 @@ import { runInTransaction } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
+import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
 
 const SEARCH_RADIUS_KM = 3;
@@ -212,6 +213,7 @@ export class DriverRidesService {
     private readonly driversService: DriversService,
     private readonly vehiclesService: VehiclesService,
     private readonly dataSource: DataSource,
+    private readonly tripReceiptService: TripReceiptService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -315,7 +317,7 @@ export class DriverRidesService {
   ): Promise<DropOff> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const dropOff = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockOwnRide(runner, rideId, userId);
       if (ride.status !== 'IN_PROGRESS') {
         throw new ConflictException('This ride is not in progress');
@@ -335,6 +337,10 @@ export class DriverRidesService {
         droppedAt: dropped.droppedAt,
       };
     });
+    // Sent after the commit, so a failed email can never undo the drop-off.
+    // Not awaited: the driver does not wait for the mail server.
+    void this.tripReceiptService.send(passengerId);
+    return dropOff;
   }
 
   private async lockRide(
