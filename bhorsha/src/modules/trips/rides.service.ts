@@ -36,6 +36,21 @@ INSERT INTO ride_passengers (ride_id, rider_id, join_request_id, seats,
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
 RETURNING *`;
 
+/**
+ * A ride's seats with what co-riders may see of each rider (FR-SH-8): the first
+ * name and the average stars they were given. Never the phone number.
+ */
+const PASSENGERS_SQL = `
+SELECT p.*,
+       split_part(btrim(u.full_name), ' ', 1) AS rider_first_name,
+       (SELECT round(avg(rt.stars), 1)::float8
+          FROM ratings rt
+         WHERE rt.to_user_id = p.rider_id) AS rider_rating
+  FROM ride_passengers p
+  JOIN users u ON u.id = p.rider_id
+ WHERE p.ride_id = ANY($1)
+ ORDER BY p.id`;
+
 /** The rider's one live seat, if any (uq_ride_passengers_one_live_seat_per_rider). */
 const FIND_LIVE_SEAT_SQL = `
 SELECT p.id, p.ride_id AS "rideId", p.join_request_id AS "joinRequestId", r.status AS "rideStatus"
@@ -144,7 +159,7 @@ export class RidesService {
         seatsTotal,
         seatsFree,
       ]))!;
-      const seat = await this.insertSeat(tx, {
+      await this.insertSeat(tx, {
         rideId: ride.id,
         riderId: user.id,
         joinRequestId: null,
@@ -158,7 +173,7 @@ export class RidesService {
         ceilingPaisa: price.ceilingPaisa,
         pricingSnapshot: snapshot,
       });
-      return toRideView(ride, [seat], user);
+      return this.loadRide(tx, ride.id, user);
     });
   }
 
@@ -390,10 +405,7 @@ export class RidesService {
     if (rideIds.length === 0) {
       return [];
     }
-    return this.dataSource.query(
-      'SELECT * FROM ride_passengers WHERE ride_id = ANY($1) ORDER BY id',
-      [rideIds],
-    );
+    return this.dataSource.query(PASSENGERS_SQL, [rideIds]);
   }
 
   private async withPassengers(rides: RideRow[], user: AuthUser): Promise<RideView[]> {
@@ -403,10 +415,7 @@ export class RidesService {
 
   private async loadRide(tx: Tx, id: number, user: AuthUser): Promise<RideView> {
     const ride = (await tx.one<RideRow>('SELECT * FROM rides WHERE id = $1', [id]))!;
-    const passengers = await tx.rows<PassengerRow>(
-      'SELECT * FROM ride_passengers WHERE ride_id = $1 ORDER BY id',
-      [id],
-    );
+    const passengers = await tx.rows<PassengerRow>(PASSENGERS_SQL, [[id]]);
     return toRideView(ride, passengers, user);
   }
 }

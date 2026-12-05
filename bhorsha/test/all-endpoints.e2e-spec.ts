@@ -706,6 +706,13 @@ describe('All 55 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(201, 'post', '/ratings', riderB, { ride_id: sharedRideId, ratee_id: riderC.id, score: 4 });
       const lastOff = await expectCall(200, 'post', `/rides/${sharedRideId}/passengers/${seatC.id}/dropoff`, driver);
       expect(lastOff.data).toMatchObject({ rideStatus: 'COMPLETED', seatsFree: 2 });
+
+      // FR-SH-8: a co-rider sees the other rider's first name and rating, never the phone or stops.
+      const coRider = (await expectCall(200, 'get', `/rides/${sharedRideId}`, riderB)).data.passengers.find((p: Body) => p.rider_id === riderC.id);
+      expect(coRider).toMatchObject({ rider_first_name: 'E2E', rider_rating: 4 });
+      for (const hidden of ['phone', 'pickup', 'drop', 'fare_bdt', 'pickup_pin']) {
+        expect(coRider).not.toHaveProperty(hidden);
+      }
     });
   });
 

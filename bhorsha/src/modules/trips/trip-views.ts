@@ -47,6 +47,9 @@ export interface PassengerRow {
   dropped_at: Date | null;
   cancelled_at: Date | null;
   created_at: Date;
+  /** Read with the rider's user and ratings; missing on a seat straight from INSERT. */
+  rider_first_name?: string;
+  rider_rating?: number | null;
 }
 
 export interface Point {
@@ -59,6 +62,10 @@ export interface PassengerView {
   rider_id: number;
   status: string;
   seats: number;
+  /** What co-riders see of each other (FR-SH-8). Never the phone number. */
+  rider_first_name?: string;
+  /** The rider's average stars, 1 decimal; null until someone rates them. */
+  rider_rating?: number | null;
   join_request_id?: number | null;
   origin?: string | null;
   destination?: string | null;
@@ -122,9 +129,10 @@ export function tripMeters(distanceKm: number | undefined, from: Point, to: Poin
 export const point = (lat: string, lng: string): Point => ({ lat: Number(lat), lng: Number(lng) });
 
 /**
- * Everyone on the ride sees each seat's status. The seat's own rider, the
- * ride's driver and staff also see stops and fare; only the seat's rider sees
- * the pickup PIN.
+ * Everyone on the ride sees each seat's status and its rider's first name and
+ * rating (FR-SH-8). The seat's own rider, the ride's driver and staff also see
+ * stops and fare; only the seat's rider sees the pickup PIN. Phone numbers are
+ * never shown.
  */
 export function toPassengerView(
   p: PassengerRow,
@@ -137,6 +145,10 @@ export function toPassengerView(
     status: p.status,
     seats: p.seats,
   };
+  if (p.rider_first_name !== undefined) {
+    view.rider_first_name = p.rider_first_name;
+    view.rider_rating = p.rider_rating ?? null;
+  }
   const isOwner = viewer.id === p.rider_id;
   if (isOwner || viewer.id === ride.driver_id || isStaff(viewer)) {
     Object.assign(view, {

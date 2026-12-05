@@ -1,0 +1,89 @@
+import type { AuthUser } from '../../common/guards/auth-user.js';
+import { Role } from '../identity/entities/user.entity.js';
+import { type PassengerRow, toPassengerView } from './trip-views.js';
+
+const seatOfC: PassengerRow = {
+  id: 31,
+  ride_id: 8,
+  rider_id: 12,
+  join_request_id: 4,
+  seats: 1,
+  status: 'PICKED_UP',
+  pickup_lat: '23.780000',
+  pickup_lng: '90.410000',
+  drop_lat: '23.750000',
+  drop_lng: '90.390000',
+  distance_m: 4250,
+  locked_fare_paisa: 9000,
+  ceiling_paisa: 12000,
+  pricing_snapshot: { destinationLabel: 'Dhanmondi 27' },
+  pickup_pin: '4821',
+  arrived_at: null,
+  picked_up_at: null,
+  dropped_at: null,
+  cancelled_at: null,
+  created_at: new Date('2026-12-05T06:00:00Z'),
+  rider_first_name: 'Nusrat',
+  rider_rating: 4.5,
+};
+
+const ride = { driver_id: 20 };
+const rider = (id: number): AuthUser => ({
+  id,
+  role: Role.RIDER,
+  suspendedUntil: null,
+});
+
+describe('toPassengerView', () => {
+  it('shows a co-rider only the first name and rating', () => {
+    const view = toPassengerView(seatOfC, ride, rider(11));
+
+    expect(view).toEqual({
+      id: 31,
+      rider_id: 12,
+      status: 'PICKED_UP',
+      seats: 1,
+      rider_first_name: 'Nusrat',
+      rider_rating: 4.5,
+    });
+  });
+
+  it('never shows a phone number, even if the row has one', () => {
+    const row = { ...seatOfC, phone: '+8801711111111' } as PassengerRow;
+
+    expect(toPassengerView(row, ride, rider(12))).not.toHaveProperty('phone');
+    expect(toPassengerView(row, ride, rider(20))).not.toHaveProperty('phone');
+  });
+
+  it('shows the rider their own name and rating with the stops, fare and PIN', () => {
+    const view = toPassengerView(seatOfC, ride, rider(12));
+
+    expect(view).toMatchObject({
+      rider_first_name: 'Nusrat',
+      rider_rating: 4.5,
+      destination: 'Dhanmondi 27',
+      fare_bdt: 90,
+      pickup_pin: '4821',
+    });
+  });
+
+  it('shows a null rating for a rider nobody has rated yet', () => {
+    const view = toPassengerView(
+      { ...seatOfC, rider_rating: null },
+      ride,
+      rider(11),
+    );
+
+    expect(view.rider_rating).toBeNull();
+  });
+
+  it('adds no rider details when the row has none', () => {
+    const { rider_first_name, rider_rating, ...bare } = seatOfC;
+
+    const view = toPassengerView(bare, ride, rider(11));
+
+    expect(view).not.toHaveProperty('rider_first_name');
+    expect(view).not.toHaveProperty('rider_rating');
+    expect([rider_first_name, rider_rating]).toEqual(['Nusrat', 4.5]);
+  });
+});
