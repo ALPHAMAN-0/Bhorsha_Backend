@@ -72,4 +72,19 @@ export class DriverRidesController {
   ) {
     return this.driverRidesService.dropoff(userId, rideId, passengerId);
   }
+
+  @ApiOperation({
+    summary:
+      'Mark a rider who did not come as a no-show (after 5 minutes at the pickup)',
+  })
+  @Audit('PASSENGER_NO_SHOW', 'ride_passengers')
+  @Post(':id/passengers/:pid/no-show')
+  @HttpCode(HttpStatus.OK)
+  noShow(
+    @CurrentUserId() userId: number,
+    @Param('id', ParseIntPipe) rideId: number,
+    @Param('pid', ParseIntPipe) passengerId: number,
+  ) {
+    return this.driverRidesService.noShow(userId, rideId, passengerId);
+  }
 }

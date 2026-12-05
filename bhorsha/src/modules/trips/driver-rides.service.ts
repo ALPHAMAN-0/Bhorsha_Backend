@@ -23,6 +23,8 @@ const SEARCH_RADIUS_KM = 3;
 const OPEN_REQUEST_WINDOW = '10 minutes';
 const MAX_RESULTS = 20;
 const ACTIVE_RIDE_INDEX = 'uq_rides_one_active_per_driver';
+/** How long the driver waits at a pickup before a missing rider is a no-show (README §12). */
+const NO_SHOW_WAIT = '5 minutes';
 
 const OPEN_RIDES_SQL = `
 SELECT r.id AS "rideId",
@@ -124,6 +126,35 @@ UPDATE rides
  WHERE id = $1 AND status = 'IN_PROGRESS' AND version = $2
 RETURNING status AS "rideStatus", seats_free AS "seatsFree"`;
 
+const LOCK_WAITING_PASSENGER_SQL = `
+SELECT id, status, seats,
+       arrived_at IS NOT NULL AS "hasArrived",
+       GREATEST(0, ceil(extract(epoch FROM arrived_at + $3::interval - now())))::int AS "waitLeftSeconds"
+  FROM ride_passengers
+ WHERE id = $1 AND ride_id = $2
+   FOR UPDATE`;
+
+const MARK_NO_SHOW_SQL = `
+UPDATE ride_passengers
+   SET status = 'NO_SHOW', cancelled_at = now()
+ WHERE id = $1 AND status = 'CONFIRMED'
+RETURNING id AS "passengerId", status AS "passengerStatus", cancelled_at AS "noShowAt"`;
+
+const FREE_SEATS_SQL = `
+UPDATE rides
+   SET seats_free = CASE WHEN is_shared THEN seats_free + $2 ELSE seats_free END
+ WHERE id = $1
+RETURNING seats_free AS "seatsFree"`;
+
+const COMPLETE_RIDE_SQL = `
+UPDATE rides SET status = 'COMPLETED', completed_at = now() WHERE id = $1`;
+
+// ride_cancel_reason has no NO_SHOW value; the seat itself says NO_SHOW.
+const CANCEL_AFTER_NO_SHOW_SQL = `
+UPDATE rides
+   SET status = 'CANCELLED', cancel_reason = 'RIDER_CANCELLED', cancelled_at = now()
+ WHERE id = $1`;
+
 interface OpenRideRow {
   rideId: number;
   vehicleType: string;
@@ -192,9 +223,27 @@ interface DroppedPassenger {
   droppedAt: Date;
 }
 
-interface RideAfterDropOff {
+interface RideAfterSeatClosed {
   rideStatus: string;
   seatsFree: number;
+}
+
+interface WaitingPassenger {
+  id: number;
+  status: string;
+  seats: number;
+  hasArrived: boolean;
+  /** Seconds the driver must still wait; null before arriving. */
+  waitLeftSeconds: number | null;
+}
+
+export interface NoShow {
+  rideId: number;
+  rideStatus: string;
+  seatsFree: number;
+  passengerId: number;
+  passengerStatus: string;
+  noShowAt: Date;
 }
 
 export interface DropOff {
@@ -343,6 +392,38 @@ export class DriverRidesService {
     return dropOff;
   }
 
+  /**
+   * The rider did not come. After the driver has waited NO_SHOW_WAIT at their
+   * pickup, the seat closes as NO_SHOW and is freed (README §12). If nobody is
+   * left on the ride, it ends: completed when someone was already dropped off,
+   * otherwise cancelled.
+   */
+  async noShow(
+    userId: number,
+    rideId: number,
+    passengerId: number,
+  ): Promise<NoShow> {
+    await this.driversService.findMe(userId);
+
+    return runInTransaction(this.dataSource, async (runner) => {
+      const ride = await this.lockRideForPickup(runner, rideId, userId);
+      const passenger = await this.checkWaitedLongEnough(
+        runner,
+        rideId,
+        passengerId,
+      );
+      const marked: QueryResult<
+        Omit<NoShow, 'rideId' | 'rideStatus' | 'seatsFree'>
+      > = await runner.query(MARK_NO_SHOW_SQL, [passengerId], true);
+      const rideAfter = await this.closeSeatAfterNoShow(
+        runner,
+        ride,
+        passenger.seats,
+      );
+      return { rideId, ...rideAfter, ...marked.records[0] };
+    });
+  }
+
   private async lockRide(
     runner: QueryRunner,
     rideId: number,
@@ -418,6 +499,63 @@ export class DriverRidesService {
     if (!passenger.pinMatches) {
       throw new BadRequestException('Wrong PIN');
     }
+  }
+
+  private async checkWaitedLongEnough(
+    runner: QueryRunner,
+    rideId: number,
+    passengerId: number,
+  ): Promise<WaitingPassenger> {
+    const rows: WaitingPassenger[] = await runner.query(
+      LOCK_WAITING_PASSENGER_SQL,
+      [passengerId, rideId, NO_SHOW_WAIT],
+    );
+    const passenger = rows[0];
+    if (!passenger) {
+      throw new NotFoundException(
+        `Passenger ${passengerId} is not on ride ${rideId}`,
+      );
+    }
+    if (passenger.status !== 'CONFIRMED') {
+      throw new ConflictException('This passenger is not waiting for a pickup');
+    }
+    if (!passenger.hasArrived) {
+      throw new ConflictException('Arrive at the pickup first');
+    }
+    if (passenger.waitLeftSeconds !== null && passenger.waitLeftSeconds > 0) {
+      throw new ConflictException(
+        `Wait ${passenger.waitLeftSeconds} more seconds before marking a no-show`,
+      );
+    }
+    return passenger;
+  }
+
+  /** Frees the seat; if nobody is left to pick up or drop off, the ride ends. */
+  private async closeSeatAfterNoShow(
+    runner: QueryRunner,
+    ride: LockedRide,
+    seats: number,
+  ): Promise<RideAfterSeatClosed> {
+    const freed: QueryResult<{ seatsFree: number }> = await runner.query(
+      FREE_SEATS_SQL,
+      [ride.id, seats],
+      true,
+    );
+    const seatsFree = freed.records[0].seatsFree;
+    const rows: { live: number }[] = await runner.query(
+      COUNT_LIVE_PASSENGERS_SQL,
+      [ride.id],
+    );
+    if (rows[0].live > 0) {
+      return { rideStatus: ride.status, seatsFree };
+    }
+    // Someone on board means IN_PROGRESS; they have all been dropped off by now.
+    if (ride.status === 'IN_PROGRESS') {
+      await runner.query(COMPLETE_RIDE_SQL, [ride.id]);
+      return { rideStatus: 'COMPLETED', seatsFree };
+    }
+    await runner.query(CANCEL_AFTER_NO_SHOW_SQL, [ride.id]);
+    return { rideStatus: 'CANCELLED', seatsFree };
   }
 
   private async findVehicleFor(
@@ -502,13 +640,13 @@ export class DriverRidesService {
     runner: QueryRunner,
     ride: LockedRide,
     seats: number,
-  ): Promise<RideAfterDropOff> {
+  ): Promise<RideAfterSeatClosed> {
     const rows: { live: number }[] = await runner.query(
       COUNT_LIVE_PASSENGERS_SQL,
       [ride.id],
     );
     const isLastPassenger = rows[0].live === 0;
-    const result: QueryResult<RideAfterDropOff> = await runner.query(
+    const result: QueryResult<RideAfterSeatClosed> = await runner.query(
       FINISH_DROP_OFF_SQL,
       [ride.id, ride.version, seats, isLastPassenger],
       true,

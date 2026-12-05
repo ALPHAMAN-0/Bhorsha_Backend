@@ -213,7 +213,7 @@ The filter turns PostgreSQL errors 23505, 23503 and 23514 into these 409s by con
 
 ## Endpoints
 
-55 routes: the 54 of §26 plus `POST /sos`. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
+56 routes: the 54 of §26, `POST /sos`, and the no-show of §12. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
 
 ### Admin: Siam (`src/modules/identity`, `src/modules/pricing`)
 
@@ -248,6 +248,7 @@ The filter turns PostgreSQL errors 23505, 23503 and 23514 into these 409s by con
 | POST | `/rides/:id/arrive` | Assigned driver | Arrived at the next pickup |
 | POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN |
 | POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one |
+| POST | `/rides/:id/passengers/:pid/no-show` | Assigned driver | After 5 minutes at the pickup, close a missing rider's seat as NO_SHOW and free it |
 | POST | `/route-offers` | Driver | Publish a going-this-way route with free seats |
 | DELETE | `/route-offers/:id` | Owner driver | Withdraw an offer |
 | POST | `/rides/:id/invites` | Assigned driver | Invite a waiting rider going the same way (core feature) |
@@ -365,7 +366,7 @@ The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](do
 | `pnpm test` | Unit tests (`src/**/*.spec.ts`, Vitest); no database needed |
 | `pnpm test:cov` | Unit tests with coverage |
 | `pnpm test:e2e` | End-to-end tests (`test/*.e2e-spec.ts`); need the database running |
-| `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 55 endpoints, end to end. Needs the database and Mailpit |
+| `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 56 endpoints, end to end. Needs the database and Mailpit |
 | `pnpm test:concurrency` | Only the load test: 50 parallel requests for the last seat |
 
 The unit tests cover the guards (including the `x-user-id` fallback), the error filter and its PostgreSQL map, register and login, user management, driver verification and fare rules. `test/all-endpoints.e2e-spec.ts` logs in with real tokens and creates its own accounts; only the seed admin must exist. The concurrency test sends `x-user-id`, so run it with `ALLOW_X_USER_ID=true` in `.env`. The end-to-end tests add rows to the database on every run; [doc/API-TESTING.md](doc/API-TESTING.md) shows how to run them on a throwaway database.

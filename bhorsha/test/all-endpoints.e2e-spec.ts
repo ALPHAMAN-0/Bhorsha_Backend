@@ -2,12 +2,13 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
+import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 
 /**
- * Every one of the 55 endpoints, called the way a client calls them (real login
+ * Every one of the 56 endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
  * accounts -> driver setup -> a solo ride -> a shared ride -> support cases.
  * Each `it` is named after the endpoint it checks: its normal answer first, then
@@ -93,7 +94,7 @@ function expectedFare(rule: Body, distanceM: number) {
   return { solo: Math.min(solo, ceiling) / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
-describe('All 55 endpoints (e2e)', { timeout: 30_000 }, () => {
+describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
   // A random spot in central Dhaka, so earlier runs' rides and offers are not "nearby".
   const spot: Point = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
   const near = (dLat: number, dLng: number): Point => ({ lat: spot.lat + dLat, lng: spot.lng + dLng });
@@ -389,7 +390,7 @@ describe('All 55 endpoints (e2e)', { timeout: 30_000 }, () => {
   });
 
   // ------------------------------------------------------------------------------------------
-  describe('A solo ride from booking to rating (14 endpoints)', () => {
+  describe('A solo ride from booking to rating (15 endpoints)', () => {
     const pickup = near(0.001, 0.0005); // about 120 m from the driver
 
     it('GET /rides/quote: the documented fare formula, with the legal ceiling', async () => {
@@ -565,6 +566,32 @@ describe('All 55 endpoints (e2e)', { timeout: 30_000 }, () => {
       const byDriver = await expectCall(201, 'post', `/rides/${booked.data.id}/cancel`, driver);
       expect(byDriver.data).toMatchObject({ status: 'CANCELLED', cancel_reason: 'DRIVER_CANCELLED' });
       expect(byDriver.data.passengers.every((p: Body) => p.status === 'CANCELLED')).toBe(true);
+    });
+
+    it('POST /rides/:id/passengers/:pid/no-show: after 5 minutes at the pickup, the seat is freed', async () => {
+      const route = { origin_lat: pickup.lat, origin_lng: pickup.lng, dest_lat: farAway.lat, dest_lng: farAway.lng };
+      const booked = await expectCall(201, 'post', '/rides', riderB, route);
+      const rideId = booked.data.id;
+      const seat = booked.data.passengers[0];
+      const path = `/rides/${rideId}/passengers/${seat.id}/no-show`;
+      await expectCall(200, 'post', `/rides/${rideId}/accept`, driver);
+      await expectCall(409, 'post', path, driver); // not arrived yet
+      await expectCall(200, 'post', `/rides/${rideId}/arrive`, driver);
+      const tooSoon = await expectCall(409, 'post', path, driver);
+      expect(tooSoon.error.message).toMatch(/^Wait \d+ more seconds/);
+      await expectCall(403, 'post', path, otherDriver);
+      await expectCall(404, 'post', `/rides/${rideId}/passengers/999999/no-show`, driver);
+
+      // Only the test moves the clock: as if the driver had waited 6 minutes.
+      await app.get(DataSource).query(
+        `UPDATE ride_passengers SET arrived_at = now() - interval '6 minutes' WHERE id = $1`,
+        [seat.id],
+      );
+      const body = await expectCall(200, 'post', path, driver);
+      expect(body.data).toMatchObject({ rideId, rideStatus: 'CANCELLED', passengerId: seat.id, passengerStatus: 'NO_SHOW' });
+      await expectCall(409, 'post', path, driver); // already closed
+      const ride = await expectCall(200, 'get', `/rides/${rideId}`, riderB);
+      expect(ride.data).toMatchObject({ status: 'CANCELLED', cancel_reason: 'RIDER_CANCELLED' });
     });
   });
 
