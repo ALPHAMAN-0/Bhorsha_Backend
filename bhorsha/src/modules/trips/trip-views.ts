@@ -74,6 +74,8 @@ export interface PassengerView {
   distance_km?: number;
   fare_bdt?: number;
   ceiling_bdt?: number;
+  /** When the driver arrived at this pickup; the no-show wait counts from here. */
+  arrived_at?: Date | null;
   /** Only for the rider who owns the seat: they tell it to the driver at pickup. */
   pickup_pin?: string;
 }
@@ -160,6 +162,7 @@ export function toPassengerView(
       distance_km: p.distance_m / 1000,
       fare_bdt: paisaToTk(p.locked_fare_paisa),
       ceiling_bdt: paisaToTk(p.ceiling_paisa),
+      arrived_at: p.arrived_at,
     });
   }
   if (isOwner) {

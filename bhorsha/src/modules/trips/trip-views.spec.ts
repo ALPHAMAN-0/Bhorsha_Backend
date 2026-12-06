@@ -63,6 +63,7 @@ describe('toPassengerView', () => {
       rider_rating: 4.5,
       destination: 'Dhanmondi 27',
       fare_bdt: 90,
+      arrived_at: null,
       pickup_pin: '4821',
     });
   });
