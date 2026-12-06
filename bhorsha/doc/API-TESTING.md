@@ -36,11 +36,12 @@ docker rm -f bhorsha-db-test        # delete it when you're done
 
 ### Before you start
 
-1. Add these two lines to `.env` and restart the API. Join requests otherwise expire after 12 seconds, and tokens after 15 minutes, which is too fast for clicking through Swagger:
+1. Add these three lines to `.env` and restart the API. Join requests otherwise expire after 12 seconds, tokens after 15 minutes, and a driver who sends no location for 2 minutes goes offline, which is too fast for clicking through Swagger:
 
    ```text
    RIDER_REQUEST_TTL_SECONDS=600
    JWT_ACCESS_TTL=2h
+   DRIVER_OFFLINE_AFTER_SECONDS=900
    ```
 
 2. `docker compose up -d`, then `pnpm start:dev`.

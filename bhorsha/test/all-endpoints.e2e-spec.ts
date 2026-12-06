@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -6,11 +7,14 @@ import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { AuditLogsService } from '../src/modules/audit/audit-logs.service.js';
+import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.service.js';
 
 /**
  * Every one of the 56 endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
- * accounts -> driver setup -> a solo ride -> a shared ride -> support cases.
+ * accounts -> driver setup -> a solo ride -> a shared ride -> support cases ->
+ * the driver heartbeat.
  * Each `it` is named after the endpoint it checks: its normal answer first, then
  * the main refusals (401, 403, 404, 409, 400).
  *
@@ -129,6 +133,8 @@ describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
   beforeAll(async () => {
     // Join requests must outlive the test steps; the 12 s default is for real riders.
     process.env.RIDER_REQUEST_TTL_SECONDS = '600';
+    // Drivers send their location once, early; keep them online for the whole run.
+    process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);
@@ -920,6 +926,28 @@ describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(404, 'get', '/audit-logs/99999999', admin);
       await expectCall(400, 'get', '/audit-logs/99999999999999999999', admin);
       await expectCall(403, 'get', `/audit-logs/${latest.id}`, driver);
+    });
+  });
+
+  // ------------------------------------------------------------------------------------------
+  // Last: its 2-second sweep also sets this run's other drivers offline.
+  describe('Driver heartbeat (FR-DR-3)', () => {
+    it('(heartbeat) a driver whose location stops arriving goes offline', async () => {
+      const silent = await signUp('DRIVER', 'E2E Silent Driver');
+      await expectCall(200, 'patch', `/drivers/${silent.id}/verify`, admin, { verification: 'VERIFIED' });
+      await expectCall(200, 'patch', '/drivers/me/status', silent, { status: 'ONLINE' });
+      // The app's own sweep with a 2-second limit instead of 2 minutes, so the test need not wait.
+      const quick = new DriverHeartbeatService(app.get(DataSource), app.get(AuditLogsService), {
+        get: () => 2,
+      } as unknown as ConfigService);
+      expect(await quick.sweep()).not.toContain(silent.id); // just went online: the clock starts now
+
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      expect(await quick.sweep()).toContain(silent.id);
+      expect((await expectCall(200, 'get', '/drivers/me', silent)).data.status).toBe('OFFLINE');
+      const entries = (await expectCall(200, 'get', '/audit-logs?entity=driver_profiles&limit=20', admin)).data;
+      const offline = entries.find((e: Body) => e.action === 'DRIVER_AUTO_OFFLINE' && e.entity_id === String(silent.id));
+      expect(offline).toMatchObject({ user_id: null, new_value: { status: 'OFFLINE' } });
     });
   });
 });

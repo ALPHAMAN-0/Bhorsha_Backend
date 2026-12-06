@@ -27,6 +27,13 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('DB_SSL must be true or false');
   }
 
+  if (config.DRIVER_OFFLINE_AFTER_SECONDS !== undefined) {
+    const seconds = Number(config.DRIVER_OFFLINE_AFTER_SECONDS);
+    if (!Number.isInteger(seconds) || seconds < 30) {
+      errors.push('DRIVER_OFFLINE_AFTER_SECONDS must be a whole number of seconds, at least 30');
+    }
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }
