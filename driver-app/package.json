@@ -1,0 +1,28 @@
+{
+  "name": "bhorsha-driver-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bhorsha driver app: go online, share location, accept requests, run pickups and drop-offs.",
+  "scripts": {
+    "dev": "next dev -p 3003",
+    "build": "next build",
+    "test": "vitest run",
+    "lint": "oxlint src",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "oxlint": "^1.96.0",
+    "prettier": "^3.10.2",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12"
+  }
+}
