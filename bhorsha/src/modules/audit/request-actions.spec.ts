@@ -42,7 +42,7 @@ function registeredRoutes(): string[] {
 describe('REQUEST_ACTIONS', () => {
   it('has plain words for every registered route, and nothing for routes that are gone', () => {
     const routes = registeredRoutes();
-    expect(routes.length).toBeGreaterThanOrEqual(64);
+    expect(routes.length).toBeGreaterThanOrEqual(75);
     expect(routes.filter((route) => !(route in REQUEST_ACTIONS))).toEqual([]);
     expect(Object.keys(REQUEST_ACTIONS).filter((route) => !routes.includes(route))).toEqual([]);
   });

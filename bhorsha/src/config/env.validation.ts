@@ -61,6 +61,58 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('CHANGE_AS_CREDIT must be true or false');
   }
 
+  // --- Payments (S8, README §14): bKash, or the fake provider for development and tests ---
+  const httpUrl = (value: unknown) => {
+    try {
+      return typeof value === 'string' && ['http:', 'https:'].includes(new URL(value).protocol);
+    } catch {
+      return false;
+    }
+  };
+  const production = config.NODE_ENV === 'production';
+  const provider = config.PAYMENT_PROVIDER;
+  if (set('PAYMENT_PROVIDER') && provider !== 'fake' && provider !== 'bkash') {
+    errors.push('PAYMENT_PROVIDER must be fake or bkash');
+  }
+  if (set('ALLOW_FAKE_PAYMENTS') && config.ALLOW_FAKE_PAYMENTS !== 'true' && config.ALLOW_FAKE_PAYMENTS !== 'false') {
+    errors.push('ALLOW_FAKE_PAYMENTS must be true or false');
+  }
+  // The fake provider marks fares paid with no money moving: production needs bKash, or an
+  // explicit opt-in for a demo where nobody really pays.
+  if (production && provider !== 'bkash' && config.ALLOW_FAKE_PAYMENTS !== 'true') {
+    errors.push('PAYMENT_PROVIDER must be bkash in production (or set ALLOW_FAKE_PAYMENTS=true for a demo where nobody really pays)');
+  }
+  for (const key of ['PAYMENT_RETURN_URL', 'PUBLIC_API_URL']) {
+    if (set(key) && !httpUrl(config[key])) {
+      errors.push(`${key} must be an http(s) URL`);
+    }
+  }
+  // In production the provider sends the payer (and the payment id) back over https only.
+  if (production && !(set('PAYMENT_RETURN_URL') && String(config.PAYMENT_RETURN_URL).startsWith('https://'))) {
+    errors.push('PAYMENT_RETURN_URL must be set to an https URL in production (the app page bKash sends the payer back to)');
+  }
+  if (production && provider === 'fake' && !(set('PUBLIC_API_URL') && String(config.PUBLIC_API_URL).startsWith('https://'))) {
+    errors.push('PUBLIC_API_URL must be set to an https URL in production when PAYMENT_PROVIDER=fake');
+  }
+  const expire = config.PAYMENT_EXPIRE_MINUTES;
+  if (set('PAYMENT_EXPIRE_MINUTES') && !(typeof expire === 'string' && /^\d{1,3}$/.test(expire) && Number(expire) >= 5 && Number(expire) <= 120)) {
+    errors.push('PAYMENT_EXPIRE_MINUTES must be a whole number of minutes from 5 to 120');
+  }
+  if (provider === 'bkash') {
+    for (const key of ['BKASH_APP_KEY', 'BKASH_APP_SECRET', 'BKASH_USERNAME', 'BKASH_PASSWORD']) {
+      if (!set(key)) {
+        errors.push(`${key} is required when PAYMENT_PROVIDER=bkash`);
+      }
+    }
+    // The credentials go to this host: only bKash's own (sandbox or live) is accepted.
+    const bkashHost = httpUrl(config.BKASH_BASE_URL) ? new URL(String(config.BKASH_BASE_URL)) : null;
+    if (!(bkashHost && bkashHost.protocol === 'https:' && bkashHost.hostname.endsWith('.bka.sh'))) {
+      errors.push(
+        'BKASH_BASE_URL must be the https URL of the bKash tokenized API on a bka.sh host, e.g. https://tokenized.sandbox.bka.sh/v1.2.0-beta',
+      );
+    }
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }

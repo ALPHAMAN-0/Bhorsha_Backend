@@ -16,9 +16,9 @@ import { runInTransaction, Tx } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
-import { TransferKind } from '../ledger/accounts.js';
 import { LedgerService } from '../ledger/ledger.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
+import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
 
@@ -84,7 +84,7 @@ UPDATE ride_passengers
               WHERE ride_id = $1 AND status = 'CONFIRMED' AND arrived_at IS NULL
               ORDER BY id
               LIMIT 1
-                FOR UPDATE)
+                FOR NO KEY UPDATE)
 RETURNING id AS "passengerId", arrived_at AS "arrivedAt"`;
 
 const MOVE_TO_ARRIVED_SQL = `
@@ -92,11 +92,16 @@ UPDATE rides
    SET status = 'ARRIVED'
  WHERE id = $1 AND status = 'ACCEPTED' AND version = $2`;
 
+/*
+ * Seats are locked FOR NO KEY UPDATE, not FOR UPDATE: a bKash payment confirmed at this moment
+ * holds its payment row and inserts ledger rows that reference the seat (a key-share lock), while
+ * the drop-off holds the seat and waits for that payment row. With FOR UPDATE they would deadlock.
+ */
 const LOCK_PASSENGER_SQL = `
 SELECT id, status, arrived_at IS NOT NULL AS "hasArrived", pickup_pin = $3 AS "pinMatches"
   FROM ride_passengers
  WHERE id = $1 AND ride_id = $2
-   FOR UPDATE`;
+   FOR NO KEY UPDATE`;
 
 const PICK_UP_SQL = `
 UPDATE ride_passengers
@@ -122,7 +127,7 @@ const LOCK_DROPPED_SEAT_SQL = `
 SELECT p.id, p.status, p.rider_id AS "riderId", p.dropped_at > now() - $3::interval AS "recent"
   FROM ride_passengers p
  WHERE p.id = $1 AND p.ride_id = $2
-   FOR UPDATE`;
+   FOR NO KEY UPDATE`;
 
 /** Change can be recorded up to this long after the drop-off. */
 const CHANGE_WINDOW = '30 minutes';
@@ -146,7 +151,7 @@ SELECT id, status, seats,
        GREATEST(0, ceil(extract(epoch FROM arrived_at + $3::interval - now())))::int AS "waitLeftSeconds"
   FROM ride_passengers
  WHERE id = $1 AND ride_id = $2
-   FOR UPDATE`;
+   FOR NO KEY UPDATE`;
 
 const MARK_NO_SHOW_SQL = `
 UPDATE ride_passengers
@@ -305,6 +310,7 @@ export class DriverRidesService {
     private readonly dataSource: DataSource,
     private readonly tripReceiptService: TripReceiptService,
     private readonly ledger: LedgerService,
+    private readonly seatRefunds: SeatRefundService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -443,6 +449,10 @@ export class DriverRidesService {
     // Sent after the commit, so a failed email can never undo the drop-off.
     // Not awaited: the driver does not wait for the mail server.
     void this.tripReceiptService.send(passengerId);
+    if (dropOff.payment.overpaidTk > 0) {
+      // Paid by bKash above a fare that came down: the difference goes back.
+      this.seatRefunds.refundSoon([passengerId], 'OVERPAID');
+    }
     return dropOff;
   }
 
@@ -459,7 +469,7 @@ export class DriverRidesService {
   ): Promise<NoShow> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const noShow = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       const passenger = await this.checkWaitedLongEnough(
         runner,
@@ -476,6 +486,9 @@ export class DriverRidesService {
       );
       return { rideId, ...rideAfter, ...marked.records[0] };
     });
+    // After the commit: a no-show's bKash payment goes back (S13 will keep a no-show fee).
+    this.seatRefunds.refundSoon([passengerId], 'NO_SHOW');
+    return noShow;
   }
 
   /**
@@ -524,7 +537,7 @@ export class DriverRidesService {
       // (after a breakdown handover, not necessarily the ride's driver now).
       const tx = new Tx(runner);
       const settlement = await this.ledger.fareSettlement(tx, passengerId);
-      if ((settlement?.collectedBy ?? ride.driverId) !== userId) {
+      if ((settlement.collectedBy ?? ride.driverId) !== userId) {
         throw new ForbiddenException(
           'Only the driver who collected the fare can record change',
         );
@@ -537,9 +550,9 @@ export class DriverRidesService {
           `Change can be recorded only within ${CHANGE_WINDOW} of the drop-off`,
         );
       }
-      if (settlement && settlement.kind !== TransferKind.CASH_FARE) {
+      if (settlement.bkash && !settlement.cash) {
         throw new ConflictException(
-          'Only a fare paid in cash can leave change',
+          'The fare was paid by bKash: there is no change to record',
         );
       }
       const already = await this.ledger.changeRecorded(tx, passengerId);

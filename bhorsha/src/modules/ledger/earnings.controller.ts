@@ -1,10 +1,16 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Audit } from '../../common/decorators/audit.decorator.js';
+import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
+import { paisaToTk, tkToPaisa } from '../../common/money.js';
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { LedgerQueryDto } from './dto/ledger-query.dto.js';
+import { SettleDuesDto } from './dto/settle-dues.dto.js';
+import { PaymentPurpose } from './entities/payment-intent.entity.js';
 import { LedgerService } from './ledger.service.js';
+import { PaymentsService } from './payments.service.js';
 import {
   DRIVER_ACCOUNTS,
   pageOfEntries,
@@ -18,7 +24,32 @@ import {
 @Roles(Role.DRIVER)
 @Controller('drivers/me')
 export class EarningsController {
-  constructor(private readonly ledger: LedgerService) {}
+  constructor(
+    private readonly ledger: LedgerService,
+    private readonly payments: PaymentsService,
+  ) {}
+
+  @Post('dues/settle')
+  @Idempotent()
+  @Audit('DUES_PAYMENT_STARTED', 'payment_intents')
+  @ApiOperation({
+    summary: 'Pay my dues through bKash (Driver)',
+    description:
+      'Starts a bKash payment of what you owe (or amountTk of it) and returns its checkoutUrl. After you pay, ' +
+      'your app calls POST /payments/:id/confirm; your dues go down and, below the limit, you can go online.',
+  })
+  async settleDues(@CurrentUserId() userId: number, @Body() dto: SettleDuesDto) {
+    const position = await this.ledger.driverPosition(userId);
+    const owed = Math.max(0 - position.netPaisa, 0);
+    if (owed === 0) {
+      throw new ConflictException('You owe nothing');
+    }
+    const amountPaisa = dto.amountTk === undefined ? owed : tkToPaisa(dto.amountTk);
+    if (amountPaisa > owed) {
+      throw new BadRequestException(`You owe Tk ${paisaToTk(owed)}: pay at most that`);
+    }
+    return this.payments.start({ purpose: PaymentPurpose.DRIVER_DUES, payerUserId: userId, amountPaisa });
+  }
 
   @Get('earnings')
   @ApiOperation({

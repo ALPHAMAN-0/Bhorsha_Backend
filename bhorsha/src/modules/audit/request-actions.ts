@@ -41,6 +41,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /rides': 'Looked at all rides',
   'GET /rides/:id': 'Looked at the ride',
   'POST /rides/:id/cancel': 'Cancelled the ride',
+  'POST /rides/:id/payment': 'Started paying the fare by bKash',
   'GET /rides/open': 'Looked for ride requests',
   'POST /rides/:id/accept': 'Accepted the ride',
   'POST /rides/:id/arrive': 'Arrived at pickup',
@@ -85,6 +86,17 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /ledger/accounts': 'Looked at the books',
   'GET /ledger/transfers': 'Looked at money movements',
   'GET /ledger/check': 'Checked that the books balance',
+  'POST /drivers/me/dues/settle': 'Started paying their dues by bKash',
+  // payments
+  'GET /payments': 'Looked at all payments',
+  'GET /payments/my': 'Looked at their payments',
+  'GET /payments/reconciliations': 'Looked at the nightly payment checks',
+  'POST /payments/reconciliations': 'Checked the payments of a day',
+  'GET /payments/:id': 'Looked at a payment',
+  'POST /payments/:id/confirm': 'Came back from the bKash checkout',
+  'POST /payments/:id/refund': 'Refunded a payment',
+  'POST /payments/refunds/:refundId/resolve': 'Recorded the result of an unclear refund',
+  'GET /payments/fake-checkout/:ref': 'Used the test checkout page',
 
   // audit
   'GET /audit-logs': 'Read the audit trail',

@@ -169,6 +169,40 @@ export function paymentReceived(
   return move(platform(AccountKind.GATEWAY_CLEARING), target, amountPaisa);
 }
 
+/** A driver paid their dues through bKash: they owe that much less. */
+export function duesPaid(driverId: number, amountPaisa: number): Line[] {
+  return paymentReceived(userAccount(AccountKind.DRIVER_DUES, driverId), amountPaisa);
+}
+
+/**
+ * A refund the platform now owes, taken from where the money sits (each debit), into
+ * REFUNDS_PAYABLE until the provider pays it out.
+ */
+export function refundOwed(debits: Line[]): Line[] {
+  const total = debits.reduce((sum, line) => sum + line.amountPaisa, 0);
+  const lines = debits.filter((line) => line.amountPaisa !== 0);
+  if (total !== 0) {
+    lines.push({ account: platform(AccountKind.REFUNDS_PAYABLE), amountPaisa: -total });
+  }
+  return lines;
+}
+
+/**
+ * Where a refund comes from once the fare was shared out at drop-off: back from the platform's
+ * commission and each driver's earnings, in the same proportions as the fare was split.
+ * shares: what each got of the fare (the commission and the driver lines of the DIGITAL_FARE).
+ */
+export function refundFromShares(
+  amountPaisa: number,
+  shares: { account: AccountRef; amountPaisa: number }[],
+): Line[] {
+  const parts = splitByWeights(
+    amountPaisa,
+    shares.map((share) => share.amountPaisa),
+  );
+  return shares.map((share, i) => ({ account: share.account, amountPaisa: parts[i] }));
+}
+
 /** A refund the platform owes, out of a held fare. */
 export function refundDue(amountPaisa: number): Line[] {
   return move(

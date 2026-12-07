@@ -67,6 +67,22 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.FORBIDDEN,
     message: 'You issued this strike and cannot decide its appeal',
   },
+  uq_payment_intents_live_fare: {
+    message: 'A payment for this seat is already open or done',
+  },
+  uq_payment_intents_pending_dues: {
+    message: 'A dues payment is already open: finish it, or wait until it expires',
+  },
+  ck_payment_intents_refunded: {
+    message: 'That is more than what is left of the payment to refund',
+  },
+  ck_payment_intents_status_flow: {
+    message: 'The payment is not in a state that allows this',
+  },
+  fk_payment_refunds_case: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Support case not found',
+  },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */

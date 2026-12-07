@@ -27,7 +27,12 @@ function memoryLedger() {
   const accounts: { id: number; kind: string; owner: number | null }[] = [];
   const transfers = new Map<
     string,
-    { id: number; kind: string; createdBy: number | null }
+    { id: number; kind: string; createdBy: number | null; intentId: number | null }
+  >();
+  /** Seat payments the next settleFare finds, by passenger id. */
+  const intents = new Map<
+    number,
+    { id: number; status: string; amount_paisa: number; refunded_paisa: number; settled_at?: Date }
   >();
   const entries: { transferId: number; accountId: number; amount: number }[] =
     [];
@@ -56,18 +61,29 @@ function memoryLedger() {
         return account ? [{ id: account.id }] : [];
       }
       if (sql.includes('INSERT INTO ledger_transfers')) {
-        const [kind, key, , , , createdBy] = params as [
+        const [kind, key, , intentId, , createdBy] = params as [
           string,
           string,
           unknown,
-          unknown,
+          number | null,
           unknown,
           number | null,
         ];
         if (transfers.has(key)) return [];
         const id = transfers.size + 1;
-        transfers.set(key, { id, kind, createdBy });
+        transfers.set(key, { id, kind, createdBy, intentId });
         return [{ id }];
+      }
+      if (sql.includes('UPDATE payment_intents SET settled_at')) {
+        const intent = [...intents.values()].find((row) => row.id === params[0]);
+        if (intent && !intent.settled_at) intent.settled_at = new Date();
+        return [];
+      }
+      if (sql.includes('FROM payment_intents')) {
+        const intent = intents.get(params[0] as number);
+        return intent && ['PENDING', 'SUCCEEDED'].includes(intent.status)
+          ? [intent]
+          : [];
       }
       if (sql.includes('INSERT INTO ledger_entries')) {
         const [transferId, accountId, amount] = params as [
@@ -79,10 +95,37 @@ function memoryLedger() {
         return [];
       }
       if (sql.includes('SELECT kind, created_by FROM ledger_transfers')) {
+        return (params[0] as string[]).flatMap((key) => {
+          const transfer = transfers.get(key);
+          return transfer
+            ? [{ kind: transfer.kind, created_by: transfer.createdBy }]
+            : [];
+        });
+      }
+      if (sql.includes('SELECT a.kind, a.owner_user_id, e.amount_paisa')) {
         const transfer = transfers.get(params[0] as string);
-        return transfer
-          ? [{ kind: transfer.kind, created_by: transfer.createdBy }]
-          : [];
+        return entries
+          .filter((e) => e.transferId === transfer?.id)
+          .map((e) => {
+            const account = accounts.find((a) => a.id === e.accountId)!;
+            return {
+              kind: account.kind,
+              owner_user_id: account.owner,
+              amount_paisa: e.amount,
+            };
+          });
+      }
+      if (sql.includes('t.payment_intent_id = $1 AND e.account_id = $2')) {
+        const [intentId, accountId] = params as [number, number];
+        const ids = new Set(
+          [...transfers.values()]
+            .filter((t) => t.intentId === intentId)
+            .map((t) => t.id),
+        );
+        const sum = entries
+          .filter((e) => ids.has(e.transferId) && e.accountId === accountId)
+          .reduce((total, e) => total + e.amount, 0);
+        return [{ sum }];
       }
       if (sql.includes("a.kind = 'DRIVER_DUES'")) {
         const transfer = transfers.get(params[0] as string);
@@ -112,7 +155,7 @@ function memoryLedger() {
     const account = findAccount(kind, owner);
     return account ? sumOf(account.id) : 0;
   };
-  return { tx, transfers, entries, balance };
+  return { tx, transfers, entries, intents, balance };
 }
 
 function service(settings: Record<string, string> = {}) {
@@ -202,6 +245,8 @@ describe('LedgerService', () => {
       creditUsedPaisa: 0,
       feesCollectedPaisa: 0,
       cashToCollectPaisa: 26_000,
+      paidByBkashPaisa: 0,
+      overpaidPaisa: 0,
     });
     expect(balance(AccountKind.DRIVER_DUES, 7)).toBe(3900);
     expect(balance(AccountKind.PLATFORM_COMMISSION)).toBe(-3900);
@@ -310,9 +355,145 @@ describe('LedgerService', () => {
       legs: [{ driverId: 7, weight: 1 }],
     });
     expect(await ledger.fareSettlement(tx, 4)).toEqual({
-      kind: TransferKind.CASH_FARE,
+      cash: true,
+      bkash: false,
       collectedBy: 7,
     });
-    expect(await ledger.fareSettlement(tx, 5)).toBeNull();
+    expect(await ledger.fareSettlement(tx, 5)).toEqual({
+      cash: false,
+      bkash: false,
+      collectedBy: null,
+    });
+  });
+});
+
+describe('LedgerService: bKash payments', () => {
+  const fare = {
+    passengerId: 4,
+    riderId: 3,
+    farePaisa: 10_000,
+    commissionBps: 1500,
+    legs: [{ driverId: 7, weight: 1 }],
+  };
+  const seatPayment = (amountPaisa: number) => ({
+    id: 21,
+    purpose: 'RIDE_FARE',
+    payerUserId: 3,
+    ridePassengerId: 4,
+    amountPaisa,
+  });
+
+  it('holds a paid fare, then shares it out at drop-off: no cash, no dues', async () => {
+    const { ledger, tx, balance, intents } = service();
+    await ledger.recordPayment(tx, seatPayment(10_000));
+    expect(balance(AccountKind.GATEWAY_CLEARING)).toBe(10_000);
+    expect(balance(AccountKind.FARES_HELD)).toBe(-10_000);
+    expect(await ledger.heldFor(tx, 21)).toBe(10_000);
+
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 10_000, refunded_paisa: 0 });
+    const settlement = await ledger.settleFare(tx, fare);
+    expect(settlement).toMatchObject({
+      method: 'BKASH',
+      paidByBkashPaisa: 10_000,
+      commissionPaisa: 1500,
+      cashToCollectPaisa: 0,
+      overpaidPaisa: 0,
+    });
+    expect(balance(AccountKind.FARES_HELD)).toBe(0);
+    expect(balance(AccountKind.DRIVER_EARNINGS, 7)).toBe(-8500);
+    expect(balance(AccountKind.DRIVER_DUES, 7)).toBe(0);
+    expect(await ledger.heldFor(tx, 21)).toBe(0);
+    expect(await ledger.fareSettlement(tx, 4)).toEqual({ cash: false, bkash: true, collectedBy: 7 });
+  });
+
+  it('takes the rest in cash when part of the payment was refunded before the drop-off', async () => {
+    const { ledger, tx, intents } = service();
+    await ledger.recordPayment(tx, seatPayment(10_000));
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 10_000, refunded_paisa: 4000 });
+    const settlement = await ledger.settleFare(tx, fare);
+    expect(settlement).toMatchObject({
+      method: 'BKASH_AND_CASH',
+      paidByBkashPaisa: 6000,
+      cashToCollectPaisa: 4000,
+      commissionPaisa: 900 + 600,
+    });
+  });
+
+  it('ignores a payment that has not gone through yet: the driver collects cash', async () => {
+    const { ledger, tx, intents } = service();
+    intents.set(4, { id: 21, status: 'PENDING', amount_paisa: 10_000, refunded_paisa: 0 });
+    expect(await ledger.settleFare(tx, fare)).toMatchObject({ method: 'CASH', cashToCollectPaisa: 10_000 });
+    // The payment knows the fare is settled: if it goes through now, it is refunded.
+    expect(intents.get(4)!.settled_at).toBeInstanceOf(Date);
+  });
+
+  it('marks the payment settled even when a cash fare posts nothing (no commission)', async () => {
+    const { ledger, tx, intents } = service();
+    intents.set(4, { id: 21, status: 'PENDING', amount_paisa: 10_000, refunded_paisa: 0 });
+    const settlement = await ledger.settleFare(tx, { ...fare, commissionBps: 0 });
+    expect(settlement).toMatchObject({ method: 'CASH', commissionPaisa: 0, cashToCollectPaisa: 10_000 });
+    expect(intents.get(4)!.settled_at).toBeInstanceOf(Date);
+  });
+
+  it('reports what was paid above a fare that came down', async () => {
+    const { ledger, tx, intents } = service();
+    await ledger.recordPayment(tx, seatPayment(12_000));
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 12_000, refunded_paisa: 0 });
+    expect(await ledger.settleFare(tx, fare)).toMatchObject({ method: 'BKASH', overpaidPaisa: 2000 });
+    expect(await ledger.heldFor(tx, 21)).toBe(2000);
+  });
+
+  it('refunds from the held fare before the drop-off', async () => {
+    const { ledger, tx } = service();
+    await ledger.recordPayment(tx, seatPayment(10_000));
+    expect(await ledger.refundOwedLines(tx, seatPayment(10_000), 3000)).toEqual([
+      { account: platform(AccountKind.FARES_HELD), amountPaisa: 3000 },
+      { account: platform(AccountKind.REFUNDS_PAYABLE), amountPaisa: -3000 },
+    ]);
+  });
+
+  it('refunds after the drop-off from the commission and the driver, in the fare\'s proportions', async () => {
+    const { ledger, tx, intents } = service();
+    await ledger.recordPayment(tx, seatPayment(10_000));
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 10_000, refunded_paisa: 0 });
+    await ledger.settleFare(tx, fare);
+    const lines = await ledger.refundOwedLines(tx, seatPayment(10_000), 2000);
+    assertBalanced(lines);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        { account: platform(AccountKind.PLATFORM_COMMISSION), amountPaisa: 300 },
+        { account: userAccount(AccountKind.DRIVER_EARNINGS, 7), amountPaisa: 1700 },
+        { account: platform(AccountKind.REFUNDS_PAYABLE), amountPaisa: -2000 },
+      ]),
+    );
+  });
+
+  it('refunds what is still held first, then from the shares', async () => {
+    const { ledger, tx, intents } = service();
+    await ledger.recordPayment(tx, seatPayment(12_000));
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 12_000, refunded_paisa: 0 });
+    await ledger.settleFare(tx, fare); // 2000 above the fare stays held
+    const lines = await ledger.refundOwedLines(tx, seatPayment(12_000), 4000);
+    assertBalanced(lines);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        { account: platform(AccountKind.FARES_HELD), amountPaisa: 2000 },
+        { account: platform(AccountKind.PLATFORM_COMMISSION), amountPaisa: 300 },
+        { account: userAccount(AccountKind.DRIVER_EARNINGS, 7), amountPaisa: 1700 },
+      ]),
+    );
+  });
+
+  it('lowers a driver\'s dues when they pay, and raises them again on a refund', async () => {
+    const { ledger, tx, balance } = service();
+    const dues = { id: 30, purpose: 'DRIVER_DUES', payerUserId: 7, ridePassengerId: null, amountPaisa: 5000 };
+    await ledger.recordPayment(tx, dues);
+    expect(balance(AccountKind.DRIVER_DUES, 7)).toBe(-5000);
+    expect(balance(AccountKind.GATEWAY_CLEARING)).toBe(5000);
+    expect((await ledger.recordPayment(tx, dues)).created).toBe(false);
+    expect(await ledger.refundOwedLines(tx, dues, 5000)).toEqual([
+      { account: userAccount(AccountKind.DRIVER_DUES, 7), amountPaisa: 5000 },
+      { account: platform(AccountKind.REFUNDS_PAYABLE), amountPaisa: -5000 },
+    ]);
   });
 });

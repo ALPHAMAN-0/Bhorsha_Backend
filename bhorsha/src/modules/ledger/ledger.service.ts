@@ -6,6 +6,7 @@ import type { Tx } from '../../common/transaction.js';
 import {
   type AccountRef,
   AccountKind,
+  platform,
   TransferKind,
   USER_ACCOUNTS,
   userAccount,
@@ -16,8 +17,14 @@ import {
   changeToCredit,
   commissionOf,
   creditUsed,
+  digitalFare,
+  duesPaid,
   feesCollected,
   type Line,
+  paymentReceived,
+  refundFromShares,
+  refundOwed,
+  reversal,
   splitByWeights,
 } from './postings.js';
 
@@ -61,15 +68,20 @@ export interface FareToSettle {
 
 /** How a fare was settled at drop-off, in paisa; trips shows it in Tk. */
 export interface Settlement {
-  method: 'CASH' | 'BKASH';
+  /** BKASH: paid before drop-off; CASH: the driver collects it; both when a payment covered part. */
+  method: 'CASH' | 'BKASH' | 'BKASH_AND_CASH';
   farePaisa: number;
   commissionPaisa: number;
+  /** The part of the fare paid through bKash before the drop-off. */
+  paidByBkashPaisa: number;
   /** Ride credit (change from earlier rides) that paid part of a cash fare. */
   creditUsedPaisa: number;
   /** Unpaid cancellation fees the driver collected with this fare. */
   feesCollectedPaisa: number;
   /** What the driver takes from the rider in cash now (0 when paid by bKash). */
   cashToCollectPaisa: number;
+  /** Paid by bKash beyond the fare (the fare came down after the payment): refunded after the drop-off. */
+  overpaidPaisa: number;
 }
 
 export interface DriverPosition {
@@ -256,65 +268,203 @@ export class LedgerService {
   }
 
   /**
-   * Settles a passenger's fare at drop-off, in the drop-off's transaction. A cash fare records
-   * the commission the driver now owes; ride credit and unpaid fees adjust what the driver
-   * collects in cash. Across a breakdown handover, the driver share is split by distance.
+   * Settles a passenger's fare at drop-off, in the drop-off's transaction (README §14).
+   *
+   * - Paid by bKash before the drop-off: the held fare is shared out (DIGITAL_FARE): the
+   *   commission to the platform, the rest to the driver's earnings.
+   * - Not paid (or only partly): the driver collects the rest in cash and owes its commission
+   *   (CASH_FARE); ride credit pays part of the cash, and unpaid fees are collected with it.
+   *
+   * Across a breakdown handover, the driver share is split by distance; the last driver collects.
    */
   async settleFare(tx: Tx, fare: FareToSettle): Promise<Settlement> {
     if (fare.legs.length === 0) {
       throw new Error(`Fare of passenger ${fare.passengerId} has no driver`);
     }
-    const commission = commissionOf(fare.farePaisa, fare.commissionBps);
-    const shares = splitByWeights(
-      fare.farePaisa - commission,
-      fare.legs.map((leg) => leg.weight),
-    );
     const collector = fare.legs[fare.legs.length - 1].driverId;
-    const earlier = fare.legs
-      .slice(0, -1)
-      .map((leg, i) => ({ driverId: leg.driverId, amountPaisa: shares[i] }))
-      .filter((share) => share.amountPaisa > 0 && share.driverId !== collector);
+    const weights = fare.legs.map((leg) => leg.weight);
 
-    await this.post(tx, {
-      kind: TransferKind.CASH_FARE,
-      businessKey: `fare:${fare.passengerId}`,
-      ridePassengerId: fare.passengerId,
-      createdBy: collector, // the driver who dropped the passenger off and took the cash
-      lines: cashFareAcrossLegs(collector, commission, earlier),
-    });
-
-    // The rider's own balances: credit pays part of the fare, unpaid fees are added to it.
-    const position = await this.lockedRiderPosition(tx, fare.riderId);
-    const creditUsedPaisa = this.changeAsCredit
-      ? Math.min(position.creditPaisa, fare.farePaisa)
-      : 0;
-    if (creditUsedPaisa > 0) {
-      await this.post(tx, {
-        kind: TransferKind.CREDIT_USED,
-        businessKey: `credit-used:${fare.passengerId}`,
-        ridePassengerId: fare.passengerId,
-        createdBy: collector,
-        lines: creditUsed(fare.riderId, collector, creditUsedPaisa),
-      });
+    // The seat's bKash payment, locked: a confirm or refund running now waits for this drop-off.
+    const intent = await tx.one<{ id: number; status: string; amount_paisa: number; refunded_paisa: number }>(
+      `SELECT id, status, amount_paisa, refunded_paisa FROM payment_intents
+        WHERE ride_passenger_id = $1 AND purpose = 'RIDE_FARE' AND status IN ('PENDING', 'SUCCEEDED')
+          FOR UPDATE`,
+      [fare.passengerId],
+    );
+    if (intent) {
+      // Settled now, whatever pays it: a payment that goes through later is refunded. Marked on the
+      // payment itself, as a cash fare with no commission posts nothing to the ledger.
+      await tx.rows('UPDATE payment_intents SET settled_at = now() WHERE id = $1 AND settled_at IS NULL', [intent.id]);
     }
-    const feesCollectedPaisa = position.feesOwedPaisa;
-    if (feesCollectedPaisa > 0) {
+    const held = intent?.status === 'SUCCEEDED' ? Number(intent.amount_paisa) - Number(intent.refunded_paisa) : 0;
+    const paidByBkashPaisa = Math.min(Math.max(held, 0), fare.farePaisa);
+    const cashPaisa = fare.farePaisa - paidByBkashPaisa;
+    let commissionPaisa = 0;
+
+    if (paidByBkashPaisa > 0) {
+      const commission = commissionOf(paidByBkashPaisa, fare.commissionBps);
+      const shares = splitByWeights(paidByBkashPaisa - commission, weights);
       await this.post(tx, {
-        kind: TransferKind.FEES_COLLECTED,
-        businessKey: `fees-collected:${fare.passengerId}`,
+        kind: TransferKind.DIGITAL_FARE,
+        businessKey: `fare-paid:${fare.passengerId}`,
         ridePassengerId: fare.passengerId,
+        paymentIntentId: intent!.id,
         createdBy: collector,
-        lines: feesCollected(fare.riderId, collector, feesCollectedPaisa),
+        lines: digitalFare(
+          commission,
+          fare.legs.map((leg, i) => ({ driverId: leg.driverId, amountPaisa: shares[i] })),
+        ),
       });
+      commissionPaisa += commission;
+    }
+
+    let creditUsedPaisa = 0;
+    let feesCollectedPaisa = 0;
+    if (cashPaisa > 0) {
+      const commission = commissionOf(cashPaisa, fare.commissionBps);
+      const shares = splitByWeights(cashPaisa - commission, weights);
+      const earlier = fare.legs
+        .slice(0, -1)
+        .map((leg, i) => ({ driverId: leg.driverId, amountPaisa: shares[i] }))
+        .filter((share) => share.amountPaisa > 0 && share.driverId !== collector);
+      await this.post(tx, {
+        kind: TransferKind.CASH_FARE,
+        businessKey: `fare:${fare.passengerId}`,
+        ridePassengerId: fare.passengerId,
+        createdBy: collector, // the driver who dropped the passenger off and took the cash
+        lines: cashFareAcrossLegs(collector, commission, earlier),
+      });
+      commissionPaisa += commission;
+
+      // The rider's own balances: credit pays part of the cash, unpaid fees are added to it.
+      const position = await this.lockedRiderPosition(tx, fare.riderId);
+      creditUsedPaisa = this.changeAsCredit ? Math.min(position.creditPaisa, cashPaisa) : 0;
+      if (creditUsedPaisa > 0) {
+        await this.post(tx, {
+          kind: TransferKind.CREDIT_USED,
+          businessKey: `credit-used:${fare.passengerId}`,
+          ridePassengerId: fare.passengerId,
+          createdBy: collector,
+          lines: creditUsed(fare.riderId, collector, creditUsedPaisa),
+        });
+      }
+      feesCollectedPaisa = position.feesOwedPaisa;
+      if (feesCollectedPaisa > 0) {
+        await this.post(tx, {
+          kind: TransferKind.FEES_COLLECTED,
+          businessKey: `fees-collected:${fare.passengerId}`,
+          ridePassengerId: fare.passengerId,
+          createdBy: collector,
+          lines: feesCollected(fare.riderId, collector, feesCollectedPaisa),
+        });
+      }
     }
     return {
-      method: 'CASH',
+      method: cashPaisa === 0 ? 'BKASH' : paidByBkashPaisa === 0 ? 'CASH' : 'BKASH_AND_CASH',
       farePaisa: fare.farePaisa,
-      commissionPaisa: commission,
+      commissionPaisa,
+      paidByBkashPaisa,
       creditUsedPaisa,
       feesCollectedPaisa,
-      cashToCollectPaisa: fare.farePaisa - creditUsedPaisa + feesCollectedPaisa,
+      cashToCollectPaisa: cashPaisa - creditUsedPaisa + feesCollectedPaisa,
+      overpaidPaisa: Math.max(held - paidByBkashPaisa, 0),
     };
+  }
+
+  /** A provider confirmed a payment: the fare is now held, or the driver owes that much less. */
+  async recordPayment(
+    tx: Tx,
+    intent: { id: number; purpose: string; payerUserId: number; ridePassengerId: number | null; amountPaisa: number },
+  ): Promise<PostedTransfer> {
+    const fare = intent.purpose === 'RIDE_FARE';
+    return this.post(tx, {
+      kind: fare ? TransferKind.PAYMENT_RECEIVED : TransferKind.DUES_PAID,
+      businessKey: `payment:${intent.id}`,
+      paymentIntentId: intent.id,
+      ridePassengerId: intent.ridePassengerId,
+      createdBy: intent.payerUserId,
+      lines: fare
+        ? paymentReceived(platform(AccountKind.FARES_HELD), intent.amountPaisa)
+        : duesPaid(intent.payerUserId, intent.amountPaisa),
+    });
+  }
+
+  /**
+   * What a seat's payment still holds in FARES_HELD: the payment, less what a drop-off shared
+   * out and what refunds took from it. All of it, before the drop-off; any part of the payment
+   * above the fare, after it.
+   */
+  async heldFor(tx: Tx, paymentIntentId: number): Promise<number> {
+    const held = await this.accountId(tx, platform(AccountKind.FARES_HELD));
+    const row = await tx.one<{ sum: number }>(
+      `SELECT coalesce(sum(e.amount_paisa), 0) AS sum
+         FROM ledger_transfers t
+         JOIN ledger_entries e ON e.transfer_id = t.id
+        WHERE t.payment_intent_id = $1 AND e.account_id = $2`,
+      [paymentIntentId, held],
+    );
+    return 0 - Number(row?.sum ?? 0);
+  }
+
+  /**
+   * Where a refund comes from. A driver's dues payment: they owe it again. A seat's payment:
+   * what it still holds in FARES_HELD first, then the commission and the drivers' earnings of the
+   * fare it paid, in the fare's own proportions. The amount waits in REFUNDS_PAYABLE until the
+   * provider pays it out. The caller holds the payment's row lock (FOR UPDATE).
+   */
+  async refundOwedLines(
+    tx: Tx,
+    intent: { id: number; purpose: string; payerUserId: number; ridePassengerId: number | null },
+    amountPaisa: number,
+  ): Promise<Line[]> {
+    if (intent.purpose === 'DRIVER_DUES') {
+      return refundOwed([{ account: userAccount(AccountKind.DRIVER_DUES, intent.payerUserId), amountPaisa }]);
+    }
+    const fromHeld = Math.min(amountPaisa, Math.max(await this.heldFor(tx, intent.id), 0));
+    const fromShares = amountPaisa - fromHeld;
+    const debits: Line[] = fromHeld > 0 ? [{ account: platform(AccountKind.FARES_HELD), amountPaisa: fromHeld }] : [];
+    if (fromShares > 0) {
+      const shares = (await this.linesOf(tx, `fare-paid:${intent.ridePassengerId}`))
+        .filter((line) => line.amountPaisa < 0)
+        .map((line) => ({ account: line.account, amountPaisa: 0 - line.amountPaisa }));
+      if (shares.length === 0) {
+        throw new Error(`Payment ${intent.id} holds less than the refund of ${amountPaisa} paisa`);
+      }
+      debits.push(...refundFromShares(fromShares, shares));
+    }
+    return refundOwed(debits);
+  }
+
+  /** The lines of a transfer, in the order they were written; none if it doesn't exist. */
+  async linesOf(tx: Tx, businessKey: string): Promise<Line[]> {
+    const rows = await tx.rows<{ kind: AccountKind; owner_user_id: number | null; amount_paisa: number }>(
+      `SELECT a.kind, a.owner_user_id, e.amount_paisa
+         FROM ledger_transfers t
+         JOIN ledger_entries e ON e.transfer_id = t.id
+         JOIN ledger_accounts a ON a.id = e.account_id
+        WHERE t.business_key = $1
+        ORDER BY e.id`,
+      [businessKey],
+    );
+    return rows.map((row) => ({
+      account: { kind: row.kind, ownerUserId: row.owner_user_id },
+      amountPaisa: Number(row.amount_paisa),
+    }));
+  }
+
+  /** Undoes a transfer with one that has the opposite lines (entries are never changed). */
+  async reverse(
+    tx: Tx,
+    input: { originalKey: string; businessKey: string; memo: string; paymentIntentId?: number | null; createdBy?: number | null },
+  ): Promise<PostedTransfer> {
+    return this.post(tx, {
+      kind: TransferKind.REVERSAL,
+      businessKey: input.businessKey,
+      paymentIntentId: input.paymentIntentId ?? null,
+      createdBy: input.createdBy ?? null,
+      memo: input.memo,
+      lines: reversal(await this.linesOf(tx, input.originalKey)),
+    });
   }
 
   /**
@@ -346,18 +496,25 @@ export class LedgerService {
   }
 
   /**
-   * How a seat's fare was settled at drop-off, and which driver collected it (the transfer's
-   * created_by). null when no transfer was posted: a cash fare at 0% commission has no lines.
+   * How a seat's fare was settled at drop-off: the cash part (CASH_FARE, created_by = the driver
+   * who collected it) and the bKash part (DIGITAL_FARE). A cash fare at 0% commission posts no
+   * lines, so no transfer at all means cash too.
    */
   async fareSettlement(
     tx: Tx,
     passengerId: number,
-  ): Promise<{ kind: TransferKind; collectedBy: number | null } | null> {
-    const row = await tx.one<{ kind: TransferKind; created_by: number | null }>(
-      'SELECT kind, created_by FROM ledger_transfers WHERE business_key = $1',
-      [`fare:${passengerId}`],
+  ): Promise<{ cash: boolean; bkash: boolean; collectedBy: number | null }> {
+    const rows = await tx.rows<{ kind: TransferKind; created_by: number | null }>(
+      'SELECT kind, created_by FROM ledger_transfers WHERE business_key = ANY ($1)',
+      [[`fare:${passengerId}`, `fare-paid:${passengerId}`]],
     );
-    return row ? { kind: row.kind, collectedBy: row.created_by } : null;
+    const cash = rows.find((row) => row.kind === TransferKind.CASH_FARE);
+    const bkash = rows.find((row) => row.kind === TransferKind.DIGITAL_FARE);
+    return {
+      cash: Boolean(cash),
+      bkash: Boolean(bkash),
+      collectedBy: cash?.created_by ?? bkash?.created_by ?? null,
+    };
   }
 
   /** The change already recorded for a seat, in paisa, or null if none was. */

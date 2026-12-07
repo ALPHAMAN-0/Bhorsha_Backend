@@ -73,6 +73,21 @@ export class RidesController {
     return this.ridesService.findOne(user, id);
   }
 
+  @Idempotent()
+  @Audit('PAYMENT_STARTED', 'payment_intents')
+  @Post('rides/:id/payment')
+  @Roles(Role.RIDER)
+  @ApiOperation({
+    summary: 'Pay my fare for this ride through bKash (Rider)',
+    description:
+      'Starts a bKash payment of your locked fare and returns its checkoutUrl. Keep the payment id: after ' +
+      'paying, the app calls POST /payments/:id/confirm. The fare is held until your drop-off, then shared ' +
+      'between the driver and the platform; the driver collects no cash. Cancel before pickup and it comes back.',
+  })
+  startPayment(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.ridesService.startPayment(user, id);
+  }
+
   @Audit('RIDE_CANCELLED', 'rides')
   @Post('rides/:id/cancel')
   @ApiOperation({

@@ -11,9 +11,13 @@ import { type AuthUser, isStaff } from '../../common/guards/auth-user.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { SEAT_CAPACITY, VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
+import { PaymentPurpose } from '../ledger/entities/payment-intent.entity.js';
+import type { PaymentView } from '../ledger/payment-views.js';
+import { PaymentsService } from '../ledger/payments.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
 import { RideStatus } from './entities/ride.entity.js';
+import { SeatRefundService } from './seat-refund.service.js';
 import {
   type PassengerRow,
   type RideRow,
@@ -110,6 +114,8 @@ export class RidesService {
   constructor(
     private readonly pricingService: PricingService,
     private readonly dataSource: DataSource,
+    private readonly payments: PaymentsService,
+    private readonly seatRefunds: SeatRefundService,
   ) {}
 
   async getQuote(
@@ -232,13 +238,14 @@ export class RidesService {
    * someone was already dropped off).
    */
   async cancelRide(user: AuthUser, id: number): Promise<RideView> {
-    return inTransaction(this.dataSource, async (tx) => {
+    let closedSeats: number[] = [];
+    const view = await inTransaction(this.dataSource, async (tx) => {
       const ride = await tx.one<RideRow>('SELECT * FROM rides WHERE id = $1 FOR UPDATE', [id]);
       if (!ride) {
         throw new NotFoundException(`Ride ${id} not found`);
       }
       const passengers = await tx.rows<PassengerRow>(
-        'SELECT * FROM ride_passengers WHERE ride_id = $1 ORDER BY id FOR UPDATE',
+        'SELECT * FROM ride_passengers WHERE ride_id = $1 ORDER BY id FOR NO KEY UPDATE',
         [id],
       );
       // Who may cancel is checked before the ride's state, so an outsider can't learn it.
@@ -254,25 +261,63 @@ export class RidesService {
         if (passengers.some((p) => p.status === 'PICKED_UP')) {
           throw new ConflictException('Drop off every passenger before cancelling the ride');
         }
-        await tx.rows(
+        const cancelled = await tx.rows<{ id: number }>(
           `UPDATE ride_passengers SET status = 'CANCELLED', cancelled_at = now()
-            WHERE ride_id = $1 AND status = 'CONFIRMED'`,
+            WHERE ride_id = $1 AND status = 'CONFIRMED'
+          RETURNING id`,
           [id],
         );
         await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
+        closedSeats = cancelled.map((seat) => seat.id);
       } else {
-        await this.cancelOwnSeat(tx, ride, passengers, user.id);
+        closedSeats = [await this.cancelOwnSeat(tx, ride, passengers, user.id)];
       }
       return this.loadRide(tx, id, user);
     });
+    // After the commit: give back what the cancelled seats paid by bKash (FR-PA-4).
+    this.seatRefunds.refundSoon(closedSeats, 'CANCELLED');
+    return view;
   }
 
+  /**
+   * Starts paying the rider's fare for this ride through bKash (digital-first, README §14):
+   * the seat must be booked and not yet dropped off. Returns the payment with its checkoutUrl.
+   */
+  async startPayment(user: AuthUser, rideId: number): Promise<PaymentView> {
+    const [seat]: { id: number; status: string; farePaisa: number }[] = await this.dataSource.query(
+      `SELECT id, status, locked_fare_paisa AS "farePaisa" FROM ride_passengers
+        WHERE ride_id = $1 AND rider_id = $2
+        ORDER BY (status IN ('CONFIRMED', 'PICKED_UP')) DESC, id DESC
+        LIMIT 1`,
+      [rideId, user.id],
+    );
+    if (!seat) {
+      const [ride]: { id: number }[] = await this.dataSource.query('SELECT id FROM rides WHERE id = $1', [rideId]);
+      if (!ride) {
+        throw new NotFoundException(`Ride ${rideId} not found`);
+      }
+      throw new ForbiddenException('You have no seat on this ride');
+    }
+    if (!LIVE_SEAT_STATUSES.includes(seat.status)) {
+      throw new ConflictException(
+        seat.status === 'DROPPED' ? 'This trip is over: the fare was settled at drop-off' : 'Your seat on this ride is closed',
+      );
+    }
+    return this.payments.start({
+      purpose: PaymentPurpose.RIDE_FARE,
+      payerUserId: user.id,
+      ridePassengerId: seat.id,
+      amountPaisa: Number(seat.farePaisa),
+    });
+  }
+
+  /** Cancels the rider's own seat; returns its id. */
   private async cancelOwnSeat(
     tx: Tx,
     ride: RideRow,
     passengers: PassengerRow[],
     riderId: number,
-  ): Promise<void> {
+  ): Promise<number> {
     const mine = passengers.find(
       (p) => p.rider_id === riderId && LIVE_SEAT_STATUSES.includes(p.status),
     );
@@ -295,7 +340,7 @@ export class RidesService {
           mine.seats,
         ]);
       }
-      return;
+      return mine.id;
     }
     const someoneDropped = passengers.some((p) => p.status === 'DROPPED');
     if (someoneDropped && ride.status === 'IN_PROGRESS') {
@@ -306,6 +351,7 @@ export class RidesService {
     } else {
       await tx.rows(CANCEL_RIDE_SQL, [ride.id, 'RIDER_CANCELLED']);
     }
+    return mine.id;
   }
 
   // ------------------------------------------------- seat transaction steps

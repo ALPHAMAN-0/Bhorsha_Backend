@@ -13,6 +13,7 @@ import { RatingsController } from './ratings.controller.js';
 import { RatingsService } from './ratings.service.js';
 import { RidesController } from './rides.controller.js';
 import { RidesService } from './rides.service.js';
+import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 
 /**
@@ -35,6 +36,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
     DriverRidesService,
     RatingsService,
     TripReceiptService,
+    SeatRefundService,
   ],
   // Sharing's seat transaction writes rides and ride_passengers through RidesService;
   // safety checks that an SOS sender is on the ride with RidesService.findOne.
