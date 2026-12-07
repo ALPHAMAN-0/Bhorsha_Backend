@@ -21,6 +21,7 @@ import { CREATE_STAFF_EXAMPLES, CreateStaffDto } from './dto/create-staff.dto.js
 import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UPDATE_USER_EXAMPLES, UpdateUserDto } from './dto/update-user.dto.js';
 import { UsersService } from './users.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiTags('Users')
 @Controller('users')
@@ -43,6 +44,7 @@ export class UsersController {
   }
 
   @Roles(Role.ADMIN)
+  @Audit('STAFF_CREATED', 'users')
   @Post()
   @ApiOperation({ summary: 'Create an Admin or Support Officer account (Admin)' })
   @ApiBody({ type: CreateStaffDto, examples: CREATE_STAFF_EXAMPLES })
@@ -50,6 +52,7 @@ export class UsersController {
     return this.users.createStaff(dto);
   }
 
+  @Audit('USER_UPDATED', 'users')
   @Patch(':id')
   @ApiOperation({
     summary: 'Update a profile (owner or Admin)',
@@ -66,6 +69,7 @@ export class UsersController {
   }
 
   @Roles(Role.ADMIN)
+  @Audit('USER_DEACTIVATED', 'users')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Deactivate a user; users are never deleted (Admin)' })

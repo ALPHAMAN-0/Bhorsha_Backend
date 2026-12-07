@@ -1,0 +1,147 @@
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import type { DataSource } from 'typeorm';
+import type { DriversService } from '../fleet/drivers.service.js';
+import type { VehiclesService } from '../fleet/vehicles.service.js';
+import { DriverRidesService } from './driver-rides.service.js';
+import type { TripReceiptService } from './trip-receipt.service.js';
+
+interface Scene {
+  rideStatus?: string;
+  rideDriverId?: number;
+  passengerStatus?: string;
+  hasArrived?: boolean;
+  waitLeftSeconds?: number | null;
+  othersLive?: number;
+}
+
+/** A fake database: answers each query of noShow() by what the SQL does. */
+function setup(scene: Scene = {}) {
+  const {
+    rideStatus = 'ARRIVED',
+    rideDriverId = 20,
+    passengerStatus = 'CONFIRMED',
+    hasArrived = true,
+    waitLeftSeconds = 0,
+    othersLive = 0,
+  } = scene;
+  const noShowAt = new Date('2026-12-05T06:10:00Z');
+  const records = (rows: object[]) => ({ records: rows });
+
+  const query = vi.fn((sql: string) => {
+    if (sql.includes('FROM rides') && sql.includes('FOR UPDATE')) {
+      return [
+        { id: 8, status: rideStatus, driverId: rideDriverId, version: 3 },
+      ];
+    }
+    if (sql.includes('"waitLeftSeconds"')) {
+      return [
+        {
+          id: 31,
+          status: passengerStatus,
+          seats: 1,
+          hasArrived,
+          waitLeftSeconds,
+        },
+      ];
+    }
+    if (sql.includes("SET status = 'NO_SHOW'")) {
+      return records([
+        { passengerId: 31, passengerStatus: 'NO_SHOW', noShowAt },
+      ]);
+    }
+    if (sql.includes('SET seats_free')) {
+      return records([{ seatsFree: 2 }]);
+    }
+    if (sql.includes('count(*)')) {
+      return [{ live: othersLive }];
+    }
+    return records([]);
+  });
+  const runner = {
+    connect: vi.fn(),
+    startTransaction: vi.fn(),
+    commitTransaction: vi.fn(),
+    rollbackTransaction: vi.fn(),
+    release: vi.fn(),
+    query,
+  };
+  const service = new DriverRidesService(
+    { findMe: vi.fn().mockResolvedValue({}) } as unknown as DriversService,
+    {} as VehiclesService,
+    { createQueryRunner: () => runner } as unknown as DataSource,
+    {} as TripReceiptService,
+  );
+  const ran = (part: string) =>
+    query.mock.calls.some(([sql]) => sql.includes(part));
+  return { service, runner, ran, noShowAt };
+}
+
+describe('DriverRidesService.noShow', () => {
+  it('closes the seat as NO_SHOW and cancels a ride with nobody left', async () => {
+    const { service, runner, ran, noShowAt } = setup();
+
+    const result = await service.noShow(20, 8, 31);
+
+    expect(result).toEqual({
+      rideId: 8,
+      rideStatus: 'CANCELLED',
+      seatsFree: 2,
+      passengerId: 31,
+      passengerStatus: 'NO_SHOW',
+      noShowAt,
+    });
+    expect(ran("cancel_reason = 'RIDER_CANCELLED'")).toBe(true);
+    expect(runner.commitTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a shared ride going when other riders are still on it', async () => {
+    const { service, ran } = setup({ othersLive: 1 });
+
+    const result = await service.noShow(20, 8, 31);
+
+    expect(result).toMatchObject({ rideStatus: 'ARRIVED', seatsFree: 2 });
+    expect(ran("status = 'CANCELLED'")).toBe(false);
+    expect(ran("status = 'COMPLETED'")).toBe(false);
+  });
+
+  it('completes a ride whose other riders were already dropped off', async () => {
+    const { service, ran } = setup({ rideStatus: 'IN_PROGRESS' });
+
+    const result = await service.noShow(20, 8, 31);
+
+    expect(result.rideStatus).toBe('COMPLETED');
+    expect(ran("status = 'COMPLETED'")).toBe(true);
+  });
+
+  it('refuses before the driver has waited 5 minutes', async () => {
+    const { service, runner, ran } = setup({ waitLeftSeconds: 125 });
+
+    await expect(service.noShow(20, 8, 31)).rejects.toThrow(
+      new ConflictException('Wait 125 more seconds before marking a no-show'),
+    );
+    expect(ran("SET status = 'NO_SHOW'")).toBe(false);
+    expect(runner.rollbackTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('refuses before the driver has arrived', async () => {
+    const { service } = setup({ hasArrived: false, waitLeftSeconds: null });
+
+    await expect(service.noShow(20, 8, 31)).rejects.toThrow(
+      'Arrive at the pickup first',
+    );
+  });
+
+  it('refuses a rider who is already on board or closed', async () => {
+    const { service } = setup({ passengerStatus: 'PICKED_UP' });
+
+    await expect(service.noShow(20, 8, 31)).rejects.toThrow(
+      'This passenger is not waiting for a pickup',
+    );
+  });
+
+  it("refuses another driver's ride", async () => {
+    const { service } = setup({ rideDriverId: 99 });
+
+    await expect(service.noShow(20, 8, 31)).rejects.toThrow(ForbiddenException);
+  });
+});

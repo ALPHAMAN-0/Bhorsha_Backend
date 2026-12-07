@@ -4,12 +4,15 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { showPublicRoutesAsPublic } from './common/decorators/public.decorator.js';
+import { corsOrigins } from './config/cors.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const logger = new Logger('Bootstrap');
 
   configureApp(app);
+  // The driver app (driver-app/) calls the API from the browser.
+  app.enableCors({ origin: corsOrigins(process.env.CORS_ORIGINS) });
 
   // Configure Swagger Documentation at /api/docs
   const swaggerConfig = new DocumentBuilder()

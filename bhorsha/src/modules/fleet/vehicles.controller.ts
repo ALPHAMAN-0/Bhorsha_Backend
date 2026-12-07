@@ -18,6 +18,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { CreateVehicleDto } from './dto/create-vehicle.dto.js';
 import { UpdateVehicleDto } from './dto/update-vehicle.dto.js';
 import { VehiclesService } from './vehicles.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiDriverDomain()
 @Controller('vehicles')
@@ -25,6 +26,7 @@ export class VehiclesController {
   constructor(private readonly vehiclesService: VehiclesService) {}
 
   @ApiOperation({ summary: 'Add a vehicle (bike, car or CNG)' })
+  @Audit('VEHICLE_CREATED', 'vehicles')
   @Post()
   create(@CurrentUserId() userId: number, @Body() dto: CreateVehicleDto) {
     return this.vehiclesService.create(userId, dto);
@@ -49,6 +51,7 @@ export class VehiclesController {
   }
 
   @ApiOperation({ summary: 'Change the registration number of a vehicle' })
+  @Audit('VEHICLE_UPDATED', 'vehicles')
   @Patch(':id')
   update(
     @CurrentUserId() userId: number,
@@ -59,6 +62,7 @@ export class VehiclesController {
   }
 
   @ApiOperation({ summary: 'Remove a vehicle (soft delete)' })
+  @Audit('VEHICLE_REMOVED', 'vehicles')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(

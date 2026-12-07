@@ -1,15 +1,15 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { limitOf, positiveId } from '../../common/input.js';
-export interface AuditContext { userId: number; requestId?: string; ip?: string; }
+export interface AuditContext { userId: number | null; requestId?: string; ip?: string; }
 @Injectable()
 export class AuditLogsService {
   constructor(private readonly db: DataSource) {}
   // Call with the SAME transaction manager as the business change: audit and change commit together.
-  async record(manager: EntityManager, context: AuditContext, action: string, entity: string, entityId: number, oldValue: object | null, newValue: object | null): Promise<void> {
+  async record(manager: EntityManager, context: AuditContext, action: string, entity: string, entityId: number | null, oldValue: object | null, newValue: object | null): Promise<void> {
     await manager.query(`INSERT INTO audit_logs (user_id,action,entity,entity_id,old_value,new_value,ip_address,request_id)
       VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::inet,$8)`,
-      [context.userId,action,entity,String(entityId),oldValue ? JSON.stringify(oldValue) : null,newValue ? JSON.stringify(newValue) : null, context.ip ?? null,context.requestId ?? null]);
+      [context.userId,action,entity,entityId === null ? null : String(entityId),oldValue ? JSON.stringify(oldValue) : null,newValue ? JSON.stringify(newValue) : null, context.ip ?? null,context.requestId ?? null]);
   }
   async list(q: Record<string,unknown>) {
     const conditions: string[]=[]; const args: unknown[]=[];

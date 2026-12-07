@@ -22,6 +22,7 @@ import { CreateRideDto } from './dto/create-ride.dto.js';
 import { FindRidesQueryDto } from './dto/find-rides-query.dto.js';
 import { QuoteQueryDto } from './dto/quote-query.dto.js';
 import { RidesService } from './rides.service.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 /** The rider's rides: quote, book, list, view and cancel. */
 @ApiTags('Rider Domain')
@@ -35,6 +36,7 @@ export class RidesController {
     return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared);
   }
 
+  @Audit('RIDE_BOOKED', 'rides')
   @Post('rides')
   @ApiOperation({
     summary: 'Book a solo or shared ride (Rider)',
@@ -69,6 +71,7 @@ export class RidesController {
     return this.ridesService.findOne(user, id);
   }
 
+  @Audit('RIDE_CANCELLED', 'rides')
   @Post('rides/:id/cancel')
   @ApiOperation({
     summary: 'Cancel: a rider cancels their seat before pickup; the driver cancels the whole ride',

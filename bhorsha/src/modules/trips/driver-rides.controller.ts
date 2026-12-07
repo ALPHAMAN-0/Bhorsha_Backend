@@ -13,6 +13,7 @@ import { ApiDriverDomain } from '../../common/decorators/api-driver-domain.decor
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
 import { DriverRidesService } from './driver-rides.service.js';
 import { PickupDto } from './dto/pickup.dto.js';
+import { Audit } from '../../common/decorators/audit.decorator.js';
 
 @ApiDriverDomain()
 @Controller('rides')
@@ -26,6 +27,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Accept a ride request' })
+  @Audit('RIDE_ACCEPTED', 'rides')
   @Post(':id/accept')
   @HttpCode(HttpStatus.OK)
   accept(
@@ -36,6 +38,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Tell the rider I have arrived' })
+  @Audit('RIDE_ARRIVED', 'rides')
   @Post(':id/arrive')
   @HttpCode(HttpStatus.OK)
   arrive(
@@ -46,6 +49,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Pick up a passenger with their 4-digit PIN' })
+  @Audit('PASSENGER_PICKED_UP', 'ride_passengers')
   @Post(':id/passengers/:pid/pickup')
   @HttpCode(HttpStatus.OK)
   pickup(
@@ -58,6 +62,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Drop off a passenger' })
+  @Audit('PASSENGER_DROPPED_OFF', 'ride_passengers')
   @Post(':id/passengers/:pid/dropoff')
   @HttpCode(HttpStatus.OK)
   dropoff(
@@ -66,5 +71,20 @@ export class DriverRidesController {
     @Param('pid', ParseIntPipe) passengerId: number,
   ) {
     return this.driverRidesService.dropoff(userId, rideId, passengerId);
+  }
+
+  @ApiOperation({
+    summary:
+      'Mark a rider who did not come as a no-show (after 5 minutes at the pickup)',
+  })
+  @Audit('PASSENGER_NO_SHOW', 'ride_passengers')
+  @Post(':id/passengers/:pid/no-show')
+  @HttpCode(HttpStatus.OK)
+  noShow(
+    @CurrentUserId() userId: number,
+    @Param('id', ParseIntPipe) rideId: number,
+    @Param('pid', ParseIntPipe) passengerId: number,
+  ) {
+    return this.driverRidesService.noShow(userId, rideId, passengerId);
   }
 }
