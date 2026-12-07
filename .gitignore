@@ -11,3 +11,27 @@ pnpm-workspace.yaml
 turbo.json
 
 .claude/
+
+# Secrets: never commit. Only the example env files (placeholders) are kept.
+.env*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials.json
+service-account*.json
+client_secret*.json
+token.json
+*.tfstate
+*.tfstate.*
+kubeconfig
+.aws/
+.npmrc
+.pypirc
