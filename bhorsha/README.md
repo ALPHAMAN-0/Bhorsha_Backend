@@ -421,7 +421,7 @@ Checked against a fresh `siam001/bhorsha-db:2.0.0` database plus `pnpm migration
 | Rider (14) | Working (rewritten for DB v2 on 19 November); an SOS is emailed through Mailpit |
 | Support (16) | Working. Swagger shows their request bodies and filters. A case shows what happened in the app (`GET /cases/:id/logs`) |
 
-`test/rider-lifecycle.e2e-spec.ts` was written for the v1 API (a ride without coordinates, responses without the envelope, user 1 as a rider), so its 14 tests fail even though the endpoints work. `test/all-endpoints.e2e-spec.ts` covers the same endpoints for the current API.
+`test/rider-lifecycle.e2e-spec.ts` was removed (S2): it was written for the v1 API (a ride without coordinates, responses without the envelope, user 1 as a rider), so its 14 tests failed even though the endpoints work. `test/all-endpoints.e2e-spec.ts` covers the same endpoints for the current API.
 
 Built from the old "not built yet" list:
 
