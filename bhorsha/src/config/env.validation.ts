@@ -34,6 +34,16 @@ export function validateEnv(config: Record<string, unknown>) {
     }
   }
 
+  const retention = config.REQUEST_LOG_RETENTION_DAYS;
+  if (retention !== undefined && retention !== '' && !(typeof retention === 'string' && /^\d{1,4}$/.test(retention))) {
+    errors.push('REQUEST_LOG_RETENTION_DAYS must be a whole number of days (0 keeps every request log)');
+  }
+
+  const proxies = config.TRUST_PROXY;
+  if (proxies !== undefined && proxies !== '' && !(typeof proxies === 'string' && /^\d$/.test(proxies))) {
+    errors.push('TRUST_PROXY must be the number of proxies in front of the API, 0 to 9 (0: none)');
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }

@@ -14,7 +14,7 @@ import { PaymentsService } from './payments.service.js';
  * their own transaction (Tx from common/transaction.ts).
  *
  * Skeleton only: not registered in AppModule yet. Build order, one PR per step:
- *   1. Migrations setup: src/database/data-source.ts and the migration scripts.
+ *   1. Migrations setup: src/database/data-source.ts and the migration scripts (done: pnpm migration:run).
  *   2. Ledger core, cash only: commission at drop-off, driver earnings and dues.
  *   3. Idempotency-Key: src/common/idempotency.
  *   4. Payment intents with the fake provider: the whole bKash flow, offline.

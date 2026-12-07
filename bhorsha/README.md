@@ -48,7 +48,13 @@ JWT_ACCESS_SECRET=the-value-you-just-made
 docker compose up -d
 ```
 
-Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)`.
+Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)`. Then add the tables that are newer than the image. Today that is only `request_logs`, the [request log](#the-request-log):
+
+```bash
+pnpm migration:run
+```
+
+Run it again whenever a pull adds a file to `src/database/migrations/`. Without it the API still works, but it warns that it can't save request logs.
 
 **5. Start the API.**
 
@@ -91,6 +97,8 @@ docker compose down -v
 | `BCRYPT_ROUNDS` | `12` | Password hashing cost |
 | `ALLOW_X_USER_ID` | `false` | **Dev only.** `true` lets a request without a token use the `x-user-id` header ([details](#the-x-user-id-header-dev-only)) |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
+| `REQUEST_LOG_RETENTION_DAYS` | `90` | Days to keep each row of the [request log](#the-request-log); older rows are deleted every 6 hours. `0` keeps them all |
+| `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log gets the client's real IP. `0` locally; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code yet |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
@@ -158,6 +166,7 @@ Before login existed, endpoints read the user from an `x-user-id` header. While 
 - Request bodies and query strings are checked against a DTO. Unknown fields are refused with 400.
 - Money is in **Tk** in every request and response (up to 2 decimals); the database stores whole paisa (Tk 1 = 100 paisa). Times are UTC.
 - `password_hash` never appears in a response.
+- Every response has an `X-Request-Id` header, and an error repeats it as `meta.requestId`. Its first 8 characters are the reference code a user can quote to Support.
 
 **Success** (the response envelope from `TransformInterceptor`):
 
@@ -207,13 +216,24 @@ A failed validation lists every field:
 | 404 | `NOT_FOUND` | No such record or route |
 | 409 | `CONFLICT` | A database rule refused the change: a taken phone, email, licence or registration number, a full ride, a wrong ride state, a fare above the legal ceiling |
 | 409 | `BUSY` | Deadlock or lock timeout; retry the request |
-| 500 | `INTERNAL_SERVER_ERROR` | A bug. The body never contains the stack trace or SQL; the server log has them, under the same `requestId` |
+| 500 | `INTERNAL_SERVER_ERROR` | A bug. The body never contains the stack trace or SQL; the server log has them, under the same `requestId`, and the request log has the request |
 
 The filter turns PostgreSQL errors 23505, 23503 and 23514 into these 409s by constraint name. The friendly messages come from [databaseSQL.md §10](doc/databaseSQL.md#10-error-map-for-the-global-exception-filter) and live in `src/common/filters/database-error.map.ts`. Values the database can't parse (22003 out of range, 22P02 wrong format) become 400.
 
+### The request log
+
+The API saves one row per request in `request_logs` (`src/modules/audit/request-log.middleware.ts`), about a second after the answer, so Support can see what happened when someone reports a problem.
+
+- **Saved:** who (the logged-in user), what they did (the route, which Support reads in plain words such as "Accepted the ride"), which ride, the status, the error code and message the user saw, how long it took, the IP address and the app (user agent).
+- **Never saved:** request and response bodies, query strings, headers, and anything typed into a path that isn't a word or a numeric ID (it shows as `:x`). So no passwords, PINs, tokens, phone numbers or locations.
+- **Not saved at all:** the health check, and driver location updates that succeeded (one every few seconds per driver). Requests without a user are saved up to 120 a minute, so traffic from outside can't fill the table.
+- **A ride only for a logged-in user:** a request is tied to a ride only when its user is known, so nobody can add rows to someone else's ride.
+- **Reading it (Support+):** `GET /cases/:id/logs` tells the story of a case: every request on its ride, and what the reporter did in the 24 hours before reporting, oldest first, failed steps included. `GET /request-logs` finds a request by its reference code (`?requestId=1b560729`), a user, a ride or failures. Only admins see the IP address and app, and every `GET /request-logs` lookup is written to `audit_logs` (`VIEW_REQUEST_LOGS`).
+- **Kept** for `REQUEST_LOG_RETENTION_DAYS` (90 days by default). Rows are never edited.
+
 ## Endpoints
 
-56 routes: the 54 of §26, `POST /sos`, and the no-show of §12. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
+58 routes: the 54 of §26, `POST /sos`, the no-show of §12, and the two that read the [request log](#the-request-log) (`GET /cases/:id/logs`, `GET /request-logs`). Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
 
 ### Admin: Siam (`src/modules/identity`, `src/modules/pricing`)
 
@@ -281,6 +301,7 @@ The filter turns PostgreSQL errors 23505, 23503 and 23514 into these 409s by con
 | GET | `/cases/:id` | Reporter or Support+ | One case |
 | PATCH | `/cases/:id` | Support+ | Assign, add notes, resolve |
 | DELETE | `/cases/:id` | Reporter or Support+ | Withdraw a case |
+| GET | `/cases/:id/logs` | Support+ | What happened in the app around a case, in plain words: the ride's requests and the reporter's last 24 hours |
 | POST | `/strikes` | Support+ | Issue a strike |
 | GET | `/strikes` | Support+ | List strikes |
 | GET | `/strikes/:id` | Struck user or Support+ | One strike |
@@ -290,6 +311,7 @@ The filter turns PostgreSQL errors 23505, 23503 and 23514 into these 409s by con
 | PATCH | `/appeals/:id` | Support+ | Decide an appeal; 403 for the officer who issued the strike |
 | GET | `/audit-logs` | Support+ | Filter by user, entity and date |
 | GET | `/audit-logs/:id` | Support+ | One entry |
+| GET | `/request-logs` | Support+ | Every request, newest first: by reference code, user, ride or failures. IP and app for admins only |
 
 Support+ means Support Officer or Admin. The admin routes enforce their access with `@Roles()`. The other modules check access inside their services.
 
@@ -306,11 +328,13 @@ bhorsha/
 │   │   ├── dto/                 PaginationQueryDto (Roshni); Page<T>, @ApiPagination() (Siam); LIMIT_QUERY (Anyka)
 │   │   ├── filters/             global exception filter and the PostgreSQL error map (Siam)
 │   │   ├── guards/              JwtAuthGuard, RolesGuard (Siam); support-auth.ts (Anyka)
-│   │   ├── interceptors/        timing and the response envelope (Roshni)
+│   │   ├── interceptors/        timing, the response envelope and the audit interceptor (Roshni)
+│   │   ├── middleware/          LoggerMiddleware: the request ID and the request log line (Roshni)
 │   │   ├── input.ts             body checks for the support endpoints (Anyka)
 │   │   ├── money.ts             Tk <-> paisa
 │   │   └── transaction.ts       runInTransaction(); Tx lets two modules write in one transaction (the seat transaction)
 │   ├── config/                  env validation (Numman)
+│   ├── database/                data-source.ts for the TypeORM CLI, and migrations/ (pnpm migration:run)
 │   └── modules/                 the modules of the architecture (root README section 8)
 │       ├── identity/            users: auth, users, driver verification (Siam); User entity (Roshni)
 │       ├── fleet/               driver_profiles, vehicles: own profile, status, location, vehicles (Roshni)
@@ -321,7 +345,7 @@ bhorsha/
 │       │                        (Numman); route offers, invites (Roshni)
 │       ├── safety/              no table yet: SOS, emailed to the safety inbox (Numman)
 │       ├── trust/               support_cases, strikes, appeals (Anyka)
-│       ├── audit/               audit_logs (Anyka)
+│       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
 │       └── notify/              no table: email through SMTP (Numman)
 ├── test/                        end-to-end tests (Vitest + Supertest)
 ├── doc/                         databaseSQL.md, draw.io diagrams, setup photos
@@ -347,7 +371,7 @@ Two things about route order matter:
 3. **Errors.** Throw Nest exceptions (`NotFoundException`, `ConflictException`, …). Don't catch unique or check violations just to rethrow them: the global filter already turns them into 409 with the right message. Add new constraint names to `database-error.map.ts`.
 4. **Responses.** Return plain data; the interceptor wraps it in the envelope. For lists, return `{ data, meta: { page, limit, total } }` and add `@ApiPagination()`. Never return `passwordHash` or a PIN; build the response from the fields you mean to send.
 5. **Transactions.** Use a `QueryRunner` or `dataSource.transaction()`, and take locks in the order of [databaseSQL.md §9](doc/databaseSQL.md#9-transactions-the-api-must-run).
-6. **Wire it.** Register the entity with `TypeOrmModule.forFeature()` in your module, and the module in `app.module.ts`. Entity columns must match the real table in databaseSQL.md, because `synchronize` is off.
+6. **Wire it.** Register the entity with `TypeOrmModule.forFeature()` in your module, and the module in `app.module.ts`. Entity columns must match the real table in databaseSQL.md, because `synchronize` is off. A new table or column is a new file in `src/database/migrations/`. Give the route its plain words in `src/modules/audit/request-actions.ts` (what Support reads in the request log); a unit test fails until every route has them.
 7. **Test.** Put a `*.spec.ts` next to the service, add an `it` for the endpoint to `test/all-endpoints.e2e-spec.ts`, and run `pnpm test`, `pnpm test:endpoints`, `pnpm lint` and `pnpm build` before you push.
 
 ## Free hosting
@@ -363,10 +387,11 @@ The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](do
 | `pnpm build`, then `pnpm start:prod` | Compile to `dist/` and run it |
 | `pnpm lint` | oxlint (type-aware) on `src/` and `test/` |
 | `pnpm format` | Prettier on `src/` and `test/` |
+| `pnpm migration:run` | Build, then create the tables that are newer than the image (`request_logs`). `migration:show` lists the migrations; `migration:revert` undoes the last one |
 | `pnpm test` | Unit tests (`src/**/*.spec.ts`, Vitest); no database needed |
 | `pnpm test:cov` | Unit tests with coverage |
 | `pnpm test:e2e` | End-to-end tests (`test/*.e2e-spec.ts`); need the database running |
-| `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 56 endpoints, end to end. Needs the database and Mailpit |
+| `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 58 endpoints, end to end. Needs the database (after `pnpm migration:run`) and Mailpit |
 | `pnpm test:concurrency` | Only the load test: 50 parallel requests for the last seat |
 
 The unit tests cover the guards (including the `x-user-id` fallback), the error filter and its PostgreSQL map, register and login, user management, driver verification and fare rules. `test/all-endpoints.e2e-spec.ts` logs in with real tokens and creates its own accounts; only the seed admin must exist. The concurrency test sends `x-user-id`, so run it with `ALLOW_X_USER_ID=true` in `.env`. The end-to-end tests add rows to the database on every run; [doc/API-TESTING.md](doc/API-TESTING.md) shows how to run them on a throwaway database.
@@ -382,25 +407,29 @@ The unit tests cover the guards (including the `x-user-id` fallback), the error 
 | Errors about missing columns after a new `DB_IMAGE` | The old data volume is still there: `docker compose down -v`, then `docker compose up -d` |
 | 401 `Missing or invalid access token` in Swagger | Click **Authorize** and paste a fresh token. Tokens expire after 15 minutes and don't survive a change of `JWT_ACCESS_SECRET` |
 | 401 when sending `x-user-id` | Set `ALLOW_X_USER_ID=true` in `.env` and restart, and don't send an `Authorization` header with it |
-| 500 with `requestId` | Look for that `requestId` in the API's terminal output; the stack trace is there |
+| 500 with `requestId` | Find the request with `GET /request-logs?requestId=` and its first 8 characters. The stack trace is in the API's terminal output, under the same `requestId` |
+| `The request_logs table is missing: run pnpm migration:run` | Run `pnpm migration:run` with the database up. Requests work in the meantime; they just aren't saved |
 
 ## Status and known issues
 
-Checked against a fresh `siam001/bhorsha-db:2.0.0` database on 20 November 2026: all 55 endpoints work. `pnpm test:endpoints` passes (56 tests), as do the unit tests and the 50-rider seat race.
+Checked against a fresh `siam001/bhorsha-db:2.0.0` database plus `pnpm migration:run` on 7 December 2026: all 58 endpoints work. `pnpm test:endpoints` passes (60 tests), as do the unit tests.
 
 | Area | Status |
 |---|---|
 | Admin (11 endpoints) | Working |
 | Driver (16) | Working. Invites quote the same shared fare as a rider's own request (`fare_rules.share_discount_bps`) |
 | Rider (14) | Working (rewritten for DB v2 on 19 November); an SOS is emailed through Mailpit |
-| Support (14) | Working. Swagger now shows their request bodies and filters |
+| Support (16) | Working. Swagger shows their request bodies and filters. A case shows what happened in the app (`GET /cases/:id/logs`) |
 
 `test/rider-lifecycle.e2e-spec.ts` was written for the v1 API (a ride without coordinates, responses without the envelope, user 1 as a rider), so its 14 tests fail even though the endpoints work. `test/all-endpoints.e2e-spec.ts` covers the same endpoints for the current API.
 
-Not built yet:
+Built from the old "not built yet" list:
 
-- **Siam:** TypeORM migrations and `src/database/data-source.ts`.
-- **Anyka:** the request-ID and logging middleware, and the `AuditInterceptor` that logs every POST, PUT, PATCH and DELETE. Until the middleware exists, the error filter makes up a `requestId` for each error.
+- TypeORM migrations: `src/database/data-source.ts` and `pnpm migration:run` (Siam).
+- The request ID and request logging (Roshni, R1): `LoggerMiddleware` gives every request its ID and logs one line per request. `RequestLogMiddleware` (Siam) saves the same request, under the same ID, in `request_logs`.
+- The audit interceptor (Roshni, R2): every POST, PUT, PATCH and DELETE marked `@Audit()` writes a row to `audit_logs`; cases, strikes and appeals write their own rows with the before and after values.
+
+Not built yet: a rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 
 ## Team workflow
 

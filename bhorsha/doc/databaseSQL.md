@@ -114,7 +114,8 @@ handover legs, stops, outbox and idempotency keys arrive as additive migrations 
 | 12 | `appeals` | trust | `Appeal` | An appeal against a strike, decided by another officer |
 | 13 | `audit_logs` | audit | `AuditLog` | Who changed what, with old and new values |
 
-`typeorm_migrations` is TypeORM's bookkeeping table, not part of the model.
+`typeorm_migrations` is TypeORM's bookkeeping table, not part of the model. `request_logs`, the API's request log, is
+added after the image by a migration of the API repo ([§6 audit](#audit)), so the counts above leave it out.
 
 ---
 
@@ -561,6 +562,31 @@ Index: `ix_appeals_pending (created_at) WHERE status = 'PENDING'` (72-hour SLA).
 Rules: `ck_audit_logs_no_secrets`. Trigger: `trg_audit_logs_append_only` (UPDATE and DELETE fail with 42501).
 Indexes: `ix_audit_logs_entity (entity, entity_id, id DESC)`, `ix_audit_logs_user (user_id, id DESC)`,
 `ix_audit_logs_created`.
+
+#### `request_logs` (added by a migration, not in the image)
+
+Created by `src/database/migrations/1796282598000-RequestLogs.ts` in the API repo (`pnpm migration:run`). One row
+per API request, written by the API's request-log middleware about a second after the answer. It stores no bodies,
+query strings or headers.
+
+| Column | Type | Null | Notes |
+| --- | --- | --- | --- |
+| `id` | `bigint` identity | No | **PK**; cursor pagination |
+| `request_id` | `uuid` | No | The `X-Request-Id` header and `meta.requestId`; also `audit_logs.request_id` |
+| `created_at` | `timestamptz` | No | When the API received the request |
+| `user_id` | `integer` | Yes | The logged-in user; NULL before login or with a refused token. No FK on purpose |
+| `method`, `route` | `varchar` | No / Yes | e.g. `POST`, `/api/v1/rides/:id/cancel`. `route` is NULL when no route matched |
+| `path` | `varchar(500)` | No | The path called, without the query string. Parts that aren't words or numeric IDs show as `:x` |
+| `ride_id` | `integer` | Yes | The ride a logged-in user's request was about. No FK on purpose |
+| `status`, `duration_ms` | `smallint`, `integer` | No | HTTP status (499: the client left before the answer) and time taken |
+| `error_code`, `error_message` | `varchar` | Yes | What the client was shown |
+| `ip_address`, `user_agent` | `inet`, `varchar(200)` | Yes | The API shows them to admins only |
+
+Rules: `ck_request_logs_status`, `ck_request_logs_duration`. Trigger: `trg_request_logs_no_update` (UPDATE fails with
+42501). DELETE is allowed: the API deletes rows older than `REQUEST_LOG_RETENTION_DAYS` (90 by default).
+Indexes: `ix_request_logs_request (request_id)`, `ix_request_logs_user (user_id, id DESC)`,
+`ix_request_logs_ride (ride_id, id DESC)`, `ix_request_logs_errors (id DESC) WHERE status >= 400`,
+`ix_request_logs_created`.
 
 ---
 

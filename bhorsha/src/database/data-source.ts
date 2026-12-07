@@ -1,11 +1,41 @@
 /**
- * Data source for the TypeORM CLI: `pnpm migration:generate` and `pnpm migration:run`.
- * The API doesn't import this file; it connects through TypeOrmModule in app.module.ts.
+ * Data source for the TypeORM CLI: `pnpm migration:run`, `migration:revert` and `migration:show`.
+ * The API doesn't import this file; it connects through TypeOrmModule in app.module.ts, with
+ * the same DB_* variables. There is no ts-node here, so the scripts build first and the CLI
+ * runs the compiled copy in dist/.
  *
- * TODO(payments step 1, see modules/ledger/ledger.module.ts): export a DataSource
- * built from the same DB_* variables as app.module.ts, with synchronize off and the
- * migrations in src/database/migrations, then add the two scripts to package.json.
- * The database image (2.0.0) has no ledger tables, so they arrive as migrations
- * (doc/databaseSQL.md section 1).
+ * The database image (2.0.0) creates the 13 tables of doc/databaseSQL.md and records its
+ * baseline migration in typeorm_migrations. Only the tables added after it live in
+ * src/database/migrations: request_logs now, the ledger tables later (payments step 1 in
+ * modules/ledger/ledger.module.ts; doc/databaseSQL.md section 1).
  */
-export {};
+import { existsSync } from 'node:fs';
+import { DataSource } from 'typeorm';
+
+// The CLI has no ConfigModule, so it reads bhorsha/.env itself. A variable already set in
+// the shell wins, so `DB_HOST=... DB_SSL=true pnpm migration:run` reaches another database.
+if (existsSync('.env')) {
+  process.loadEnvFile('.env');
+}
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is not set: copy .env.example to .env, or set it in the shell`);
+  }
+  return value;
+}
+
+export default new DataSource({
+  type: 'postgres',
+  host: required('DB_HOST'),
+  port: Number(required('DB_PORT')),
+  username: required('DB_USER'),
+  password: process.env.DB_PASSWORD || '',
+  database: required('DB_NAME'),
+  ssl: process.env.DB_SSL === 'true',
+  synchronize: false,
+  // Forward slashes, so the glob also works on Windows.
+  migrations: [`${import.meta.dirname.replaceAll('\\', '/')}/migrations/*.js`],
+  migrationsTableName: 'typeorm_migrations',
+});

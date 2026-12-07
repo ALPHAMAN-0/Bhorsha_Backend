@@ -1,0 +1,97 @@
+/**
+ * What each endpoint means in plain words, for the officer who reads a case's activity
+ * (GET /cases/:id/logs) or the request log (GET /request-logs): "Booked a ride", not
+ * "POST /api/v1/rides". Keyed by method and route pattern, without the /api/v1 prefix.
+ *
+ * request-actions.spec.ts fails when a registered route has no entry, so a new endpoint
+ * gets its words here in the same PR.
+ */
+export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
+  'GET /': 'Health check',
+
+  // identity
+  'POST /auth/register': 'Signed up',
+  'POST /auth/login': 'Logged in',
+  'GET /users': 'Looked at the user list',
+  'GET /users/:id': 'Looked at a user',
+  'POST /users': 'Created a staff account',
+  'PATCH /users/:id': 'Changed a profile',
+  'DELETE /users/:id': 'Deactivated a user',
+  'GET /drivers': 'Looked at the driver list',
+  'PATCH /drivers/:id/verify': 'Approved or rejected a driver',
+
+  // fleet
+  'GET /drivers/me': 'Opened their driver profile',
+  'PATCH /drivers/me/status': 'Went online or offline',
+  'PUT /drivers/me/location': 'Sent their location',
+  'POST /vehicles': 'Added a vehicle',
+  'GET /vehicles/my': 'Looked at their vehicles',
+  'GET /vehicles/:id': 'Looked at a vehicle',
+  'PATCH /vehicles/:id': "Changed a vehicle's registration",
+  'DELETE /vehicles/:id': 'Removed a vehicle',
+
+  // pricing
+  'GET /fare-rules': 'Looked at the fare rules',
+  'PATCH /fare-rules/:id': 'Changed a fare rule',
+
+  // trips
+  'GET /rides/quote': 'Checked a fare',
+  'POST /rides': 'Booked a ride',
+  'GET /rides/my': 'Looked at their rides',
+  'GET /rides': 'Looked at all rides',
+  'GET /rides/:id': 'Looked at the ride',
+  'POST /rides/:id/cancel': 'Cancelled the ride',
+  'GET /rides/open': 'Looked for ride requests',
+  'POST /rides/:id/accept': 'Accepted the ride',
+  'POST /rides/:id/arrive': 'Arrived at pickup',
+  'POST /rides/:id/passengers/:pid/pickup': 'Picked up a rider with the PIN',
+  'POST /rides/:id/passengers/:pid/dropoff': 'Dropped off a rider',
+  'POST /rides/:id/passengers/:pid/no-show': 'Marked a rider as a no-show',
+  'POST /ratings': 'Rated the trip',
+
+  // sharing
+  'GET /route-offers/nearby': 'Looked for shared rides nearby',
+  'POST /route-offers': 'Offered free seats on their route',
+  'DELETE /route-offers/:id': 'Withdrew a route offer',
+  'POST /join-requests': 'Asked to join a shared ride',
+  'GET /join-requests/my': 'Looked at their join requests',
+  'POST /join-requests/:id/accept': 'Accepted a join request',
+  'POST /join-requests/:id/decline': 'Declined a join request',
+  'POST /rides/:id/invites': 'Invited a rider to share the ride',
+
+  // safety
+  'POST /rides/:id/sos': 'Pressed SOS on the ride',
+  'POST /sos': 'Pressed SOS',
+
+  // trust
+  'POST /cases': 'Reported a problem',
+  'GET /cases': 'Looked at the case queue',
+  'GET /cases/:id': 'Looked at a case',
+  'GET /cases/:id/logs': "Read a case's activity",
+  'PATCH /cases/:id': 'Updated a case',
+  'DELETE /cases/:id': 'Withdrew a case',
+  'POST /strikes': 'Gave a strike',
+  'GET /strikes': 'Looked at strikes',
+  'GET /strikes/:id': 'Looked at a strike',
+  'PATCH /strikes/:id': "Changed a strike's reason",
+  'DELETE /strikes/:id': 'Revoked a strike',
+  'POST /strikes/:id/appeals': 'Appealed a strike',
+  'PATCH /appeals/:id': 'Decided an appeal',
+
+  // audit
+  'GET /audit-logs': 'Read the audit trail',
+  'GET /audit-logs/:id': 'Read an audit entry',
+  'GET /request-logs': 'Read the request log',
+};
+
+const PREFIX = '/api/v1';
+
+/** The plain-words action of a logged request: its route's entry, else the method and route. */
+export function actionOf(method: string, route: string | null): string {
+  if (route === null) {
+    return 'Called an address that does not exist';
+  }
+  const path = route.startsWith(PREFIX) ? route.slice(PREFIX.length).replace(/\/$/, '') || '/' : route;
+  const verb = method === 'HEAD' ? 'GET' : method;
+  return REQUEST_ACTIONS[`${verb} ${path}`] ?? `${verb} ${path}`;
+}

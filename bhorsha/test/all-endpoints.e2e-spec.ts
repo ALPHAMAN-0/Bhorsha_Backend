@@ -8,10 +8,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { AuditLogsService } from '../src/modules/audit/audit-logs.service.js';
+import { RequestLogsService } from '../src/modules/audit/request-logs.service.js';
 import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.service.js';
 
 /**
- * Every one of the 56 endpoints, called the way a client calls them (real login
+ * Every one of the 58 endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
  * accounts -> driver setup -> a solo ride -> a shared ride -> support cases ->
  * the driver heartbeat.
@@ -98,7 +99,7 @@ function expectedFare(rule: Body, distanceM: number) {
   return { solo: Math.min(solo, ceiling) / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
-describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
+describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
   // A random spot in central Dhaka, so earlier runs' rides and offers are not "nearby".
   const spot: Point = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
   const near = (dLat: number, dLng: number): Point => ({ lat: spot.lat + dLat, lng: spot.lng + dLng });
@@ -750,7 +751,7 @@ describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
   });
 
   // ------------------------------------------------------------------------------------------
-  describe('Support: cases, strikes, appeals and the audit log (14 endpoints)', () => {
+  describe('Support: cases, strikes, appeals, the audit log and the request log (16 endpoints)', () => {
     it('POST /cases: anyone reports; OVERCHARGE needs the amount in Tk', async () => {
       const body = await expectCall(201, 'post', '/cases', riderA, {
         type: 'OVERCHARGE',
@@ -788,6 +789,33 @@ describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(200, 'get', `/cases/${caseId}`, officerB);
       await expectCall(403, 'get', `/cases/${caseId}`, riderB);
       await expectCall(404, 'get', '/cases/999999', officerA);
+    });
+
+    it("GET /cases/:id/logs: the ride's story and the reporter's day, oldest first, whose each step is", async () => {
+      await app.get(RequestLogsService).flush(); // rows are saved about a second after each request
+      const body = await expectCall(200, 'get', `/cases/${caseId}/logs`, officerA);
+      const rows: Body[] = body.data;
+      const step = (action: string, status: number) =>
+        rows.find((r) => r.action === action && r.status === status && r.ride_id === soloRideId);
+      expect(step('Booked a ride', 201)).toMatchObject({ party: 'REPORTER', user_id: riderA.id, method: 'POST' });
+      expect(step('Accepted the ride', 200)).toMatchObject({ party: 'SUBJECT', user_id: driver.id });
+      expect(step('Accepted the ride', 409)).toMatchObject({ party: 'OTHER', user_id: otherDriver.id });
+      expect(step('Picked up a rider with the PIN', 400)).toMatchObject({ party: 'SUBJECT', error_code: 'BAD_REQUEST' });
+      expect(step('Dropped off a rider', 200)).toMatchObject({ party: 'SUBJECT' });
+      expect(step('Reported a problem', 201)).toMatchObject({ party: 'REPORTER', path: '/api/v1/cases' });
+      const times = rows.map((r) => new Date(r.created_at).getTime());
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      // Successful reads (the app polling the ride) only with all=true; failed ones always.
+      expect(rows.every((r) => r.method !== 'GET' || r.status >= 400)).toBe(true);
+      expect(rows.some((r) => r.method === 'GET' && r.status === 403 && r.user_id === riderB.id)).toBe(true);
+      const all = await expectCall(200, 'get', `/cases/${caseId}/logs?all=true&limit=500`, officerA);
+      expect(all.data.some((r: Body) => r.action === 'Looked at the ride' && r.status === 200)).toBe(true);
+      expect(body.meta).toMatchObject({ case_id: caseId, ride_id: soloRideId, all: false, limit: 200 });
+
+      await expectCall(403, 'get', `/cases/${caseId}/logs`, riderA); // not even the reporter
+      await expectCall(404, 'get', '/cases/999999/logs', officerA);
+      await expectCall(400, 'get', `/cases/${caseId}/logs?limit=501`, officerA);
+      await expectCall(400, 'get', `/cases/${caseId}/logs?all=yes`, officerA);
     });
 
     it('PATCH /cases/:id: assign, review and uphold; a closed case is final', async () => {
@@ -922,10 +950,48 @@ describe('All 56 endpoints (e2e)', { timeout: 30_000 }, () => {
       expect(body.data).toMatchObject({ id: latest.id, action: 'APPEAL_DECIDED' });
       expect(body.data.old_value.status).toBe('PENDING');
       expect(body.data.new_value.status).toBe('ACCEPTED');
+      expect(body.data.request_id, 'the request-ID middleware fills it').toMatch(/^[0-9a-f-]{36}$/);
       await expectCall(400, 'get', '/audit-logs/abc', admin);
       await expectCall(404, 'get', '/audit-logs/99999999', admin);
       await expectCall(400, 'get', '/audit-logs/99999999999999999999', admin);
       await expectCall(403, 'get', `/audit-logs/${latest.id}`, driver);
+    });
+
+    it('GET /request-logs: every request; the reference code of an error finds it', async () => {
+      // Every answer carries its request ID; an error answer also shows it as meta.requestId.
+      const failed = await request(app.getHttpServer())
+        .get('/api/v1/cases?status=LOST')
+        .set('Authorization', `Bearer ${officerA.token}`);
+      expect(failed.status).toBe(400);
+      const reference: string = failed.body.meta.requestId;
+      expect(failed.headers['x-request-id']).toBe(reference);
+
+      await app.get(RequestLogsService).flush();
+      const found = await expectCall(200, 'get', `/request-logs?requestId=${reference.slice(0, 8)}`, admin);
+      expect(found.data).toContainEqual(
+        expect.objectContaining({
+          request_id: reference,
+          user_id: officerA.id,
+          action: 'Looked at the case queue',
+          route: '/api/v1/cases',
+          path: '/api/v1/cases', // never the query string
+          status: 400,
+          error_code: 'BAD_REQUEST',
+        }),
+      );
+
+      const errors = await expectCall(200, 'get', `/request-logs?errors=true&userId=${officerA.id}&limit=5`, admin);
+      expect(errors.data.length).toBeGreaterThan(0);
+      expect(errors.data.every((r: Body) => r.status >= 400 && r.user_id === officerA.id)).toBe(true);
+      const ride = await expectCall(200, 'get', `/request-logs?rideId=${soloRideId}&limit=100`, officerB);
+      expect(ride.data.every((r: Body) => r.ride_id === soloRideId)).toBe(true);
+      const last = ride.data[ride.data.length - 1].id;
+      const older = await expectCall(200, 'get', `/request-logs?rideId=${soloRideId}&cursor=${last}`, officerB);
+      expect(older.data.every((r: Body) => BigInt(r.id) < BigInt(last))).toBe(true);
+
+      await expectCall(403, 'get', '/request-logs', riderA);
+      await expectCall(400, 'get', '/request-logs?requestId=1b56', admin);
+      await expectCall(400, 'get', '/request-logs?errors=yes', admin);
     });
   });
 

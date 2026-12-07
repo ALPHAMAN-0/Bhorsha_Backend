@@ -50,3 +50,6 @@ services:
       # The design value is 12. Raise it (e.g. 600) for Swagger demos.
       - key: RIDER_REQUEST_TTL_SECONDS
         value: "12"
+      # The request log saves client IPs, but Render's proxies sit in front of the API. Add
+      # TRUST_PROXY in the dashboard once you know their number: bhorsha/doc/DEPLOY.md,
+      # "Client IP addresses". Without it, every row shows a proxy's address.

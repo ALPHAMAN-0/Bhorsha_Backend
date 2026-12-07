@@ -10,6 +10,7 @@ import {
   AuditLogsService,
   type AuditContext,
 } from '../audit/audit-logs.service.js';
+import { RequestLogsService } from '../audit/request-logs.service.js';
 import {
   type Principal,
   ownOrOfficer,
@@ -53,6 +54,7 @@ export class CasesService {
   constructor(
     private readonly db: DataSource,
     private readonly audit: AuditLogsService,
+    private readonly requestLogs: RequestLogsService,
   ) {}
 
   async create(
@@ -136,6 +138,29 @@ export class CasesService {
     ownOrOfficer(u, row.reporter_id);
 
     return caseView(row);
+  }
+
+  /** What happened in the app around a case (officers only; the controller checks). */
+  async logs(id: number, q: Record<string, unknown>) {
+    const [row] = await this.db.query(
+      'SELECT id, reporter_id, subject_id, ride_id, created_at FROM support_cases WHERE id=$1',
+      [id],
+    );
+
+    if (!row) {
+      throw new NotFoundException('Case not found');
+    }
+
+    return this.requestLogs.forCase(
+      {
+        caseId: row.id,
+        reporterId: row.reporter_id,
+        subjectId: row.subject_id,
+        rideId: row.ride_id,
+        reportedAt: row.created_at,
+      },
+      q,
+    );
   }
 
   async update(
