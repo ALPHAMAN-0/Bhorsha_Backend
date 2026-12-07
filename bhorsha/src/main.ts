@@ -13,8 +13,12 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
   configureApp(app);
-  // The driver app (driver-app/) calls the API from the browser.
-  app.enableCors({ origin: corsOrigins(process.env.CORS_ORIGINS) });
+  // The driver app (driver-app/) calls the API from the browser. It may read X-Request-Id,
+  // the reference code a user quotes to Support.
+  app.enableCors({
+    origin: corsOrigins(process.env.CORS_ORIGINS),
+    exposedHeaders: ['X-Request-Id'],
+  });
   // Behind proxies (Render), the client's address is in X-Forwarded-For. Express takes it from
   // there only for this many proxies: never more, or a client could write its own address.
   const proxies = Number(app.get(ConfigService).get<string>('TRUST_PROXY') || 0);

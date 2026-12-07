@@ -49,7 +49,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const requestId = request.requestId ?? randomUUID();
     const described = this.describe(exception);
 
-    const where = `${request.method} ${request.originalUrl} requestId=${requestId}`;
+    // Without the query string, which can hold phone numbers and locations.
+    const where = `${request.method} ${request.originalUrl.split('?', 1)[0]} requestId=${requestId}`;
     if (described.status >= 500) {
       this.logger.error(
         `${where} -> ${described.status}`,
