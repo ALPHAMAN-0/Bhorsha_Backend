@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { FleetModule } from '../fleet/fleet.module.js';
+import { LedgerModule } from '../ledger/ledger.module.js';
 import { NotifyModule } from '../notify/notify.module.js';
 import { PricingModule } from '../pricing/pricing.module.js';
 import { DriverRidesController } from './driver-rides.controller.js';
@@ -25,6 +26,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
     FleetModule, // the driver's profile and vehicle types
     PricingModule, // fares for quotes and bookings
     NotifyModule, // the receipt email
+    LedgerModule, // each fare is settled in the drop-off's transaction
   ],
   // DriverRidesController first: GET /rides/open must be registered before GET /rides/:id.
   controllers: [DriverRidesController, RidesController, RatingsController],

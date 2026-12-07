@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { DriversService } from '../fleet/drivers.service.js';
 import type { VehiclesService } from '../fleet/vehicles.service.js';
+import type { LedgerService } from '../ledger/ledger.service.js';
 import { DriverRidesService } from './driver-rides.service.js';
 import type { TripReceiptService } from './trip-receipt.service.js';
 
@@ -70,6 +71,7 @@ function setup(scene: Scene = {}) {
     {} as VehiclesService,
     { createQueryRunner: () => runner } as unknown as DataSource,
     {} as TripReceiptService,
+    {} as LedgerService,
   );
   const ran = (part: string) =>
     query.mock.calls.some(([sql]) => sql.includes(part));

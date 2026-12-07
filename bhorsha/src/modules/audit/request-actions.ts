@@ -47,6 +47,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /rides/:id/passengers/:pid/pickup': 'Picked up a rider with the PIN',
   'POST /rides/:id/passengers/:pid/dropoff': 'Dropped off a rider',
   'POST /rides/:id/passengers/:pid/no-show': 'Marked a rider as a no-show',
+  'POST /rides/:id/passengers/:pid/change': "Recorded change they couldn't give",
   'POST /ratings': 'Rated the trip',
 
   // sharing
@@ -77,6 +78,13 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'DELETE /strikes/:id': 'Revoked a strike',
   'POST /strikes/:id/appeals': 'Appealed a strike',
   'PATCH /appeals/:id': 'Decided an appeal',
+
+  // ledger
+  'GET /drivers/me/earnings': 'Looked at their earnings and dues',
+  'GET /riders/me/balance': 'Looked at their ride credit',
+  'GET /ledger/accounts': 'Looked at the books',
+  'GET /ledger/transfers': 'Looked at money movements',
+  'GET /ledger/check': 'Checked that the books balance',
 
   // audit
   'GET /audit-logs': 'Read the audit trail',

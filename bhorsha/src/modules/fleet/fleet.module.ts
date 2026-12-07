@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module.js';
+import { LedgerModule } from '../ledger/ledger.module.js';
 import { DriverHeartbeatService } from './driver-heartbeat.service.js';
 import { DriversController } from './drivers.controller.js';
 import { DriversService } from './drivers.service.js';
@@ -17,6 +18,7 @@ import { VehiclesService } from './vehicles.service.js';
   imports: [
     TypeOrmModule.forFeature([DriverProfile, Vehicle]),
     AuditModule, // the audit row for each automatic offline
+    LedgerModule, // a driver above the dues limit can't go online
   ],
   controllers: [VehiclesController, DriversController],
   providers: [VehiclesService, DriversService, DriverHeartbeatService],

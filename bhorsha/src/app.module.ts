@@ -12,6 +12,7 @@ import { validateEnv } from './config/env.validation.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { FleetModule } from './modules/fleet/fleet.module.js';
 import { IdentityModule } from './modules/identity/identity.module.js';
+import { LedgerModule } from './modules/ledger/ledger.module.js';
 import { NotifyModule } from './modules/notify/notify.module.js';
 import { PricingModule } from './modules/pricing/pricing.module.js';
 import { SafetyModule } from './modules/safety/safety.module.js';
@@ -57,6 +58,7 @@ import { TrustModule } from './modules/trust/trust.module.js';
     TrustModule,
     AuditModule,
     NotifyModule,
+    LedgerModule,
   ],
   controllers: [AppController],
   providers: [

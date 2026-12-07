@@ -13,7 +13,7 @@ import { RequestLogsService } from '../src/modules/audit/request-logs.service.js
 import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.service.js';
 
 /**
- * Every one of the 58 endpoints, called the way a client calls them (real login
+ * Every one of the 64 endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
  * accounts -> driver setup -> a solo ride -> a shared ride -> support cases ->
  * the driver heartbeat.
@@ -117,7 +117,7 @@ function expectedFare(rule: Body, distanceM: number) {
   return { solo: Math.min(solo, ceiling) / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
-describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
+describe('All 64 endpoints (e2e)', { timeout: 30_000 }, () => {
   // A random spot in central Dhaka, so earlier runs' rides and offers are not "nearby".
   const spot: Point = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
   const near = (dLat: number, dLng: number): Point => ({ lat: spot.lat + dLat, lng: spot.lng + dLng });
@@ -555,6 +555,14 @@ describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
         passengerStatus: 'DROPPED',
         fareTk: soloSeat.fare_bdt,
       });
+      // S3: the cash fare is settled in the same transaction; the driver collects the whole fare.
+      expect(body.data.payment).toMatchObject({
+        method: 'CASH',
+        fareTk: soloSeat.fare_bdt,
+        commissionTk: Math.round(soloSeat.fare_bdt * 15) / 100,
+        creditUsedTk: 0,
+        cashToCollectTk: soloSeat.fare_bdt,
+      });
       await expectCall(409, 'post', path, driver);
     });
 
@@ -781,6 +789,62 @@ describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
       for (const hidden of ['phone', 'pickup', 'drop', 'fare_bdt', 'pickup_pin']) {
         expect(coRider).not.toHaveProperty(hidden);
       }
+    });
+  });
+
+  // ------------------------------------------------------------------------------------------
+  describe('The ledger: earnings, dues, change and the books (6 endpoints)', () => {
+    it('GET /drivers/me/earnings: the commission on each cash fare is owed by the driver', async () => {
+      const body = await expectCall(200, 'get', '/drivers/me/earnings?limit=50', driver);
+      const fares = body.data.entries.filter((e: Body) => e.kind === 'CASH_FARE');
+      expect(fares.length).toBeGreaterThanOrEqual(3); // the solo ride and both shared seats
+      const solo = fares.find((e: Body) => e.ridePassengerId === soloSeat.id);
+      expect(solo).toMatchObject({ account: 'DRIVER_DUES', amountTk: -Math.round(soloSeat.fare_bdt * 15) / 100 });
+      expect(body.data.duesTk).toBeGreaterThan(0);
+      expect(body.data.netTk).toBe(Math.round((body.data.earningsTk - body.data.duesTk) * 100) / 100);
+      expect(body.data.canGoOnline).toBe(true);
+      const firstPage = await expectCall(200, 'get', '/drivers/me/earnings?limit=1', driver);
+      expect(firstPage.meta.nextCursor).toBe(firstPage.data.entries[0].id);
+      const secondPage = await expectCall(200, 'get', `/drivers/me/earnings?limit=1&cursor=${firstPage.meta.nextCursor}`, driver);
+      expect(secondPage.data.entries[0].id).toBeLessThan(firstPage.data.entries[0].id);
+      await expectCall(403, 'get', '/drivers/me/earnings', riderA);
+      await expectCall(400, 'get', '/drivers/me/earnings?limit=500', driver);
+    });
+
+    it("POST /rides/:id/passengers/:pid/change: change the driver couldn't give becomes ride credit", async () => {
+      const path = `/rides/${soloRideId}/passengers/${soloSeat.id}/change`;
+      await expectCall(403, 'post', path, otherDriver, { changeTk: 40 });
+      await expectCall(400, 'post', path, driver, { changeTk: 0 });
+      await expectCall(400, 'post', path, driver, { changeTk: 5000 }); // above MAX_CHANGE_TK
+      const body = await expectCall(200, 'post', path, driver, { changeTk: 40 });
+      expect(body.data).toMatchObject({ passengerId: soloSeat.id, riderId: riderA.id, changeTk: 40, recorded: true });
+      const again = await expectCall(200, 'post', path, driver, { changeTk: 55 });
+      expect(again.data).toMatchObject({ changeTk: 40, recorded: false }); // once per seat: the first amount stands
+      await expectCall(404, 'post', `/rides/${soloRideId}/passengers/999999/change`, driver, { changeTk: 10 });
+    });
+
+    it('GET /riders/me/balance: the rider sees the credit; it pays part of the next cash fare', async () => {
+      const body = await expectCall(200, 'get', '/riders/me/balance', riderA);
+      expect(body.data).toMatchObject({ creditTk: 40, feesOwedTk: 0 });
+      expect(body.data.entries[0]).toMatchObject({ kind: 'CHANGE_TO_CREDIT', account: 'RIDER_CREDIT', amountTk: 40 });
+      expect(body.meta.nextCursor).toBeNull();
+      await expectCall(403, 'get', '/riders/me/balance', driver);
+    });
+
+    it('GET /ledger/check, /ledger/accounts and /ledger/transfers: the books balance (NFR-04)', async () => {
+      const check = await expectCall(200, 'get', '/ledger/check', officerA);
+      expect(check.data).toMatchObject({ balanced: true, unbalanced: [] });
+      expect(check.data.transfersChecked).toBeGreaterThan(0);
+      const accounts = await expectCall(200, 'get', '/ledger/accounts', admin);
+      expect(accounts.data.totalTk).toBe(0);
+      expect(accounts.data.accounts.map((a: Body) => a.kind)).toContain('PLATFORM_COMMISSION');
+      const transfers = await expectCall(200, 'get', '/ledger/transfers?limit=2', admin);
+      expect(transfers.data).toHaveLength(2);
+      expect(transfers.data[0].lines.reduce((sum: number, l: Body) => sum + Math.round(l.amountTk * 100), 0)).toBe(0);
+      const next = await expectCall(200, 'get', `/ledger/transfers?limit=2&cursor=${transfers.meta.nextCursor}`, admin);
+      expect(next.data[0].id).toBeLessThan(transfers.data[1].id + 1);
+      await expectCall(403, 'get', '/ledger/check', driver);
+      await expectCall(403, 'get', '/ledger/accounts', riderA);
     });
   });
 

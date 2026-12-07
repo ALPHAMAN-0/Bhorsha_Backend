@@ -11,11 +11,14 @@ import {
   QueryResult,
   QueryRunner,
 } from 'typeorm';
-import { paisaToTk } from '../../common/money.js';
-import { runInTransaction } from '../../common/transaction.js';
+import { paisaToTk, tkToPaisa } from '../../common/money.js';
+import { runInTransaction, Tx } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
+import { TransferKind } from '../ledger/accounts.js';
+import { LedgerService } from '../ledger/ledger.service.js';
+import { toSettlementView } from '../ledger/payment-views.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
 
@@ -110,8 +113,19 @@ const DROP_OFF_SQL = `
 UPDATE ride_passengers
    SET status = 'DROPPED', dropped_at = now()
  WHERE id = $1 AND status = 'PICKED_UP'
-RETURNING id AS "passengerId", status AS "passengerStatus", seats,
-          locked_fare_paisa AS "farePaisa", dropped_at AS "droppedAt"`;
+RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
+          locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
+          dropped_at AS "droppedAt"`;
+
+/** A seat this driver dropped off recently: change can be recorded only soon after the fare. */
+const LOCK_DROPPED_SEAT_SQL = `
+SELECT p.id, p.status, p.rider_id AS "riderId", p.dropped_at > now() - $3::interval AS "recent"
+  FROM ride_passengers p
+ WHERE p.id = $1 AND p.ride_id = $2
+   FOR UPDATE`;
+
+/** Change can be recorded up to this long after the drop-off. */
+const CHANGE_WINDOW = '30 minutes';
 
 const COUNT_LIVE_PASSENGERS_SQL = `
 SELECT count(*)::int AS "live"
@@ -219,7 +233,9 @@ interface DroppedPassenger {
   passengerId: number;
   passengerStatus: string;
   seats: number;
+  riderId: number;
   farePaisa: string;
+  pricingSnapshot: Record<string, unknown>;
   droppedAt: Date;
 }
 
@@ -254,6 +270,31 @@ export interface DropOff {
   passengerStatus: string;
   fareTk: number;
   droppedAt: Date;
+  /** How the fare was settled in the ledger, and how much cash to take from the rider. */
+  payment: ReturnType<typeof toSettlementView>;
+}
+
+export interface ChangeRecorded {
+  rideId: number;
+  passengerId: number;
+  riderId: number;
+  changeTk: number;
+  /** False when change for this seat was already recorded: nothing changed. */
+  recorded: boolean;
+}
+
+/** The commission rate locked in a seat's pricing snapshot, or the default for older seats. */
+export function commissionBpsOf(
+  snapshot: Record<string, unknown> | null,
+  fallback: number,
+): number {
+  const bps = snapshot?.commissionBps;
+  return typeof bps === 'number' &&
+    Number.isInteger(bps) &&
+    bps >= 0 &&
+    bps <= 10_000
+    ? bps
+    : fallback;
 }
 
 @Injectable()
@@ -263,6 +304,7 @@ export class DriverRidesService {
     private readonly vehiclesService: VehiclesService,
     private readonly dataSource: DataSource,
     private readonly tripReceiptService: TripReceiptService,
+    private readonly ledger: LedgerService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -377,6 +419,17 @@ export class DriverRidesService {
       }
       const dropped = await this.dropPassenger(runner, passengerId);
       const rideAfter = await this.finishDropOff(runner, ride, dropped.seats);
+      // The fare is settled in the same transaction as the drop-off (README §14).
+      const settlement = await this.ledger.settleFare(new Tx(runner), {
+        passengerId: dropped.passengerId,
+        riderId: dropped.riderId,
+        farePaisa: Number(dropped.farePaisa),
+        commissionBps: commissionBpsOf(
+          dropped.pricingSnapshot,
+          this.ledger.defaultCommissionBps,
+        ),
+        legs: [{ driverId: userId, weight: 1 }],
+      });
       return {
         rideId,
         ...rideAfter,
@@ -384,6 +437,7 @@ export class DriverRidesService {
         passengerStatus: dropped.passengerStatus,
         fareTk: paisaToTk(dropped.farePaisa),
         droppedAt: dropped.droppedAt,
+        payment: toSettlementView(settlement),
       };
     });
     // Sent after the commit, so a failed email can never undo the drop-off.
@@ -421,6 +475,98 @@ export class DriverRidesService {
         passenger.seats,
       );
       return { rideId, ...rideAfter, ...marked.records[0] };
+    });
+  }
+
+  /**
+   * The driver couldn't give the rider change after a cash fare (FR-PA-2): the change becomes
+   * the rider's ride credit, and the driver owes it to the platform. Once per seat, within 30
+   * minutes of the drop-off.
+   */
+  async recordChange(
+    userId: number,
+    rideId: number,
+    passengerId: number,
+    changeTk: number,
+  ): Promise<ChangeRecorded> {
+    if (!this.ledger.changeAsCredit) {
+      throw new ForbiddenException(
+        'Keeping change as ride credit is switched off',
+      );
+    }
+    const amountPaisa = tkToPaisa(changeTk);
+    if (amountPaisa <= 0 || amountPaisa > this.ledger.maxChangePaisa) {
+      throw new BadRequestException(
+        `changeTk must be above 0 and at most ${paisaToTk(this.ledger.maxChangePaisa)}`,
+      );
+    }
+    await this.driversService.findMe(userId);
+
+    return runInTransaction(this.dataSource, async (runner) => {
+      const ride = await this.lockRide(runner, rideId);
+      const rows: {
+        id: number;
+        status: string;
+        riderId: number;
+        recent: boolean;
+      }[] = await runner.query(LOCK_DROPPED_SEAT_SQL, [
+        passengerId,
+        rideId,
+        CHANGE_WINDOW,
+      ]);
+      const seat = rows[0];
+      if (!seat) {
+        throw new NotFoundException(
+          `Passenger ${passengerId} is not on ride ${rideId}`,
+        );
+      }
+      // The driver who took the cash owes the change: the one who dropped the passenger off
+      // (after a breakdown handover, not necessarily the ride's driver now).
+      const tx = new Tx(runner);
+      const settlement = await this.ledger.fareSettlement(tx, passengerId);
+      if ((settlement?.collectedBy ?? ride.driverId) !== userId) {
+        throw new ForbiddenException(
+          'Only the driver who collected the fare can record change',
+        );
+      }
+      if (seat.status !== 'DROPPED') {
+        throw new ConflictException('Drop the passenger off first');
+      }
+      if (!seat.recent) {
+        throw new ConflictException(
+          `Change can be recorded only within ${CHANGE_WINDOW} of the drop-off`,
+        );
+      }
+      if (settlement && settlement.kind !== TransferKind.CASH_FARE) {
+        throw new ConflictException(
+          'Only a fare paid in cash can leave change',
+        );
+      }
+      const already = await this.ledger.changeRecorded(tx, passengerId);
+      if (already !== null) {
+        // Once per seat: answer with what was recorded the first time.
+        return {
+          rideId,
+          passengerId,
+          riderId: seat.riderId,
+          changeTk: paisaToTk(already),
+          recorded: false,
+        };
+      }
+      const posted = await this.ledger.recordChange(tx, {
+        passengerId,
+        riderId: seat.riderId,
+        driverId: userId,
+        amountPaisa,
+        createdBy: userId,
+      });
+      return {
+        rideId,
+        passengerId,
+        riderId: seat.riderId,
+        changeTk,
+        recorded: posted.created,
+      };
     });
   }
 
