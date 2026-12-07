@@ -14,6 +14,7 @@ import { CurrentUserId } from '../../common/decorators/current-user-id.decorator
 import { DriverRidesService } from './driver-rides.service.js';
 import { PickupDto } from './dto/pickup.dto.js';
 import { Audit } from '../../common/decorators/audit.decorator.js';
+import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
 
 @ApiDriverDomain()
 @Controller('rides')
@@ -27,6 +28,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Accept a ride request' })
+  @Idempotent()
   @Audit('RIDE_ACCEPTED', 'rides')
   @Post(':id/accept')
   @HttpCode(HttpStatus.OK)

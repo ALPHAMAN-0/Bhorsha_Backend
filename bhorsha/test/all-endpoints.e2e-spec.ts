@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
@@ -48,14 +49,30 @@ const digits = (n: number) =>
 const newPhone = () => `+88019${digits(8)}`;
 const newRegNo = () => `DHAKA METRO-GA ${digits(2)}-${digits(4)}`;
 
-/** Sends one request; `who` null means no token. Returns the status and the parsed body. */
-async function call(method: Method, path: string, who?: Who | null, body?: object) {
+/**
+ * Sends one request; `who` null means no token. Returns the status, the parsed body and the
+ * headers. Booking, accept, join and payment need an Idempotency-Key (README §8): every write
+ * gets a new one, unless the test passes its own to check replays.
+ */
+async function call(
+  method: Method,
+  path: string,
+  who?: Who | null,
+  body?: object,
+  headers: Record<string, string> = {},
+) {
   let req = request(app.getHttpServer())[method](`/api/v1${path}`);
   if (who) {
     req = req.set('Authorization', `Bearer ${who.token}`);
   }
+  if (method !== 'get' && !('Idempotency-Key' in headers)) {
+    req = req.set('Idempotency-Key', randomUUID());
+  }
+  for (const [name, value] of Object.entries(headers)) {
+    req = req.set(name, value);
+  }
   const res = body === undefined ? await req : await req.send(body);
-  return { status: res.status, body: res.body as Body };
+  return { status: res.status, body: res.body as Body, headers: res.headers };
 }
 
 /** Calls and checks the status; on a mismatch the message shows the response body. */
@@ -65,8 +82,9 @@ async function expectCall(
   path: string,
   who?: Who | null,
   body?: object,
+  headers: Record<string, string> = {},
 ): Promise<Body> {
-  const res = await call(method, path, who, body);
+  const res = await call(method, path, who, body, headers);
   expect(res.status, `${method.toUpperCase()} ${path} -> ${JSON.stringify(res.body)}`).toBe(status);
   return res.body;
 }
@@ -420,7 +438,7 @@ describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('POST /rides: a rider books; the fare is locked and a PIN is issued', async () => {
-      const body = await expectCall(201, 'post', '/rides', riderA, {
+      const booking = {
         origin: 'E2E pickup',
         destination: 'E2E drop-off',
         vehicle_type: 'CAR',
@@ -430,13 +448,25 @@ describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
         dest_lat: farAway.lat,
         dest_lng: farAway.lng,
         distance_km: 6.5,
-      });
+      };
+      const key = { 'Idempotency-Key': randomUUID() };
+      const body = await expectCall(201, 'post', '/rides', riderA, booking, key);
       const car = fareRules.find((r) => r.vehicleType === 'CAR');
       expect(body.data).toMatchObject({ status: 'REQUESTED', is_shared: false, driver_id: null });
       soloSeat = body.data.passengers[0];
       expect(soloSeat).toMatchObject({ rider_id: riderA.id, status: 'CONFIRMED', fare_bdt: expectedFare(car, 6500).solo });
       expect(soloSeat.pickup_pin).toMatch(/^\d{4}$/);
       soloRideId = body.data.id;
+
+      // Idempotency-Key (S4): a retry with the same key gets the same booking back and books nothing.
+      const retry = await call('post', '/rides', riderA, booking, key);
+      expect(retry.status).toBe(201);
+      expect(retry.headers['idempotent-replayed']).toBe('true');
+      expect(retry.body.data.id).toBe(soloRideId);
+      const after = await expectCall(200, 'get', `/rides/${soloRideId}`, riderA);
+      expect(after.data.status).toBe('REQUESTED'); // not replaced by a second booking
+      await expectCall(422, 'post', '/rides', riderA, { ...booking, distance_km: 7 }, key);
+      await expectCall(400, 'post', '/rides', riderA, booking, { 'Idempotency-Key': '' });
 
       await expectCall(403, 'post', '/rides', driver, {
         origin_lat: pickup.lat, origin_lng: pickup.lng, dest_lat: farAway.lat, dest_lng: farAway.lng,
@@ -469,8 +499,12 @@ describe('All 58 endpoints (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('POST /rides/:id/accept: the first driver wins; the next gets 409', async () => {
-      const body = await expectCall(200, 'post', `/rides/${soloRideId}/accept`, driver);
+      const key = { 'Idempotency-Key': randomUUID() };
+      const body = await expectCall(200, 'post', `/rides/${soloRideId}/accept`, driver, undefined, key);
       expect(body.data).toMatchObject({ status: 'ACCEPTED', driverId: driver.id, vehicleId: carId });
+      // A retried accept (lost answer on a bad connection) gets the same answer, not a 409.
+      const retry = await expectCall(200, 'post', `/rides/${soloRideId}/accept`, driver, undefined, key);
+      expect(retry.data).toEqual(body.data);
       await expectCall(409, 'post', `/rides/${soloRideId}/accept`, otherDriver);
       await expectCall(404, 'post', '/rides/999999/accept', otherDriver);
       await expectCall(403, 'post', `/rides/${soloRideId}/accept`, riderA);

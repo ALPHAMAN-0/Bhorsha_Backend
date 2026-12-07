@@ -65,6 +65,25 @@ describe('createApi', () => {
     expect(init.method).toBe('POST');
     expect(init.body).toBe(JSON.stringify({ pin: '1234' }));
     expect(headers['Content-Type']).toBe('application/json');
+    expect(headers['Idempotency-Key']).toMatch(/^[!-~]{1,255}$/);
+  });
+
+  it('accepts a ride with one Idempotency-Key per ride, so a retry is safe', async () => {
+    const { api, fetchFn } = setup('jwt', json(200, { success: true, data: {} }));
+
+    await api.accept(31);
+
+    const { url, headers } = firstCall(fetchFn);
+    expect(url).toBe(`${BASE}/rides/31/accept`);
+    expect(headers['Idempotency-Key']).toBe('accept-ride-31');
+  });
+
+  it('sends no Idempotency-Key on a read', async () => {
+    const { api, fetchFn } = setup('jwt', json(200, { success: true, data: [] }));
+
+    await api.openRides();
+
+    expect(firstCall(fetchFn).headers['Idempotency-Key']).toBeUndefined();
   });
 
   it('throws the API error code and message', async () => {

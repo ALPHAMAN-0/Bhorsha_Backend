@@ -27,6 +27,16 @@ interface ApiOptions {
   fetchFn?: typeof fetch;
 }
 
+/** A new Idempotency-Key: crypto.randomUUID where the platform has it (https and localhost do). */
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 interface ErrorBody {
   error?: { code?: string; message?: string };
 }
@@ -45,11 +55,17 @@ export function createApi({
     method: string,
     path: string,
     body?: unknown,
+    idempotencyKey?: string,
   ): Promise<T> {
     const token = getToken();
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
+    }
+    // Accepting, booking, joining and paying need an Idempotency-Key (API README §8); other
+    // writes ignore it. The same key on a retry makes the server answer without acting twice.
+    if (method !== 'GET') {
+      headers['Idempotency-Key'] = idempotencyKey ?? newIdempotencyKey();
     }
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -98,8 +114,9 @@ export function createApi({
     sendLocation: (point: Point) =>
       request<DriverProfile>('PUT', '/drivers/me/location', point),
     openRides: () => request<OpenRide[]>('GET', '/rides/open'),
+    // One key per ride: a double tap or a retry after a lost answer gets the first answer again.
     accept: (rideId: number) =>
-      request<unknown>('POST', `${ridePath(rideId)}/accept`),
+      request<unknown>('POST', `${ridePath(rideId)}/accept`, undefined, `accept-ride-${rideId}`),
     myRides: () => request<Ride[]>('GET', '/rides/my?limit=10'),
     ride: (rideId: number) => request<Ride>('GET', ridePath(rideId)),
     arrive: (rideId: number) =>

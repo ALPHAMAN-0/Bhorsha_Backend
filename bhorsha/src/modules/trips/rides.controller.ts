@@ -23,6 +23,7 @@ import { FindRidesQueryDto } from './dto/find-rides-query.dto.js';
 import { QuoteQueryDto } from './dto/quote-query.dto.js';
 import { RidesService } from './rides.service.js';
 import { Audit } from '../../common/decorators/audit.decorator.js';
+import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
 
 /** The rider's rides: quote, book, list, view and cancel. */
 @ApiTags('Rider Domain')
@@ -36,6 +37,7 @@ export class RidesController {
     return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared);
   }
 
+  @Idempotent()
   @Audit('RIDE_BOOKED', 'rides')
   @Post('rides')
   @ApiOperation({
