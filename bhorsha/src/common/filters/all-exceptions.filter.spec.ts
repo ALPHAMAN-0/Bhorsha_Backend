@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   HttpStatus,
   Logger,
   NotFoundException,
@@ -24,6 +25,7 @@ function run(exception: unknown, options: { requestId?: string; headersSent?: bo
   const response = {
     headersSent: options.headersSent ?? false,
     status: vi.fn((_code: number) => ({ json })),
+    setHeader: vi.fn(),
   };
   const request = {
     method: 'POST',
@@ -40,6 +42,7 @@ function run(exception: unknown, options: { requestId?: string; headersSent?: bo
   return {
     status: response.status.mock.calls[0]?.[0] as number | undefined,
     body: json.mock.calls[0]?.[0],
+    headers: Object.fromEntries(response.setHeader.mock.calls as [string, string][]),
   };
 }
 
@@ -53,6 +56,18 @@ afterEach(() => {
 });
 
 describe('AllExceptionsFilter', () => {
+  it('tells a client that hit a limit how long to wait, in the body and in Retry-After', () => {
+    const limited = new HttpException(
+      { code: 'TOO_MANY_REQUESTS', message: 'Too many wrong passwords', details: { retryAfterSeconds: 540 } },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+    const { status, body, headers } = run(limited);
+    expect(status).toBe(429);
+    expect(body.error).toMatchObject({ code: 'TOO_MANY_REQUESTS', details: { retryAfterSeconds: 540 } });
+    expect(headers).toEqual({ 'Retry-After': '540' });
+    expect(run(new NotFoundException('Ride 9 not found')).headers).toEqual({});
+  });
+
   it('maps a duplicate phone to 409 with the friendly message', () => {
     const { status, body } = run(pgError('23505', 'uq_users_phone'), {
       requestId: 'req-1',

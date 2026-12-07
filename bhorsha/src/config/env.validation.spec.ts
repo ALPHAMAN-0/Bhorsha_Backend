@@ -1,6 +1,8 @@
 import { validateEnv } from './env.validation.js';
 
 const base = { DB_HOST: 'localhost', DB_USER: 'bhorsha', DB_NAME: 'bhorsha' };
+/** What every production configuration needs besides payments and SMS. */
+const productionBasics = { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'p'.repeat(40), TRUST_PROXY: '1' };
 
 describe('validateEnv: DRIVER_OFFLINE_AFTER_SECONDS', () => {
   it('is optional', () => {
@@ -106,7 +108,12 @@ describe('validateEnv: payments', () => {
   });
 
   it('needs bKash and https return pages in production; the fake only by explicit opt-in', () => {
-    const production = { ...base, NODE_ENV: 'production', PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return' };
+    const production = {
+      ...base,
+      ...productionBasics,
+      ALLOW_CONSOLE_SMS: 'true',
+      PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
+    };
     expect(() => validateEnv({ ...production })).toThrow('PAYMENT_PROVIDER must be bkash in production');
     expect(() => validateEnv({ ...production, PAYMENT_PROVIDER: 'fake' })).toThrow('PAYMENT_PROVIDER must be bkash in production');
     expect(() => validateEnv({ ...production, ...bkash })).not.toThrow();
@@ -126,5 +133,89 @@ describe('validateEnv: payments', () => {
     ['PAYMENT_EXPIRE_MINUTES', '30.5', 'PAYMENT_EXPIRE_MINUTES must be a whole number'],
   ])('refuses %s=%j', (key, value, message) => {
     expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
+  });
+});
+
+describe('validateEnv: logins and phone codes (S5)', () => {
+  const bkashProduction = {
+    ...base,
+    ...productionBasics,
+    PAYMENT_PROVIDER: 'bkash',
+    BKASH_BASE_URL: 'https://tokenized.sandbox.bka.sh/v1.2.0-beta',
+    BKASH_APP_KEY: 'k',
+    BKASH_APP_SECRET: 's',
+    BKASH_USERNAME: 'u',
+    BKASH_PASSWORD: 'p',
+    PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
+  };
+
+  it('accepts the defaults, an empty value and sensible numbers', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+    expect(() =>
+      validateEnv({
+        ...base,
+        JWT_REFRESH_TTL_DAYS: '30',
+        LOGIN_FAILURES_PER_PHONE: '5',
+        LOGIN_FAILURES_PER_IP: '',
+        OTP_SENDS_PER_PHONE_HOUR: '5',
+        OTP_SENDS_PER_IP_HOUR: '100000',
+        SMS_PROVIDER: 'console',
+        ALLOW_CONSOLE_SMS: 'false',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['JWT_REFRESH_TTL_DAYS', '0', 'JWT_REFRESH_TTL_DAYS must be a whole number of days from 1 to 365'],
+    ['JWT_REFRESH_TTL_DAYS', '7.5', 'JWT_REFRESH_TTL_DAYS must be a whole number of days from 1 to 365'],
+    ['LOGIN_FAILURES_PER_PHONE', '1', 'LOGIN_FAILURES_PER_PHONE must be a whole number from 3 to 20'],
+    ['LOGIN_FAILURES_PER_IP', 'many', 'LOGIN_FAILURES_PER_IP must be a whole number from 5 to 100000'],
+    ['OTP_SENDS_PER_PHONE_HOUR', '50', 'OTP_SENDS_PER_PHONE_HOUR must be a whole number from 1 to 20'],
+    ['OTP_SENDS_PER_IP_HOUR', '-1', 'OTP_SENDS_PER_IP_HOUR must be a whole number from 1 to 100000'],
+    ['SMS_PROVIDER', 'twilio', 'SMS_PROVIDER must be console'],
+    ['ALLOW_CONSOLE_SMS', 'yes', 'ALLOW_CONSOLE_SMS must be true or false'],
+  ])('refuses %s=%j', (key, value, message) => {
+    expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
+  });
+
+  it('keeps codes out of the production log unless the console provider is allowed', () => {
+    expect(() => validateEnv(bkashProduction)).toThrow('The console SMS provider writes sign-up codes to the log');
+    expect(() => validateEnv({ ...bkashProduction, SMS_PROVIDER: 'console' })).toThrow(
+      'The console SMS provider writes sign-up codes to the log',
+    );
+    expect(() => validateEnv({ ...bkashProduction, ALLOW_CONSOLE_SMS: 'true' })).not.toThrow();
+  });
+});
+
+describe('validateEnv: secrets and the client address in production (S5)', () => {
+  const ready = {
+    ...base,
+    ...productionBasics,
+    ALLOW_CONSOLE_SMS: 'true',
+    PAYMENT_PROVIDER: 'fake',
+    ALLOW_FAKE_PAYMENTS: 'true',
+    PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
+    PUBLIC_API_URL: 'https://api.bhorsha.com',
+  };
+
+  it('accepts a complete production configuration', () => {
+    expect(() => validateEnv(ready)).not.toThrow();
+    expect(() => validateEnv({ ...ready, TRUST_PROXY: '0', BCRYPT_ROUNDS: '13' })).not.toThrow();
+  });
+
+  it.each([
+    ['JWT_ACCESS_SECRET', undefined, 'JWT_ACCESS_SECRET must be a random string of at least 32 characters'],
+    ['JWT_ACCESS_SECRET', 'short-secret', 'JWT_ACCESS_SECRET must be a random string of at least 32 characters'],
+    ['JWT_ACCESS_SECRET', 'change-me-to-a-long-random-string', 'JWT_ACCESS_SECRET must be a random string'],
+    ['BCRYPT_ROUNDS', '10', 'BCRYPT_ROUNDS must be at least 12 in production'],
+    ['BCRYPT_ROUNDS', 'twelve', 'BCRYPT_ROUNDS must be at least 12 in production'],
+    ['TRUST_PROXY', undefined, 'TRUST_PROXY must be set in production'],
+    ['TRUST_PROXY', '', 'TRUST_PROXY must be set in production'],
+  ])('refuses %s=%j', (key, value, message) => {
+    expect(() => validateEnv({ ...ready, [key]: value })).toThrow(message);
+  });
+
+  it('asks none of this outside production', () => {
+    expect(() => validateEnv({ ...base, JWT_ACCESS_SECRET: 'dev', BCRYPT_ROUNDS: '4' })).not.toThrow();
   });
 });

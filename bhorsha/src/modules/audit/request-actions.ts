@@ -96,6 +96,13 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /payments/:id/confirm': 'Came back from the bKash checkout',
   'POST /payments/:id/refund': 'Refunded a payment',
   'POST /payments/refunds/:refundId/resolve': 'Recorded the result of an unclear refund',
+  'POST /auth/otp': 'Asked for a phone code',
+  'POST /auth/refresh': 'Renewed a login',
+  'POST /auth/logout': 'Logged out',
+  'POST /auth/password/reset': 'Reset a forgotten password',
+  'GET /users/me/emergency-contact': 'Read the emergency contact',
+  'PUT /users/me/emergency-contact': 'Saved an emergency contact',
+  'DELETE /users/me/emergency-contact': 'Removed the emergency contact',
   'GET /payments/fake-checkout/:ref': 'Used the test checkout page',
 
   // audit

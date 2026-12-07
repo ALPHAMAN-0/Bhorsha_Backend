@@ -83,6 +83,14 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.NOT_FOUND,
     message: 'Support case not found',
   },
+  ck_users_emergency_contact_not_self: {
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Your emergency contact must be someone else: not your own phone',
+  },
+  ck_users_emergency_contact_phone: {
+    status: HttpStatus.BAD_REQUEST,
+    message: 'The emergency contact phone must look like +8801712345678',
+  },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */

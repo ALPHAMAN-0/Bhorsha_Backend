@@ -113,6 +113,52 @@ export function validateEnv(config: Record<string, unknown>) {
     }
   }
 
+  // --- Secrets and the client address in production (S5, README §18) ---
+  if (production) {
+    const secret = config.JWT_ACCESS_SECRET;
+    if (typeof secret !== 'string' || secret.length < 32 || secret === 'change-me-to-a-long-random-string') {
+      errors.push(
+        'JWT_ACCESS_SECRET must be a random string of at least 32 characters in production (it signs access tokens and keys the phone codes)',
+      );
+    }
+    const rounds = config.BCRYPT_ROUNDS;
+    if (set('BCRYPT_ROUNDS') && !(typeof rounds === 'string' && /^\d{2}$/.test(rounds) && Number(rounds) >= 12)) {
+      errors.push('BCRYPT_ROUNDS must be at least 12 in production (README §18: bcrypt with cost 12)');
+    }
+    if (!set('TRUST_PROXY')) {
+      errors.push(
+        'TRUST_PROXY must be set in production: the number of proxies in front of the API (on Render, see doc/DEPLOY.md "Client IP addresses"), or 0 when clients connect directly. The per-network login and code limits read the client address through it',
+      );
+    }
+  }
+
+  // --- Logins and phone codes (S5, README §18) ---
+  const wholeIn = (key: string, min: number, max: number, what: string) => {
+    const value = config[key];
+    if (set(key) && !(typeof value === 'string' && /^\d{1,6}$/.test(value) && Number(value) >= min && Number(value) <= max)) {
+      errors.push(`${key} must be ${what} from ${min} to ${max}`);
+    }
+  };
+  wholeIn('JWT_REFRESH_TTL_DAYS', 1, 365, 'a whole number of days');
+  wholeIn('LOGIN_FAILURES_PER_PHONE', 3, 20, 'a whole number');
+  wholeIn('LOGIN_FAILURES_PER_IP', 5, 100_000, 'a whole number');
+  wholeIn('OTP_SENDS_PER_PHONE_HOUR', 1, 20, 'a whole number');
+  wholeIn('OTP_SENDS_PER_IP_HOUR', 1, 100_000, 'a whole number');
+  // Empty means the default, as in smsProviderFrom.
+  const smsProvider = set('SMS_PROVIDER') ? config.SMS_PROVIDER : 'console';
+  if (smsProvider !== 'console') {
+    errors.push('SMS_PROVIDER must be console (the only SMS provider so far)');
+  }
+  if (set('ALLOW_CONSOLE_SMS') && config.ALLOW_CONSOLE_SMS !== 'true' && config.ALLOW_CONSOLE_SMS !== 'false') {
+    errors.push('ALLOW_CONSOLE_SMS must be true or false');
+  }
+  // The console provider writes sign-up and password codes to the log.
+  if (production && smsProvider === 'console' && config.ALLOW_CONSOLE_SMS !== 'true') {
+    errors.push(
+      'The console SMS provider writes sign-up codes to the log: in production set ALLOW_CONSOLE_SMS=true (a demo only) until an SMS gateway is added',
+    );
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }

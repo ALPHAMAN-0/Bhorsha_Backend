@@ -1,18 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
-import { InjectRepository } from '@nestjs/typeorm';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { Repository } from 'typeorm';
-import { type AuthUser, loadAuthUser } from '../../common/guards/auth-user.js';
-import { User } from './entities/user.entity.js';
-import type { JwtPayload } from './auth.service.js';
+import type { AuthUser } from '../../common/guards/auth-user.js';
+import { type JwtPayload, SessionsService } from './sessions.service.js';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   constructor(
     config: ConfigService,
-    @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly sessions: SessionsService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -22,8 +19,8 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     });
   }
 
-  /** Re-reads the user, so a role change or deactivation applies at once. */
+  /** Re-reads the user and the session: a role change, deactivation or logout applies at once. */
   validate(payload: JwtPayload): Promise<AuthUser> {
-    return loadAuthUser(this.users, Number(payload.sub));
+    return this.sessions.authenticate(payload);
   }
 }

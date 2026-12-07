@@ -9,12 +9,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../src/modules/ledger/providers/payment-provider.js';
+import { SMS_PROVIDER, type SmsProvider } from '../src/modules/notify/sms.provider.js';
 import { AuditLogsService } from '../src/modules/audit/audit-logs.service.js';
 import { RequestLogsService } from '../src/modules/audit/request-logs.service.js';
 import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.service.js';
 
 /**
- * Every one of the 75 endpoints, called the way a client calls them (real login
+ * Every one of the 82 endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
  * accounts -> driver setup -> a solo ride -> a shared ride -> the ledger ->
  * payments (fake provider) -> support cases -> the driver heartbeat.
@@ -24,7 +25,8 @@ import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.se
  * Needs the database and Mailpit (`docker compose up -d`). Only the seed admin
  * (+8801700000001 / Bhorsha@123) has to exist: every other account, vehicle, ride
  * and case is created here with random phone and registration numbers, so the
- * suite can run again on the same database. It adds rows on every run, so prefer
+ * suite can run again on the same database. Texts (sign-up and reset codes) go to a
+ * recording SMS provider, where the tests read the codes. It adds rows on every run, so prefer
  * a throwaway database (doc/API-TESTING.md shows how).
  */
 
@@ -32,6 +34,8 @@ type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 interface Who {
   id: number;
   token: string;
+  phone?: string;
+  refreshToken?: string;
 }
 interface Point {
   lat: number;
@@ -45,9 +49,27 @@ const PASSWORD = 'Bhorsha@123';
 
 let app: INestApplication<App>;
 
+/** Every text the API sent: the recording SMS provider stands in for the gateway. */
+const texts: { to: string; text: string }[] = [];
+const recordingSms: SmsProvider = {
+  name: 'recording',
+  send: async (to, text) => {
+    texts.push({ to, text });
+  },
+};
+
+/** The code in the last text sent to the phone. */
+function lastCode(phone: string): string {
+  const text = texts.filter((t) => t.to === phone).at(-1)?.text ?? '';
+  const code = /\b(\d{6})\b/.exec(text)?.[1];
+  expect(code, `no code was texted to ${phone}`).toBeDefined();
+  return code!;
+}
+
 const digits = (n: number) =>
   Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('');
 const newPhone = () => `+88019${digits(8)}`;
+const masked = (phone: string) => `${phone.slice(0, 5)}•••••${phone.slice(-4)}`;
 const newRegNo = () => `DHAKA METRO-GA ${digits(2)}-${digits(4)}`;
 
 /**
@@ -90,12 +112,18 @@ async function expectCall(
   return res.body;
 }
 
-async function login(phone: string): Promise<Who> {
-  const body = await expectCall(200, 'post', '/auth/login', null, { phone, password: PASSWORD });
-  return { id: body.data.user.id, token: body.data.accessToken };
+async function login(phone: string, password = PASSWORD): Promise<Who> {
+  const body = await expectCall(200, 'post', '/auth/login', null, { phone, password });
+  return { id: body.data.user.id, token: body.data.accessToken, phone, refreshToken: body.data.refreshToken };
 }
 
-/** Registers a rider or driver through the API and logs them in. */
+/** Asks for a code (POST /auth/otp) and returns the code that was texted. */
+async function otpFor(phone: string, purpose: 'SIGN_UP' | 'PASSWORD_RESET' = 'SIGN_UP'): Promise<string> {
+  await expectCall(202, 'post', '/auth/otp', null, { phone, purpose });
+  return lastCode(phone);
+}
+
+/** Registers a rider or driver through the API (with the texted code) and logs them in. */
 async function signUp(role: 'RIDER' | 'DRIVER', fullName: string): Promise<Who> {
   const phone = newPhone();
   await expectCall(201, 'post', '/auth/register', null, {
@@ -103,9 +131,17 @@ async function signUp(role: 'RIDER' | 'DRIVER', fullName: string): Promise<Who> 
     phone,
     password: PASSWORD,
     role,
+    otp: await otpFor(phone),
     ...(role === 'DRIVER' ? { licenceNo: `E2E-${digits(10)}` } : {}),
   });
   return login(phone);
+}
+
+/** A code was texted to the phone less than a minute ago: as if it were older (one a minute). */
+async function pastResendWait(phone: string): Promise<void> {
+  await app
+    .get(DataSource)
+    .query(`UPDATE otp_codes SET created_at = created_at - interval '2 minutes' WHERE phone = $1`, [phone]);
 }
 
 /** The doc/databaseSQL.md fare formula, in paisa, from a fare rule as GET /fare-rules shows it (Tk). */
@@ -118,7 +154,7 @@ function expectedFare(rule: Body, distanceM: number) {
   return { solo: Math.min(solo, ceiling) / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
-describe('All 75 endpoints (e2e)', { timeout: 30_000 }, () => {
+describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
   // A random spot in central Dhaka, so earlier runs' rides and offers are not "nearby".
   const spot: Point = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
   const near = (dLat: number, dLng: number): Point => ({ lat: spot.lat + dLat, lng: spot.lng + dLng });
@@ -155,7 +191,13 @@ describe('All 75 endpoints (e2e)', { timeout: 30_000 }, () => {
     process.env.RIDER_REQUEST_TTL_SECONDS = '600';
     // Drivers send their location once, early; keep them online for the whole run.
     process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    // Every request comes from this machine: the per-network limits are for the real world.
+    process.env.OTP_SENDS_PER_IP_HOUR = '100000';
+    process.env.LOGIN_FAILURES_PER_IP = '100000';
+    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(SMS_PROVIDER)
+      .useValue(recordingSms)
+      .compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);
     await app.init();
@@ -169,27 +211,82 @@ describe('All 75 endpoints (e2e)', { timeout: 30_000 }, () => {
   });
 
   // ------------------------------------------------------------------------------------------
-  describe('Accounts and admin (11 endpoints)', () => {
-    it('POST /auth/register: riders and drivers sign up; bad sign-ups are refused', async () => {
+  describe('Accounts and admin (18 endpoints)', () => {
+    it('POST /auth/otp: texts a 6-digit code; one a minute per phone; never tells who has an account', async () => {
       const phone = newPhone();
+      const sent = await expectCall(202, 'post', '/auth/otp', null, { phone, purpose: 'SIGN_UP' });
+      expect(sent.data).toEqual({ sentTo: masked(phone), expiresInSeconds: 300, resendAfterSeconds: 60 });
+      expect(lastCode(phone)).toMatch(/^\d{6}$/);
+
+      const again = await call('post', '/auth/otp', null, { phone, purpose: 'SIGN_UP' });
+      expect(again.status).toBe(429);
+      expect(again.body.error.code).toBe('TOO_MANY_REQUESTS');
+      expect(Number(again.headers['retry-after'])).toBe(again.body.error.details.retryAfterSeconds);
+
+      // Requests at the same moment count against each other: at most one gets through.
+      const burstPhone = newPhone();
+      const burst = await Promise.all(
+        Array.from({ length: 6 }, () => call('post', '/auth/otp', null, { phone: burstPhone, purpose: 'SIGN_UP' })),
+      );
+      expect(burst.filter((r) => r.status === 202).length).toBeLessThanOrEqual(1);
+      expect(burst.every((r) => r.status === 202 || r.status === 429)).toBe(true);
+      expect(texts.filter((t) => t.to === burstPhone).length).toBeLessThanOrEqual(1);
+
+      // A reset for a phone with no account answers the same, but nothing is texted.
+      const nobody = newPhone();
+      const reset = await expectCall(202, 'post', '/auth/otp', null, { phone: nobody, purpose: 'PASSWORD_RESET' });
+      expect(reset.data).toEqual({ ...sent.data, sentTo: masked(nobody) });
+      expect(texts.some((t) => t.to === nobody)).toBe(false);
+
+      // Sign-up with a phone that has an account answers the same; its owner gets a note, no code.
+      const existing = await signUp('RIDER', 'E2E Existing Rider');
+      await pastResendWait(existing.phone!);
+      const taken = await expectCall(202, 'post', '/auth/otp', null, { phone: existing.phone, purpose: 'SIGN_UP' });
+      expect(taken.data).toEqual({ ...sent.data, sentTo: masked(existing.phone!) });
+      const note = texts.filter((t) => t.to === existing.phone).at(-1)!.text;
+      expect(note).toContain('already has a Bhorsha account');
+      expect(note).not.toMatch(/\d{6}/);
+
+      await expectCall(400, 'post', '/auth/otp', null, { phone: newPhone(), purpose: 'LOGIN' });
+      await expectCall(400, 'post', '/auth/otp', null, { phone: '01712345678', purpose: 'SIGN_UP' });
+    });
+
+    it('POST /auth/register: riders and drivers sign up with the texted code; bad sign-ups are refused', async () => {
+      const phone = newPhone();
+      const code = await otpFor(phone);
+      const wrongCode = code === '000000' ? '000001' : '000000';
+      const wrong = await expectCall(400, 'post', '/auth/register', null, {
+        fullName: 'E2E Rider A', phone, password: PASSWORD, role: 'RIDER', otp: wrongCode,
+      });
+      expect(wrong.error).toMatchObject({ code: 'OTP_INVALID', details: { triesLeft: 4 } });
+      const email = `e2e.${digits(8)}@example.com`;
       const rider = await expectCall(201, 'post', '/auth/register', null, {
         fullName: 'E2E Rider A',
         phone,
-        email: `e2e.${digits(8)}@example.com`,
+        email,
         password: PASSWORD,
         role: 'RIDER',
+        otp: code,
       });
       expect(rider.data).toMatchObject({ role: 'RIDER', isActive: true, driverProfile: null });
       expect(rider.data).not.toHaveProperty('passwordHash');
       riderA = await login(phone);
 
       const driverPhone = newPhone();
+      const driverCode = await otpFor(driverPhone);
+      const licenceNo = `E2E-${digits(10)}`;
+      // A refused sign-up (here Rider A's email) rolls back the use of the code: it works again.
+      const taken = await expectCall(409, 'post', '/auth/register', null, {
+        fullName: 'E2E Driver', phone: driverPhone, email, password: PASSWORD, role: 'DRIVER', licenceNo, otp: driverCode,
+      });
+      expect(taken.error.message).toBe('Email already registered');
       const created = await expectCall(201, 'post', '/auth/register', null, {
         fullName: 'E2E Driver',
         phone: driverPhone,
         password: PASSWORD,
         role: 'DRIVER',
-        licenceNo: `E2E-${digits(10)}`,
+        licenceNo,
+        otp: driverCode,
       });
       expect(created.data.driverProfile).toMatchObject({ verification: 'PENDING', status: 'OFFLINE' });
       driver = await login(driverPhone);
@@ -199,17 +296,24 @@ describe('All 75 endpoints (e2e)', { timeout: 30_000 }, () => {
       otherDriver = await signUp('DRIVER', 'E2E Other Driver');
       pendingDriver = await signUp('DRIVER', 'E2E Pending Driver');
 
-      await expectCall(409, 'post', '/auth/register', null, {
-        fullName: 'Same phone', phone, password: PASSWORD, role: 'RIDER',
+      // A taken phone: its used code no longer works (and no new code is texted to it).
+      await expectCall(400, 'post', '/auth/register', null, {
+        fullName: 'Same phone', phone, password: PASSWORD, role: 'RIDER', otp: code,
       });
       await expectCall(400, 'post', '/auth/register', null, {
-        fullName: 'No licence', phone: newPhone(), password: PASSWORD, role: 'DRIVER',
+        fullName: 'No licence', phone: newPhone(), password: PASSWORD, role: 'DRIVER', otp: '123456',
       });
       await expectCall(400, 'post', '/auth/register', null, {
-        fullName: 'Not allowed', phone: newPhone(), password: PASSWORD, role: 'ADMIN',
+        fullName: 'Not allowed', phone: newPhone(), password: PASSWORD, role: 'ADMIN', otp: '123456',
       });
       await expectCall(400, 'post', '/auth/register', null, {
-        fullName: 'Bad phone', phone: '01712345678', password: PASSWORD, role: 'RIDER',
+        fullName: 'Bad phone', phone: '01712345678', password: PASSWORD, role: 'RIDER', otp: '123456',
+      });
+      await expectCall(400, 'post', '/auth/register', null, {
+        fullName: 'No code', phone: newPhone(), password: PASSWORD, role: 'RIDER',
+      });
+      await expectCall(400, 'post', '/auth/register', null, {
+        fullName: 'Never sent', phone: newPhone(), password: PASSWORD, role: 'RIDER', otp: '123456',
       });
     });
 
@@ -218,11 +322,155 @@ describe('All 75 endpoints (e2e)', { timeout: 30_000 }, () => {
         phone: SEED_ADMIN_PHONE,
         password: PASSWORD,
       });
-      expect(body.data).toMatchObject({ tokenType: 'Bearer', user: { role: 'ADMIN' } });
+      expect(body.data).toMatchObject({ tokenType: 'Bearer', expiresIn: '15m', user: { role: 'ADMIN' } });
       expect(typeof body.data.accessToken).toBe('string');
+      expect(body.data.refreshToken).toMatch(/^[\w-]{43}$/);
       await expectCall(401, 'post', '/auth/login', null, { phone: SEED_ADMIN_PHONE, password: 'wrong-password' });
       await expectCall(401, 'post', '/auth/login', null, { phone: newPhone(), password: PASSWORD });
       await expectCall(400, 'post', '/auth/login', null, { phone: 'not-a-phone', password: PASSWORD });
+    });
+
+    it('POST /auth/login: 5 wrong passwords in 15 minutes make the phone wait (429, Retry-After)', async () => {
+      const me = await signUp('RIDER', 'E2E Locked Rider');
+      for (let i = 0; i < 5; i += 1) {
+        await expectCall(401, 'post', '/auth/login', null, { phone: me.phone, password: 'wrong-password' });
+      }
+      const locked = await call('post', '/auth/login', null, { phone: me.phone, password: PASSWORD });
+      expect(locked.status).toBe(429);
+      expect(locked.body.error).toMatchObject({ code: 'TOO_MANY_REQUESTS', details: { retryAfterSeconds: expect.any(Number) } });
+      expect(locked.body.error.message).toContain('reset your password');
+      expect(Number(locked.headers['retry-after'])).toBe(locked.body.error.details.retryAfterSeconds);
+      // Other phones are not affected.
+      await login(SEED_ADMIN_PHONE);
+    });
+
+    it('POST /auth/login: wrong passwords sent at the same moment count against each other', async () => {
+      const me = await signUp('RIDER', 'E2E Burst Rider');
+      const burst = await Promise.all(
+        Array.from({ length: 12 }, () => call('post', '/auth/login', null, { phone: me.phone, password: 'wrong-password' })),
+      );
+      const statuses = burst.map((r) => r.status);
+      expect(statuses.every((s) => s === 401 || s === 429)).toBe(true);
+      // At most 5 reach the password check (fewer when they all counted each other first: a
+      // refused try is taken back).
+      let wrong = statuses.filter((s) => s === 401).length;
+      expect(wrong).toBeLessThanOrEqual(5);
+      // Then one at a time: the phone takes exactly 5 wrong passwords in all before it must wait.
+      for (let i = 0; i < 6; i += 1) {
+        const next = await call('post', '/auth/login', null, { phone: me.phone, password: 'wrong-password' });
+        if (next.status === 429) {
+          break;
+        }
+        expect(next.status).toBe(401);
+        wrong += 1;
+      }
+      expect(wrong).toBe(5);
+      expect((await call('post', '/auth/login', null, { phone: me.phone, password: PASSWORD })).status).toBe(429);
+    });
+
+    it('one device per driver: logging in on a new device logs the old one out; riders keep both', async () => {
+      const first = await signUp('DRIVER', 'E2E One Device Driver');
+      const second = await expectCall(200, 'post', '/auth/login', null, {
+        phone: first.phone, password: PASSWORD, deviceId: 'e2e-device-2', deviceName: 'E2E second phone',
+      });
+      const old = await expectCall(401, 'get', '/users/me/emergency-contact', first);
+      expect(old.error.message).toBe('Logged out: your account was logged in on another device');
+      await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: first.refreshToken });
+      await expectCall(200, 'get', '/users/me/emergency-contact', { id: first.id, token: second.data.accessToken });
+
+      const riderPhone = riderA.phone!;
+      const otherDevice = await login(riderPhone);
+      await expectCall(200, 'get', '/users/me/emergency-contact', riderA);
+      await expectCall(200, 'get', '/users/me/emergency-contact', otherDevice);
+    });
+
+    it('POST /auth/refresh: a new pair; a retry of a lost answer works; a replay logs that device out', async () => {
+      const me = await signUp('RIDER', 'E2E Refresh Rider');
+      const lost = await expectCall(200, 'post', '/auth/refresh', null, { refreshToken: me.refreshToken });
+      expect(lost.data).toMatchObject({ tokenType: 'Bearer', expiresIn: '15m', userId: me.id });
+      expect(lost.data.refreshToken).not.toBe(me.refreshToken);
+
+      // That answer never reached the app, which sends the same token again within 30 seconds.
+      const retried = await expectCall(200, 'post', '/auth/refresh', null, { refreshToken: me.refreshToken });
+      expect(retried.data.refreshToken).not.toBe(lost.data.refreshToken);
+      const renewed = await expectCall(200, 'post', '/auth/refresh', null, { refreshToken: retried.data.refreshToken });
+      const next: Who = { id: me.id, token: renewed.data.accessToken };
+      await expectCall(200, 'get', '/users/me/emergency-contact', next);
+
+      // The first token again, after its successor was used: someone else has a copy, so the
+      // session ends for both.
+      const reused = await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: me.refreshToken });
+      expect(reused.error.message).toBe('Logged out: this login was used from two places; log in again');
+      await expectCall(401, 'get', '/users/me/emergency-contact', next);
+      await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: renewed.data.refreshToken });
+      await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: 'x'.repeat(43) });
+      await expectCall(400, 'post', '/auth/refresh', null, {});
+    });
+
+    it('POST /auth/logout: logs this device out; its tokens stop working', async () => {
+      const me = await signUp('RIDER', 'E2E Logout Rider');
+      const otherDevice = await login(me.phone!);
+      const out = await expectCall(200, 'post', '/auth/logout', me);
+      expect(out.data).toEqual({ message: 'Logged out' });
+      const after = await expectCall(401, 'get', '/users/me/emergency-contact', me);
+      expect(after.error.message).toBe('Logged out: log in again');
+      await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: me.refreshToken });
+      await expectCall(200, 'get', '/users/me/emergency-contact', otherDevice);
+      await expectCall(401, 'post', '/auth/logout', null);
+    });
+
+    it('POST /auth/password/reset: the texted code sets a new password and logs every device out', async () => {
+      const me = await signUp('RIDER', 'E2E Forgetful Rider');
+      for (let i = 0; i < 5; i += 1) {
+        await expectCall(401, 'post', '/auth/login', null, { phone: me.phone, password: 'wrong-password' });
+      }
+      await pastResendWait(me.phone!);
+      const code = await otpFor(me.phone!, 'PASSWORD_RESET');
+      const newPassword = 'N3w-Bhorsha@123';
+      const wrong = await expectCall(400, 'post', '/auth/password/reset', null, {
+        phone: me.phone, otp: code === '000000' ? '000001' : '000000', newPassword,
+      });
+      expect(wrong.error).toMatchObject({ code: 'OTP_INVALID', details: { triesLeft: 4 } });
+      await expectCall(400, 'post', '/auth/password/reset', null, { phone: me.phone, otp: code, newPassword: 'short' });
+
+      const done = await expectCall(200, 'post', '/auth/password/reset', null, { phone: me.phone, otp: code, newPassword });
+      expect(done.data.message).toContain('Every device was logged out');
+      const old = await expectCall(401, 'get', '/users/me/emergency-contact', me);
+      expect(old.error.message).toBe('Logged out: the password was changed');
+      // The code works once; the old password is gone; the lock from the wrong passwords is lifted.
+      await expectCall(400, 'post', '/auth/password/reset', null, { phone: me.phone, otp: code, newPassword: 'Another-Pass@1' });
+      await expectCall(401, 'post', '/auth/login', null, { phone: me.phone, password: PASSWORD });
+      await login(me.phone!, newPassword);
+      const [audit] = await app.get(DataSource).query(
+        `SELECT user_id AS "userId", entity_id AS "entityId", new_value AS "newValue"
+           FROM audit_logs WHERE action = 'PASSWORD_RESET' AND user_id = $1`,
+        [me.id],
+      );
+      expect(audit).toEqual({ userId: me.id, entityId: String(me.id), newValue: { devicesLoggedOut: 1 } });
+    });
+
+    it('GET, PUT and DELETE /users/me/emergency-contact: the person an SOS alerts', async () => {
+      const none = await expectCall(200, 'get', '/users/me/emergency-contact', riderA);
+      expect(none.data).toBeNull();
+      const contactPhone = newPhone();
+      const saved = await expectCall(200, 'put', '/users/me/emergency-contact', riderA, {
+        name: '  Ayesha Rahman ', phone: contactPhone, relation: 'Sister',
+      });
+      expect(saved.data).toEqual({ name: 'Ayesha Rahman', phone: contactPhone, relation: 'Sister' });
+      expect((await expectCall(200, 'get', '/users/me/emergency-contact', riderA)).data).toEqual(saved.data);
+
+      const own = await expectCall(400, 'put', '/users/me/emergency-contact', riderA, { name: 'Myself', phone: riderA.phone });
+      expect(own.error.message).toBe('Your emergency contact must be someone else: not your own phone');
+      await expectCall(400, 'put', '/users/me/emergency-contact', riderA, { name: 'A', phone: contactPhone });
+      await expectCall(400, 'put', '/users/me/emergency-contact', riderA, { name: 'Bad Phone', phone: '01812345678' });
+      await expectCall(401, 'get', '/users/me/emergency-contact', null);
+      // Kept out of the profile every other endpoint returns.
+      const profile = await expectCall(200, 'get', `/users/${riderA.id}`, admin);
+      expect(JSON.stringify(profile.data)).not.toContain(contactPhone);
+
+      expect((await expectCall(200, 'delete', '/users/me/emergency-contact', riderA)).data).toEqual({ removed: true });
+      expect((await expectCall(200, 'delete', '/users/me/emergency-contact', riderA)).data).toEqual({ removed: false });
+      await expectCall(200, 'put', '/users/me/emergency-contact', riderA, { name: 'Ayesha Rahman', phone: contactPhone });
     });
 
     it('POST /users: an admin creates Support Officer accounts', async () => {

@@ -92,13 +92,18 @@ docker compose down -v
 | `DB_SSL` | `false` | `true` connects to the database over SSL. Hosted Postgres such as Neon needs it ([free hosting](doc/DEPLOY.md)) |
 | `DATABASE_URL` | `postgresql://…@localhost:5433/bhorsha` | The same connection as one URL, for DBeaver or TablePlus. The API doesn't read it |
 | `NODE_ENV` | `development` | `production` turns the `x-user-id` fallback off for good |
-| `JWT_ACCESS_SECRET` | placeholder | Signs login tokens. **Required**; use your own random value |
-| `JWT_ACCESS_TTL` | `15m` | How long a token stays valid |
-| `BCRYPT_ROUNDS` | `12` | Password hashing cost |
+| `JWT_ACCESS_SECRET` | placeholder | Signs login tokens and keys the phone codes. **Required**; use your own random value (production: at least 32 characters) |
+| `JWT_ACCESS_TTL` | `15m` | How long an access token stays valid |
+| `JWT_REFRESH_TTL_DAYS` | `30` | How long a refresh token stays valid; each refresh returns a new one |
+| `BCRYPT_ROUNDS` | `12` | Password hashing cost (production: at least 12) |
+| `LOGIN_FAILURES_PER_PHONE`, `LOGIN_FAILURES_PER_IP` | `5`, `30` | Wrong passwords allowed in 15 minutes per phone and per network before a wait (429) |
+| `OTP_SENDS_PER_PHONE_HOUR`, `OTP_SENDS_PER_IP_HOUR` | `5`, `30` | Phone codes allowed in an hour per phone and per network (and one a minute per phone) |
+| `SMS_PROVIDER` | `console` | Where texts go. `console` writes them to the API log and to Mailpit; it is the only provider so far |
+| `ALLOW_CONSOLE_SMS` | `false` | Production refuses the console provider unless this is `true`: only for a closed demo, as anyone who can read the log can log in as anyone |
 | `ALLOW_X_USER_ID` | `false` | **Dev only.** `true` lets a request without a token use the `x-user-id` header ([details](#the-x-user-id-header-dev-only)) |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
 | `REQUEST_LOG_RETENTION_DAYS` | `90` | Days to keep each row of the [request log](#the-request-log); older rows are deleted every 6 hours. `0` keeps them all |
-| `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log gets the client's real IP. `0` locally; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
+| `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log and the per-network limits get the client's real IP. `0` locally; **required in production**; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code yet |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
@@ -123,7 +128,7 @@ They come with the database image. Every password is `Bhorsha@123`, and you log 
 curl -X POST http://localhost:3000/api/v1/auth/login -H "Content-Type: application/json" -d '{"phone":"+8801700000001","password":"Bhorsha@123"}'
 ```
 
-The answer holds `data.accessToken`. Send it on every other request:
+The answer holds `data.accessToken` (15 minutes) and `data.refreshToken` (30 days). Send the access token on every other request:
 
 ```bash
 curl http://localhost:3000/api/v1/users -H "Authorization: Bearer PASTE_THE_TOKEN_HERE"
@@ -131,15 +136,29 @@ curl http://localhost:3000/api/v1/users -H "Authorization: Bearer PASTE_THE_TOKE
 
 **In Swagger:** run `POST /auth/login`, copy `accessToken`, click **Authorize** at the top, paste it (without the word `Bearer`) and close the dialog. Every request you try after that carries the token.
 
-- A token lasts `JWT_ACCESS_TTL` (15 minutes). After that you get 401 `Access token expired`; log in again.
-- New riders and drivers sign up with `POST /auth/register`. Admin and Support Officer accounts are created by an admin with `POST /users`.
+- An access token lasts `JWT_ACCESS_TTL` (15 minutes). After that you get 401 `Access token expired`: send the refresh token to `POST /auth/refresh` for a new pair. Each refresh token works once. Sending a spent one again logs that device out, because someone else may have a copy. The exception is the same token sent again within 30 seconds, before the new one was used: that is the app retrying a refresh whose answer never arrived, and it gets a new pair.
+- New riders and drivers sign up in two steps: `POST /auth/otp` with `purpose: SIGN_UP` texts a 6-digit code, then `POST /auth/register` with that code as `otp`. Locally the code is in the API log and in Mailpit (http://localhost:8025). Admin and Support Officer accounts are created by an admin with `POST /users`.
+- A forgotten password: `POST /auth/otp` with `purpose: PASSWORD_RESET`, then `POST /auth/password/reset`. Every device of the account is logged out.
+- Every login is a session (one per device). `POST /auth/logout` ends this device's session. A driver can be logged in on one device: logging in on another logs the first out at its next request.
 - Each developer has their own `JWT_ACCESS_SECRET`, so a token from one computer doesn't work on another.
+
+### Limits on logins and codes (README §18)
+
+| What | Limit | Answer |
+|---|---|---|
+| Wrong passwords | 5 per phone and 30 per network in 15 minutes (a network is an IPv4 address or an IPv6 /64) | 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds` and a `Retry-After` header |
+| Phone codes | 1 a minute and 5 an hour per phone; 30 an hour per network | 429, as above |
+| One code | 5 minutes, 5 tries; only the newest code of a phone counts | 400 `OTP_INVALID` with `details.triesLeft` |
+
+A login try is written down before its password is checked, and so is a code request before its limits are counted. That way requests sent at the same moment count against each other: 12 wrong passwords at once get no more than 5 checks. The answers never tell who has an account. A sign-up code requested for a phone that already has one texts its owner a note instead of a code, and a reset for a phone with no account texts nothing. In both cases the answer is the same 202.
+
+Trade-offs: anyone can make a phone wait 15 minutes by sending 5 wrong passwords for it. The owner can still reset the password, which clears the count. Access tokens issued before sessions existed (before this version) are refused, so everyone logs in once after the upgrade.
 
 ### How access is checked
 
 Two global guards run on every request, in this order:
 
-1. **JwtAuthGuard** checks who you are. Every route needs a valid Bearer token, except routes marked `@Public()` (`POST /auth/register`, `POST /auth/login`, `GET /`). The guard reloads the user from the database on every request, so a role change or a deactivation applies at once, even to a token that was issued earlier.
+1. **JwtAuthGuard** checks who you are. Every route needs a valid Bearer token, except routes marked `@Public()` (`GET /` and the sign-up, login, refresh and password-reset routes under `/auth`). The guard reloads the user and the token's session from the database on every request, so a role change, a deactivation or a logout applies at once, even to a token that was issued earlier.
 2. **RolesGuard** checks what you may do. A route marked `@Roles(Role.ADMIN)` is open only to admins, with no implicit pass for other roles. A route without `@Roles()` is open to any logged-in user, and its service decides who may act (for example, only the owner of a vehicle can edit it).
 
 | Answer | Meaning |
@@ -147,9 +166,10 @@ Two global guards run on every request, in this order:
 | 401 `Missing or invalid access token` | No token, a broken one, or one signed with another secret |
 | 401 `Access token expired` | Log in again |
 | 401 `Account not found or deactivated` | The account behind the token was deactivated |
+| 401 `Logged out: …` | The token's session ended: a logout, a driver's login on another device, a password reset, or a refresh token used twice |
 | 403 `You do not have permission to do this` | Logged in, but the route needs another role |
 
-After the guards, `request.user` is `{ id, role, suspendedUntil }`.
+After the guards, `request.user` is `{ id, role, suspendedUntil, sessionId }` (no `sessionId` with the dev `x-user-id` header).
 
 ### The `x-user-id` header (dev only)
 
@@ -233,14 +253,21 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 
 ## Endpoints
 
-58 routes: the 54 of §26, `POST /sos`, the no-show of §12, and the two that read the [request log](#the-request-log) (`GET /cases/:id/logs`, `GET /request-logs`). Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
+82 routes: the 54 of §26, `POST /sos`, the no-show of §12, the two that read the [request log](#the-request-log) (`GET /cases/:id/logs`, `GET /request-logs`), the ledger and payments, and the logins, sessions and emergency contact below. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
 
 ### Admin: Siam (`src/modules/identity`, `src/modules/pricing`)
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
-| POST | `/auth/register` | Public | Register a rider, or a driver with `licenceNo`. A driver's user and driver profile are created in one transaction |
-| POST | `/auth/login` | Public | Phone and password; returns a JWT access token |
+| POST | `/auth/otp` | Public | Text a 6-digit code to a phone (`SIGN_UP` or `PASSWORD_RESET`); 202 whether or not the phone has an account |
+| POST | `/auth/register` | Public | Register a rider, or a driver with `licenceNo`, with the texted code as `otp`. A driver's user and driver profile are created in one transaction |
+| POST | `/auth/login` | Public | Phone and password (optional `deviceId`, `deviceName`); returns an access token and a refresh token. A driver's other devices are logged out |
+| POST | `/auth/refresh` | Public | A refresh token for a new access and refresh token |
+| POST | `/auth/logout` | Logged in | End this device's session |
+| POST | `/auth/password/reset` | Public | Phone, texted code and `newPassword`; every device is logged out |
+| GET | `/users/me/emergency-contact` | Logged in | Your emergency contact, or `null` |
+| PUT | `/users/me/emergency-contact` | Logged in | Save `name`, `phone` (not your own) and an optional `relation`: the person an SOS alerts |
+| DELETE | `/users/me/emergency-contact` | Logged in | Remove it |
 | GET | `/users` | Admin | List users; filter `role` and `status` (`ACTIVE`, `SUSPENDED`, `DEACTIVATED`) |
 | GET | `/users/:id` | Admin | One user |
 | POST | `/users` | Admin | Create an Admin or Support Officer account |
@@ -412,11 +439,11 @@ The unit tests cover the guards (including the `x-user-id` fallback), the error 
 
 ## Status and known issues
 
-Checked against a fresh `siam001/bhorsha-db:2.0.0` database plus `pnpm migration:run` on 7 December 2026: all 58 endpoints work. `pnpm test:endpoints` passes (60 tests), as do the unit tests.
+Checked against a fresh `siam001/bhorsha-db:2.0.0` database plus `pnpm migration:run` on 7 December 2026: all 82 endpoints work. `pnpm test:endpoints` passes (82 tests), as do the unit tests and the other end-to-end tests.
 
 | Area | Status |
 |---|---|
-| Admin (11 endpoints) | Working |
+| Admin (18 endpoints) | Working. Sign-up with a texted code, refresh tokens, login and code limits, one device per driver, the emergency contact |
 | Driver (16) | Working. Invites quote the same shared fare as a rider's own request (`fare_rules.share_discount_bps`) |
 | Rider (14) | Working (rewritten for DB v2 on 19 November); an SOS is emailed through Mailpit |
 | Support (16) | Working. Swagger shows their request bodies and filters. A case shows what happened in the app (`GET /cases/:id/logs`) |
@@ -429,7 +456,7 @@ Built from the old "not built yet" list:
 - The request ID and request logging (Roshni, R1): `LoggerMiddleware` gives every request its ID and logs one line per request. `RequestLogMiddleware` (Siam) saves the same request, under the same ID, in `request_logs`.
 - The audit interceptor (Roshni, R2): every POST, PUT, PATCH and DELETE marked `@Audit()` writes a row to `audit_logs`; cases, strikes and appeals write their own rows with the before and after values.
 
-Not built yet: a rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
+Logins and phone codes are limited per phone and per network ([limits](#limits-on-logins-and-codes-readme-18)). Not built yet: a general rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 
 ## Team workflow
 

@@ -1,9 +1,17 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NotifyService } from './notify.service.js';
+import { SMS_PROVIDER, smsProviderFrom } from './sms.provider.js';
 
-/** Sends email over SMTP (Mailpit in development): SOS alerts for SafetyModule, trip receipts for TripsModule. */
+/**
+ * Sends email over SMTP (Mailpit in development): SOS alerts for SafetyModule, trip receipts for
+ * TripsModule. And SMS through the SMS_PROVIDER port: sign-up and password codes for IdentityModule.
+ */
 @Module({
-  providers: [NotifyService],
-  exports: [NotifyService],
+  providers: [
+    NotifyService,
+    { provide: SMS_PROVIDER, inject: [ConfigService, NotifyService], useFactory: smsProviderFrom },
+  ],
+  exports: [NotifyService, SMS_PROVIDER],
 })
 export class NotifyModule {}

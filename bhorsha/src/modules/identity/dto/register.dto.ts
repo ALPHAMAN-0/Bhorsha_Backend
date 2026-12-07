@@ -13,6 +13,8 @@ import {
 } from 'class-validator';
 import { Role } from '../entities/user.entity.js';
 import {
+  OTP_MESSAGE,
+  OTP_PATTERN,
   PASSWORD_MAX,
   PASSWORD_MIN,
   PHONE_MESSAGE,
@@ -38,6 +40,7 @@ export const REGISTER_EXAMPLES: ExamplesObject = {
       email: 'rahim@example.com',
       password: 'Str0ngPass!',
       role: Role.RIDER,
+      otp: '123456',
     },
   },
   driver: {
@@ -49,6 +52,7 @@ export const REGISTER_EXAMPLES: ExamplesObject = {
       password: 'Str0ngPass!',
       role: Role.DRIVER,
       licenceNo: 'DK-0123456789',
+      otp: '123456',
     },
   },
 };
@@ -76,6 +80,10 @@ export class RegisterDto {
   @IsString()
   @Length(PASSWORD_MIN, PASSWORD_MAX)
   password: string;
+
+  @ApiProperty({ example: '123456', description: 'The 6-digit code POST /auth/otp texted (purpose SIGN_UP)' })
+  @Matches(OTP_PATTERN, { message: OTP_MESSAGE })
+  otp: string;
 
   @ApiProperty({ enum: SELF_SIGNUP_ROLES, example: Role.RIDER })
   @IsIn(SELF_SIGNUP_ROLES, { message: 'role must be RIDER or DRIVER' })

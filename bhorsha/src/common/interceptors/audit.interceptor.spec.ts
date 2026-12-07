@@ -96,7 +96,9 @@ describe('AuditInterceptor', () => {
     const body = {
       id: 3,
       accessToken: 'jwt',
-      user: { id: 3, password: 'x', passwordHash: 'y' },
+      refreshToken: 'opaque',
+      otp: '123456',
+      user: { id: 3, password: 'x', passwordHash: 'y', newPassword: 'z' },
       passengers: [{ id: 9, pickup_pin: '1234', pickupPin: '1234', seats: 1 }],
     };
 

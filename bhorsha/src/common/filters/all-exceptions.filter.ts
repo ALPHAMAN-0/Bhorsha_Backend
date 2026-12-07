@@ -66,6 +66,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (response.headersSent) {
       return;
     }
+    // A 429 says how long to wait (README §18): in its details and as Retry-After.
+    const wait = (described.details as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds;
+    if (described.status === 429 && typeof wait === 'number') {
+      response.setHeader('Retry-After', String(wait));
+    }
     const body: ErrorResponse = {
       success: false,
       error: {

@@ -90,7 +90,7 @@ Don't set `PORT`. Render sets it, and `main.ts` reads it.
 
 ## Client IP addresses
 
-The request log saves each client's IP address. On Render, requests reach the API through Render's proxies, so without help every row shows a proxy's address instead. `TRUST_PROXY` tells Express how many proxies to look through in the `X-Forwarded-For` header.
+The request log saves each client's IP address, and the login and phone-code limits count failures per network (README §18). On Render, requests reach the API through Render's proxies, so without help every request seems to come from a proxy's address: the request log shows the proxy, and one attacker's failed logins would lock everyone out together. `TRUST_PROXY` tells Express how many proxies to look through in the `X-Forwarded-For` header, and production refuses to start without it.
 
 Render doesn't document how many proxies there are (one [community report](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981) found 3), and it adds to `X-Forwarded-For` without clearing what the client sent. A number that is too high lets a client write any address it likes, so find the smallest one that works:
 

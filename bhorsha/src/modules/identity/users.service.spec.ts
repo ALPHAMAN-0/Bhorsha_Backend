@@ -25,6 +25,7 @@ function stored(overrides: Partial<User> = {}): User {
     role: Role.RIDER,
     isActive: true,
     suspendedUntil: null,
+    phoneVerifiedAt: NOW,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
