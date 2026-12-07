@@ -296,6 +296,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN |
 | POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one |
 | POST | `/rides/:id/passengers/:pid/no-show` | Assigned driver | After 5 minutes at the pickup, close a missing rider's seat as NO_SHOW and free it |
+| POST | `/rides/:id/passengers/:pid/change` | Assigned driver | Within 30 minutes of a cash drop-off, record change the driver couldn't give: it becomes the rider's ride credit and the driver's dues |
 | POST | `/route-offers` | Driver | Publish a going-this-way route with free seats |
 | DELETE | `/route-offers/:id` | Owner driver | Withdraw an offer |
 | POST | `/rides/:id/invites` | Assigned driver | Invite a waiting rider going the same way (core feature) |
@@ -310,6 +311,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/rides` | Support+ | All rides; filter by status and date |
 | GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride |
+| POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
 | GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip |
 | POST | `/join-requests` | Rider | Ask to join a shared ride or route offer |
 | GET | `/join-requests/my` | Rider or driver | Requests sent or received |
@@ -339,6 +341,28 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/audit-logs` | Support+ | Filter by user, entity and date |
 | GET | `/audit-logs/:id` | Support+ | One entry |
 | GET | `/request-logs` | Support+ | Every request, newest first: by reference code, user, ride or failures. IP and app for admins only |
+
+### Money: Siam (`src/modules/ledger`)
+
+Every taka moves through a double-entry ledger (README §14): each money event is one transfer whose lines sum to zero. Amounts are in Tk with two decimals. Routes marked **idempotent** take an `Idempotency-Key` header, so a retry returns the first answer instead of paying twice.
+
+| Method | Path | Access | What it does |
+|---|---|---|---|
+| GET | `/drivers/me/earnings` | Driver | Earnings and dues (the platform's share of cash fares, plus change owed to riders), with their entries |
+| POST | `/drivers/me/dues/settle` | Driver | Pay the dues by bKash; idempotent |
+| GET | `/riders/me/balance` | Rider | Ride credit (change a driver couldn't give) and unpaid fees |
+| GET | `/payments/my` | Logged in | Own payments and their refunds |
+| GET | `/payments/:id` | Payer or Support+ | One payment with its refunds |
+| POST | `/payments/:id/confirm` | Payer | Back from the checkout: record the payment; idempotent |
+| GET | `/payments` | Support+ | All payments; filter by status and purpose |
+| POST | `/payments/:id/refund` | Support+ | Refund all or part of a payment; idempotent |
+| POST | `/payments/refunds/:refundId/resolve` | Admin | Record the result of a refund bKash left unclear; idempotent |
+| GET | `/payments/reconciliations` | Support+ | The nightly payment checks and their mismatches |
+| POST | `/payments/reconciliations` | Admin | Run the check for one day now |
+| GET | `/payments/fake-checkout/:ref` | Public | The test checkout page of the fake provider (`PAYMENT_PROVIDER=fake`) |
+| GET | `/ledger/accounts` | Support+ | Platform account balances and the totals of user accounts |
+| GET | `/ledger/transfers` | Support+ | Money events with their lines, newest first |
+| GET | `/ledger/check` | Support+ | Transfers whose lines don't sum to zero; an empty list means the books balance (NFR-04) |
 
 Support+ means Support Officer or Admin. The admin routes enforce their access with `@Roles()`. The other modules check access inside their services.
 
