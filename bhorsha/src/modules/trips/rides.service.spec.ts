@@ -2,7 +2,9 @@ import { ConflictException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
+import type { LedgerService } from '../ledger/ledger.service.js';
 import type { PaymentsService } from '../ledger/payments.service.js';
+import type { CancellationFeeService } from './cancellation-fee.service.js';
 import type { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from './rides.service.js';
 import type { SeatRefundService } from './seat-refund.service.js';
@@ -61,6 +63,8 @@ function setup(rideStatus: string, seats: Seat[]) {
     { createQueryRunner: () => runner } as unknown as DataSource,
     {} as PaymentsService,
     { refundSoon } as unknown as SeatRefundService,
+    {} as LedgerService,
+    {} as CancellationFeeService,
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
   return { service, ran, refundSoon };

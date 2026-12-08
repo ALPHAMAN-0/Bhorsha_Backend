@@ -497,3 +497,81 @@ describe('LedgerService: bKash payments', () => {
     ]);
   });
 });
+
+describe('LedgerService.postCancellationFee (S13)', () => {
+  const fee = { passengerId: 4, riderId: 3, driverId: 7, feePaisa: 3000 };
+  const payment = (amountPaisa: number) => ({
+    id: 21,
+    purpose: 'RIDE_FARE',
+    payerUserId: 3,
+    ridePassengerId: 4,
+    amountPaisa,
+  });
+
+  it('makes a cash seat owe the fee as rider dues, owed to the driver', async () => {
+    const { ledger, tx, balance, transfers } = service();
+
+    const posted = await ledger.postCancellationFee(tx, fee);
+
+    expect(posted).toEqual({ created: true, fromHeldPaisa: 0, fromDuesPaisa: 3000 });
+    expect(balance(AccountKind.RIDER_DUES, 3)).toBe(3000); // the rider owes it
+    expect(balance(AccountKind.DRIVER_EARNINGS, 7)).toBe(-3000); // the platform owes the driver
+    expect(transfers.get('cancel-fee:4')).toMatchObject({ kind: TransferKind.CANCELLATION_FEE });
+  });
+
+  it('takes the fee from a bKash payment still held, and marks the payment settled', async () => {
+    const { ledger, tx, balance, intents } = service();
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 10_000, refunded_paisa: 0 });
+    await ledger.recordPayment(tx, payment(10_000));
+
+    const posted = await ledger.postCancellationFee(tx, fee);
+
+    expect(posted).toEqual({ created: true, fromHeldPaisa: 3000, fromDuesPaisa: 0 });
+    expect(balance(AccountKind.FARES_HELD)).toBe(-7000); // what is left is the refund
+    expect(balance(AccountKind.DRIVER_EARNINGS, 7)).toBe(-3000);
+    expect(balance(AccountKind.RIDER_DUES, 3)).toBe(0);
+    expect(intents.get(4)!.settled_at).toBeInstanceOf(Date);
+    expect(await ledger.heldFor(tx, 21)).toBe(7000); // refundHeldFare gives back exactly this
+  });
+
+  it('takes the rest as dues when the payment holds less than the fee', async () => {
+    const { ledger, tx, balance, intents } = service();
+    intents.set(4, { id: 21, status: 'SUCCEEDED', amount_paisa: 1000, refunded_paisa: 0 });
+    await ledger.recordPayment(tx, payment(1000));
+
+    const posted = await ledger.postCancellationFee(tx, fee);
+
+    expect(posted).toEqual({ created: true, fromHeldPaisa: 1000, fromDuesPaisa: 2000 });
+    expect(balance(AccountKind.FARES_HELD)).toBe(0);
+    expect(balance(AccountKind.RIDER_DUES, 3)).toBe(2000);
+    expect(balance(AccountKind.DRIVER_EARNINGS, 7)).toBe(-3000);
+  });
+
+  it('posts a seat\'s fee once, however often it is sent', async () => {
+    const { ledger, tx, balance } = service();
+
+    await ledger.postCancellationFee(tx, fee);
+    const again = await ledger.postCancellationFee(tx, fee);
+
+    expect(again.created).toBe(false);
+    expect(balance(AccountKind.RIDER_DUES, 3)).toBe(3000);
+    expect(balance(AccountKind.DRIVER_EARNINGS, 7)).toBe(-3000);
+  });
+
+  it("is collected with the rider's next cash fare, as the rider's unpaid fees", async () => {
+    const { ledger, tx, balance } = service();
+    await ledger.postCancellationFee(tx, fee);
+
+    const settlement = await ledger.settleFare(tx, {
+      passengerId: 9,
+      riderId: 3,
+      farePaisa: 10_000,
+      commissionBps: 1500,
+      legs: [{ driverId: 8, weight: 1 }],
+    });
+
+    expect(settlement.feesCollectedPaisa).toBe(3000);
+    expect(settlement.cashToCollectPaisa).toBe(13_000);
+    expect(balance(AccountKind.RIDER_DUES, 3)).toBe(0);
+  });
+});

@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiHeader,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -21,6 +22,7 @@ import { Role } from '../identity/entities/user.entity.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
 import { FindRidesQueryDto } from './dto/find-rides-query.dto.js';
 import { QuoteQueryDto } from './dto/quote-query.dto.js';
+import { CancellationView } from './dto/cancellation-view.dto.js';
 import { RidesService } from './rides.service.js';
 import { Audit } from '../../common/decorators/audit.decorator.js';
 import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
@@ -88,10 +90,29 @@ export class RidesController {
     return this.ridesService.startPayment(user, id);
   }
 
+  @Get('rides/:id/cancel-fee')
+  @Roles(Role.RIDER)
+  @ApiOperation({
+    summary: 'What cancelling my seat would cost right now (Rider)',
+    description:
+      'Cancelling is free for 2 minutes after a driver accepted, while no driver has accepted, or when the ' +
+      "driver's arrival time grew by 5 minutes or more. After that a fee goes to the driver. This changes " +
+      'nothing: the rider app calls it to warn before cancelling. 409 when the seat or ride is already closed.',
+  })
+  @ApiOkResponse({ type: CancellationView })
+  cancelFee(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.ridesService.cancelFeeQuote(user, id);
+  }
+
   @Audit('RIDE_CANCELLED', 'rides')
   @Post('rides/:id/cancel')
   @ApiOperation({
     summary: 'Cancel: a rider cancels their seat before pickup; the driver cancels the whole ride',
+    description:
+      'The response is the ride plus `cancellation`: whether a fee was charged, how much (Tk), and why or why ' +
+      'not. A rider who cancels after the free window pays a fee to the driver: taken from a bKash payment ' +
+      '(the rest is refunded) or collected with their next cash fare. A driver cancelling costs the rider ' +
+      'nothing and is counted as a driver metric, not a strike.',
   })
   @ApiHeader({ name: 'x-user-id', description: 'Rider or Driver ID', required: false, example: '3' })
   cancelRide(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {

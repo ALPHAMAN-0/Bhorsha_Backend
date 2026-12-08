@@ -248,6 +248,60 @@ describe('Payments (e2e)', { timeout: 30_000 }, () => {
     await booksBalance();
   });
 
+  /** Moves the clock for the test: the driver accepted this long ago, and the rider booked before that. */
+  async function acceptedMinutesAgo(ride: { rideId: number; seatId: number }, minutes: number) {
+    await db.query(`UPDATE rides SET accepted_at = now() - $2::interval WHERE id = $1`, [ride.rideId, `${minutes} minutes`]);
+    await db.query(`UPDATE ride_passengers SET created_at = now() - $2::interval WHERE id = $1`, [ride.seatId, `${minutes + 1} minutes`]);
+  }
+
+  it('cancelling a paid seat after the free window takes the fee from the held fare and refunds the rest', async () => {
+    const ride = await rideWithRider();
+    const payment = await pay(ride.riderId, ride.rideId);
+    await acceptedMinutesAgo(ride, 5);
+
+    const cancelled = await expectCall(201, 'post', `/rides/${ride.rideId}/cancel`, ride.riderId);
+    expect(cancelled.cancellation).toMatchObject({ fee_charged: true, fee_bdt: 30, taken_from: 'HELD' });
+
+    const refunded = await waitForStatus(payment.id, ride.riderId, 'SUCCEEDED'); // 220 of 250 goes back, so not REFUNDED
+    for (let attempt = 0; attempt < 50 && refunded.refundedTk !== 220; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      Object.assign(refunded, await expectCall(200, 'get', `/payments/${payment.id}`, ride.riderId));
+    }
+    expect(refunded.refundedTk).toBe(220);
+    expect(await held(payment.id)).toBe(0);
+    expect(await balance('DRIVER_EARNINGS', ride.driverId)).toBe(-3000);
+    expect(await balance('RIDER_DUES', ride.riderId)).toBe(0);
+    await booksBalance();
+  });
+
+  it('cancelling a cash seat after the free window makes the fee rider dues, collected with the next cash fare', async () => {
+    const ride = await rideWithRider();
+    await acceptedMinutesAgo(ride, 5);
+    await expectCall(201, 'post', `/rides/${ride.rideId}/cancel`, ride.riderId);
+    expect(await balance('RIDER_DUES', ride.riderId)).toBe(3000);
+    expect(await balance('DRIVER_EARNINGS', ride.driverId)).toBe(-3000);
+
+    // The same rider's next cash fare, on another driver's ride, collects the fee.
+    const next = await rideWithRider();
+    await db.query('UPDATE ride_passengers SET rider_id = $2 WHERE id = $1', [next.seatId, ride.riderId]);
+    const dropOff = await rideToTheEnd(next);
+    expect(dropOff.payment).toMatchObject({ method: 'CASH', feesCollectedTk: 30, cashToCollectTk: 280 });
+    expect(await balance('RIDER_DUES', ride.riderId)).toBe(0);
+    await booksBalance();
+  });
+
+  it('cancelling within the free window costs nothing, and the paid seat is refunded in full', async () => {
+    const ride = await rideWithRider();
+    const payment = await pay(ride.riderId, ride.rideId);
+
+    const cancelled = await expectCall(201, 'post', `/rides/${ride.rideId}/cancel`, ride.riderId);
+    expect(cancelled.cancellation).toMatchObject({ fee_charged: false, reason: 'WITHIN_FREE_WINDOW' });
+
+    await waitForStatus(payment.id, ride.riderId, 'REFUNDED');
+    expect(await balance('DRIVER_EARNINGS', ride.driverId)).toBe(0);
+    await booksBalance();
+  });
+
   it('a seat cancelled while its payment was still open is refunded once the payment goes through', async () => {
     const ride = await rideWithRider();
     const started = await expectCall(201, 'post', `/rides/${ride.rideId}/payment`, ride.riderId);

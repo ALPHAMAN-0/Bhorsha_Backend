@@ -104,6 +104,9 @@ docker compose down -v
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
 | `REQUEST_LOG_RETENTION_DAYS` | `90` | Days to keep each row of the [request log](#the-request-log); older rows are deleted every 6 hours. `0` keeps them all |
 | `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log and the per-network limits get the client's real IP. `0` locally; **required in production**; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
+| `CANCELLATION_FEE_TK` | `30` | Fee in Tk a rider pays the driver for cancelling after the free window (`0` = no fee). `CANCELLATION_FEE_TK_BIKE`, `_CAR`, `_CNG` override it per vehicle type |
+| `CANCEL_FREE_WINDOW_SECONDS`, `CANCEL_ETA_GROWTH_SECONDS` | `120`, `300` | Free cancel for this long after a driver accepted, or when the driver's pickup ETA grew by this much |
+| `PICKUP_ETA_SPEED_KMH` | `20` | Average speed behind the straight-line pickup ETA stored when a driver accepts |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code yet |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
@@ -310,7 +313,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
 | GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
-| POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride |
+| GET | `/rides/:id/cancel-fee` | Rider on the ride | What cancelling the seat would cost right now: fee or free, and why. Changes nothing |
+| POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
 | GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip |
 | POST | `/join-requests` | Rider | Ask to join a shared ride or route offer |
@@ -350,7 +354,7 @@ Every taka moves through a double-entry ledger (README §14): each money event i
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
-| GET | `/drivers/me/earnings` | Driver | Earnings and dues (the platform's share of cash fares, plus change owed to riders), with their entries |
+| GET | `/drivers/me/earnings` | Driver | Earnings and dues (the platform's share of cash fares, plus change owed to riders), with their entries. `rideEarnings` (for `from`/`to`, default all time) adds the cancellation fees earned, the cash fares collected, the commission on them and the net cash earnings, counted from the ride rows because cash a driver holds is not posted |
 | POST | `/drivers/me/dues/settle` | Driver | Pay the dues by bKash; idempotent |
 | GET | `/riders/me/balance` | Rider | Ride credit (change a driver couldn't give) and unpaid fees |
 | GET | `/payments/my` | Logged in | Own payments and their refunds |
@@ -481,6 +485,16 @@ Built from the old "not built yet" list:
 - TypeORM migrations: `src/database/data-source.ts` and `pnpm migration:run` (Siam).
 - The request ID and request logging (Roshni, R1): `LoggerMiddleware` gives every request its ID and logs one line per request. `RequestLogMiddleware` (Siam) saves the same request, under the same ID, in `request_logs`.
 - The audit interceptor (Roshni, R2): every POST, PUT, PATCH and DELETE marked `@Audit()` writes a row to `audit_logs`; cases, strikes and appeals write their own rows with the before and after values.
+
+**In this repo: the cancellation fee (S13, README §11).** A rider who cancels pays the driver a fee, unless the cancel is free:
+
+- no driver has accepted yet: always free;
+- within 2 minutes of the driver accepting (`CANCEL_FREE_WINDOW_SECONDS`; a rider who joins an accepted shared ride gets their own 2 minutes from joining);
+- the driver's pickup ETA grew by 5 minutes or more (`CANCEL_ETA_GROWTH_SECONDS`). At accept the API stores the straight-line ETA from the driver's last location at `PICKUP_ETA_SPEED_KMH` (`ride_passengers.accepted_eta_seconds`); at cancel it recomputes it from the driver's latest location. With no stored ETA or no location, the rule can't be shown and the fee applies.
+
+Each seat pays its own fee, so on a shared ride only the rider who cancels is charged. The fee is posted in the cancel's transaction (`cancel-fee:<seat id>`, `cancellationFee()` in `postings.ts`). A seat paid by bKash pays it from the held fare and the rest is refunded; a cash seat (or what the payment doesn't hold) becomes the rider's unpaid dues, collected with their next cash fare. The seat keeps the fee, the part taken from the payment and, when free, the reason (`cancel_fee_paisa`, `cancel_fee_from_held_paisa`, `cancel_fee_waived_reason`). `GET /rides/:id/cancel-fee` answers the same question without cancelling.
+
+When a driver cancels after accepting, the rider pays nothing and the ride gets `cancelled_by_driver_id`: a metric, not a strike. TODO(S10): re-dispatch with priority; until then the ride ends CANCELLED. A no-show fee is not built.
 
 Logins and phone codes are limited per phone and per network ([limits](#limits-on-logins-and-codes-readme-18)). Not built yet: a general rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 

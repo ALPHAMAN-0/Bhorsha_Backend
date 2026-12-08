@@ -6,6 +6,7 @@ import { paisaToTk, tkToPaisa } from '../../common/money.js';
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { Role } from '../identity/entities/user.entity.js';
+import { EarningsQueryDto } from './dto/earnings-query.dto.js';
 import { LedgerQueryDto } from './dto/ledger-query.dto.js';
 import { SettleDuesDto } from './dto/settle-dues.dto.js';
 import { PaymentPurpose } from './entities/payment-intent.entity.js';
@@ -18,6 +19,7 @@ import {
   toDriverPositionView,
   toRiderPositionView,
 } from './payment-views.js';
+import { toRideEarningsView } from './ride-earnings.js';
 
 /** What the logged-in driver earned and owes (README §14). Amounts in Tk. */
 @ApiTags('Driver earnings')
@@ -57,14 +59,25 @@ export class EarningsController {
     description:
       'duesTk: commission on cash fares you owe the platform. earningsTk: what the platform owes you ' +
       '(fares paid by bKash, cancellation fees, jam protection). netTk = earningsTk - duesTk. When you owe ' +
-      'more than duesLimitTk you cannot go online until you settle. Entries are newest first; send the ' +
-      'last id as cursor for the next page.',
+      'more than duesLimitTk you cannot go online until you settle. rideEarnings (for the from/to period, ' +
+      'default everything): cancellationFeesEarnedTk, the fees riders paid you for late cancels; ' +
+      'cashFaresCollectedTk, the cash part of fares you took, cashCommissionTk the commission on it and ' +
+      'netCashEarningsTk what you keep. Counted from your rides, not the ledger: cash you hold is not ' +
+      'posted. Entries are newest first; send the last id as cursor for the next page.',
   })
   async earnings(
     @CurrentUserId() userId: number,
-    @Query() query: LedgerQueryDto,
+    @Query() query: EarningsQueryDto,
   ) {
+    if (query.from && query.to && new Date(query.from) >= new Date(query.to)) {
+      throw new BadRequestException('from must be before to');
+    }
     const position = await this.ledger.driverPosition(userId);
+    const rideEarnings = await this.ledger.rideEarnings(
+      userId,
+      query.from ? new Date(query.from) : null,
+      query.to ? new Date(query.to) : null,
+    );
     const rows = await this.ledger.entriesOf(
       userId,
       DRIVER_ACCOUNTS,
@@ -73,7 +86,11 @@ export class EarningsController {
     );
     const { entries, nextCursor } = pageOfEntries(rows, query.limit);
     return {
-      data: { ...toDriverPositionView(position), entries },
+      data: {
+        ...toDriverPositionView(position),
+        rideEarnings: toRideEarningsView(rideEarnings, { from: query.from ?? null, to: query.to ?? null }),
+        entries,
+      },
       meta: { limit: query.limit, nextCursor },
     };
   }

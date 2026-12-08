@@ -19,6 +19,8 @@ export interface RideRow {
   vehicle_id: number | null;
   version: number;
   cancel_reason: string | null;
+  /** The driver who cancelled after accepting (S13 metric, not a strike); set only by a driver cancel. */
+  cancelled_by_driver_id?: number | null;
   created_at: Date;
   accepted_at: Date | null;
   started_at: Date | null;
@@ -47,6 +49,11 @@ export interface PassengerRow {
   dropped_at: Date | null;
   cancelled_at: Date | null;
   created_at: Date;
+  /** The driver's straight-line pickup ETA at accept, in seconds (S13); null when unknown. */
+  accepted_eta_seconds?: number | null;
+  /** The cancellation fee charged for this seat, in paisa, and why none was (S13). */
+  cancel_fee_paisa?: number;
+  cancel_fee_waived_reason?: string | null;
   /** Read with the rider's user and ratings; missing on a seat straight from INSERT. */
   rider_first_name?: string;
   rider_rating?: number | null;
