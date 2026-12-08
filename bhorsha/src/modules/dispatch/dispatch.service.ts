@@ -72,7 +72,7 @@ SELECT r.id, r.status, r.vehicle_type AS "vehicleType", r.dispatch_status AS "di
  WHERE r.dispatch_status = 'SEARCHING' AND r.status = 'REQUESTED'
    AND r.id <> ALL ($1::int[])
    AND NOT EXISTS (SELECT 1 FROM dispatch_attempts a
-                    WHERE a.ride_id = r.id AND a.status = 'OFFERED' AND a.expires_at > now())
+                    WHERE a.ride_id = r.id AND a.status = 'OFFERED' AND a.expires_at > clock_timestamp())
  ORDER BY r.dispatch_priority DESC, r.dispatch_started_at
  LIMIT 1
    FOR UPDATE OF r SKIP LOCKED`;
@@ -86,7 +86,7 @@ SELECT pickup_lat AS lat, pickup_lng AS lng
  LIMIT 1`;
 
 const ROUND_ATTEMPTS_SQL = `
-SELECT driver_id AS "driverId", mode, status, (status = 'OFFERED' AND expires_at > now()) AS open
+SELECT driver_id AS "driverId", mode, status, (status = 'OFFERED' AND expires_at > clock_timestamp()) AS open
   FROM dispatch_attempts
  WHERE ride_id = $1 AND round = $2
  ORDER BY sequence`;
@@ -97,17 +97,17 @@ SELECT DISTINCT driver_id AS "driverId" FROM dispatch_attempts WHERE ride_id = $
 
 const EXPIRE_DUE_SQL = `
 UPDATE dispatch_attempts SET status = 'EXPIRED'
- WHERE ride_id = $1 AND status = 'OFFERED' AND expires_at <= now()
+ WHERE ride_id = $1 AND status = 'OFFERED' AND expires_at <= clock_timestamp()
 RETURNING id AS "offerId", driver_id AS "driverId", ride_id AS "rideId"`;
 
 /** An offer that ran out but was not marked yet must not block the driver's next one. */
 const EXPIRE_DRIVERS_DUE_SQL = `
 UPDATE dispatch_attempts SET status = 'EXPIRED'
- WHERE driver_id = ANY ($1::int[]) AND status = 'OFFERED' AND expires_at <= now()`;
+ WHERE driver_id = ANY ($1::int[]) AND status = 'OFFERED' AND expires_at <= clock_timestamp()`;
 
 const INSERT_ATTEMPT_SQL = `
 INSERT INTO dispatch_attempts (ride_id, driver_id, round, sequence, mode, distance_m, eta_seconds, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))
+VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8))
 ON CONFLICT (driver_id) WHERE status = 'OFFERED' DO NOTHING
 RETURNING id`;
 
@@ -122,7 +122,8 @@ UPDATE rides SET dispatch_status = $2, dispatch_finished_at = now()
 
 /**
  * Drivers near the pickup who may take the ride: verified, ONLINE, in good standing, owning a
- * vehicle of the type, with no active ride and no open offer (reserved), and not excluded.
+ * vehicle of the type, with no active ride, and not excluded. A driver holding an open offer is returned flagged `reserved`:
+ * not offerable now, but free again within seconds.
  */
 const ELIGIBLE_SQL = `
 SELECT dp.user_id AS "driverId",
@@ -130,7 +131,9 @@ SELECT dp.user_id AS "driverId",
                    FROM rides r
                   WHERE r.driver_id = dp.user_id AND r.status IN ('COMPLETED', 'CANCELLED')
                   ORDER BY r.id DESC LIMIT 1), dp.created_at) AS "idleSince",
-       (SELECT round(avg(rt.stars), 2)::float8 FROM ratings rt WHERE rt.to_user_id = dp.user_id) AS rating
+       (SELECT round(avg(rt.stars), 2)::float8 FROM ratings rt WHERE rt.to_user_id = dp.user_id) AS rating,
+       EXISTS (SELECT 1 FROM dispatch_attempts a
+                WHERE a.driver_id = dp.user_id AND a.status = 'OFFERED' AND a.expires_at > clock_timestamp()) AS reserved
   FROM driver_profiles dp
   JOIN users u ON u.id = dp.user_id
  WHERE dp.user_id = ANY ($1::int[])
@@ -141,14 +144,12 @@ SELECT dp.user_id AS "driverId",
    AND NOT EXISTS (SELECT 1 FROM rides r
                     WHERE r.driver_id = dp.user_id
                       AND r.status IN ('ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'AWAITING_HANDOVER'))
-   AND NOT EXISTS (SELECT 1 FROM dispatch_attempts a
-                    WHERE a.driver_id = dp.user_id AND a.status = 'OFFERED' AND a.expires_at > now())
    AND dp.user_id <> ALL ($3::int[])`;
 
 const OFFER_SELECT = `
 SELECT a.id AS "offerId", a.ride_id AS "rideId", a.driver_id AS "driverId", a.round, a.sequence, a.mode,
        r.dispatch_priority AS priority, a.expires_at AS "expiresAt",
-       GREATEST(0, extract(epoch FROM a.expires_at - now()))::float8 AS "secondsLeft",
+       GREATEST(0, extract(epoch FROM a.expires_at - clock_timestamp()))::float8 AS "secondsLeft",
        a.distance_m AS "pickupDistanceM", a.eta_seconds AS "etaSeconds",
        r.vehicle_type AS "vehicleType", r.is_shared AS "isShared", r.seats_free AS "seatsFree",
        p.drop_lat AS "dropLat", p.drop_lng AS "dropLng", p.distance_m AS "tripDistanceM",
@@ -161,7 +162,7 @@ SELECT a.id AS "offerId", a.ride_id AS "rideId", a.driver_id AS "driverId", a.ro
 
 const OFFERS_BY_ID_SQL = `${OFFER_SELECT} WHERE a.id = ANY ($1::bigint[])`;
 const OPEN_OFFERS_OF_SQL = `${OFFER_SELECT}
- WHERE a.driver_id = $1 AND a.status = 'OFFERED' AND a.expires_at > now()
+ WHERE a.driver_id = $1 AND a.status = 'OFFERED' AND a.expires_at > clock_timestamp()
  ORDER BY a.id`;
 
 /** One row of the inspector: an offer with the driver's name. */
@@ -312,8 +313,13 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     for (const { driverId } of await tx.rows<{ driverId: number }>(ACCEPTED_BEFORE_SQL, [ride.id])) {
       tried.add(driverId);
     }
-    const candidates = await this.findCandidates(tx, ride, [...tried]);
+    const { candidates, reservedInRange } = await this.findCandidates(tx, ride, [...tried]);
     if (candidates.length === 0) {
+      // Suitable drivers in range who hold other offers right now are free again within seconds:
+      // keep searching (the job comes back) until the run's time is up.
+      if (reservedInRange > 0 && ride.ageSeconds <= this.settings.maxRunSeconds) {
+        return effects;
+      }
       return this.giveUp(tx, ride, effects);
     }
     await tx.rows(EXPIRE_DRIVERS_DUE_SQL, [candidates.map((c) => c.driverId)]);
@@ -370,18 +376,28 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   // ------------------------------------------------------------- candidates
 
   /** The eligible drivers for the ride, best first (see candidates.ts for the order). */
-  async findCandidates(tx: Tx, ride: Pick<LockedRide, 'id' | 'vehicleType'>, excluded: number[]): Promise<Candidate[]> {
+  async findCandidates(
+    tx: Tx,
+    ride: Pick<LockedRide, 'id' | 'vehicleType'>,
+    excluded: number[],
+  ): Promise<{ candidates: Candidate[]; reservedInRange: number }> {
     const pickup = await tx.one<{ lat: string; lng: string }>(BOOKING_PICKUP_SQL, [ride.id]);
     if (!pickup) {
-      return [];
+      return { candidates: [], reservedInRange: 0 };
     }
     const lat = Number(pickup.lat);
     const lng = Number(pickup.lng);
-    return searchCandidates(
+    let reservedInRange = 0; // of the widest search made
+    const candidates = await searchCandidates(
       this.settings,
       (radiusKm, limit) => this.locations.nearbyDrivers(ride.vehicleType, lat, lng, radiusKm, limit),
-      (nearby) => this.eligible(tx, ride.vehicleType, nearby, excluded),
+      async (nearby) => {
+        const { candidates: found, reserved } = await this.eligible(tx, ride.vehicleType, nearby, excluded);
+        reservedInRange = reserved;
+        return found;
+      },
     );
+    return { candidates, reservedInRange };
   }
 
   private async eligible(
@@ -389,25 +405,33 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     vehicleType: VehicleType,
     nearby: NearbyDriver[],
     excluded: number[],
-  ): Promise<Candidate[]> {
+  ): Promise<{ candidates: Candidate[]; reserved: number }> {
     if (nearby.length === 0) {
-      return [];
+      return { candidates: [], reserved: 0 };
     }
-    const facts = await tx.rows<{ driverId: number; idleSince: Date; rating: number | null }>(ELIGIBLE_SQL, [
+    const facts = await tx.rows<{ driverId: number; idleSince: Date; rating: number | null; reserved: boolean }>(ELIGIBLE_SQL, [
       nearby.map((n) => n.driverId),
       vehicleType,
       excluded,
     ]);
     const byId = new Map(facts.map((f) => [f.driverId, f]));
+    const reserved = facts.filter((f) => f.reserved).length;
     const found = nearby.flatMap((near) => {
       const fact = byId.get(near.driverId);
-      return fact
+      return fact && !fact.reserved
         ? [toCandidate(near, { idleSince: new Date(fact.idleSince), rating: fact.rating }, this.settings.etaSpeedKmh)]
         : [];
     });
     // README §14: a driver above the dues limit may not work until they settle.
-    const positions = await Promise.all(found.map((c) => this.ledger.driverPosition(c.driverId)));
-    return found.filter((_, i) => positions[i].canGoOnline);
+    // Checked one by one on the same transaction: a second pool connection per driver, while this
+    // transaction holds one, can exhaust the pool and deadlock.
+    const candidates: Candidate[] = [];
+    for (const candidate of found) {
+      if ((await this.ledger.driverPosition(candidate.driverId, tx)).canGoOnline) {
+        candidates.push(candidate);
+      }
+    }
+    return { candidates, reserved };
   }
 
   // ----------------------------------------------------------------- accept
@@ -419,7 +443,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   async claimOffer(tx: Tx, rideId: number, driverId: number): Promise<number> {
     const offer = await tx.one<{ id: number }>(
       `SELECT id FROM dispatch_attempts
-        WHERE ride_id = $1 AND driver_id = $2 AND status = 'OFFERED' AND expires_at > now()
+        WHERE ride_id = $1 AND driver_id = $2 AND status = 'OFFERED' AND expires_at > clock_timestamp()
           FOR UPDATE`,
       [rideId, driverId],
     );
@@ -461,7 +485,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       const ride = (await tx.one<LockedRide>(LOCK_RIDE_SQL, [found.rideId]))!; // ride first, as everywhere
       const declined = await tx.one<{ id: number }>(
         `UPDATE dispatch_attempts SET status = 'DECLINED', responded_at = now()
-          WHERE id = $1 AND status = 'OFFERED' AND expires_at > now()
+          WHERE id = $1 AND status = 'OFFERED' AND expires_at > clock_timestamp()
           RETURNING id`,
         [offerId],
       );

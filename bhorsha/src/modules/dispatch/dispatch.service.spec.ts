@@ -62,8 +62,10 @@ function world(opts: { drivers?: Record<number, number>; env?: Record<string, st
     if (sql.includes('FROM driver_profiles dp')) {
       const [ids, , excluded] = p as [number[], string, number[]];
       return ids
-        .filter((id) => !excluded.includes(id) && !reserved.has(id) && !(opts.blocked ?? []).includes(id))
-        .map((driverId) => ({ driverId, idleSince: new Date('2026-12-08T08:00:00Z'), rating: 4.5 }));
+        .filter((id) => !excluded.includes(id) && !(opts.blocked ?? []).includes(id))
+        .map((driverId) => ({
+          driverId, idleSince: new Date('2026-12-08T08:00:00Z'), rating: 4.5, reserved: reserved.has(driverId),
+        }));
     }
     if (sql.includes('INSERT INTO dispatch_attempts')) {
       inserted.push(p);
@@ -304,13 +306,76 @@ describe('DispatchService: no drivers, retry, give up', () => {
   it('stays searching, and tries again next beat, when every candidate was just reserved by another ride', async () => {
     const w = world({ drivers: { 1: 0.5 } });
     w.reserved.add(1); // the filter saw the driver free, the index says otherwise
-    const eligible = vi.spyOn(w.service, 'findCandidates').mockResolvedValue([
-      { driverId: 1, distanceM: 500, etaSeconds: 90, idleSince: new Date(), rating: null },
-    ]);
+    const eligible = vi.spyOn(w.service, 'findCandidates').mockResolvedValue({
+      candidates: [{ driverId: 1, distanceM: 500, etaSeconds: 90, idleSince: new Date(), rating: null }],
+      reservedInRange: 0,
+    });
     await w.service.advance(10);
     expect(eligible).toHaveBeenCalled();
     expect(w.ride.dispatchStatus).toBe('SEARCHING');
     expect(w.status()).toEqual([]);
+  });
+});
+
+describe('DispatchService: drivers in range who are only briefly reserved', () => {
+  it('stays SEARCHING while every driver in range holds another ride\'s offer', async () => {
+    const w = world({ drivers: { 1: 0.5, 2: 0.9 } });
+    w.reserved.add(1);
+    w.reserved.add(2);
+    await w.service.advance(10);
+    expect(w.ride.dispatchStatus).toBe('SEARCHING');
+    expect(w.status()).toEqual([]);
+    w.reserved.delete(2); // the other offer ended: the next beat offers
+    await w.service.advance(10);
+    expect(w.status()).toEqual(['S1:d2:OFFERED']);
+  });
+
+  it('gives up with NO_DRIVERS once the run is out of time, reserved drivers or not', async () => {
+    const w = world({ drivers: { 1: 0.5 } });
+    w.reserved.add(1);
+    w.ride.ageSeconds = 100_000;
+    await w.service.advance(10);
+    expect(w.ride.dispatchStatus).toBe('NO_DRIVERS');
+  });
+
+  it('gives up at once when nobody suitable is in range (reserved drivers who are not eligible do not count)', async () => {
+    const w = world({ drivers: { 1: 0.5 }, blocked: [1] });
+    w.reserved.add(1);
+    await w.service.advance(10);
+    expect(w.ride.dispatchStatus).toBe('NO_DRIVERS');
+  });
+});
+
+describe('DispatchService: the dues check and the clock', () => {
+  it('checks dues on the transaction itself, never on a second pool connection', async () => {
+    const w = world({ drivers: { 1: 0.5, 2: 0.9 } });
+    await w.service.advance(10);
+    expect(w.driverPosition).toHaveBeenCalled();
+    for (const call of w.driverPosition.mock.calls as unknown[][]) {
+      expect(call[1]).toBeDefined();
+    }
+  });
+
+  it('compares offer expiry against the real clock, not the transaction start', async () => {
+    const w = world();
+    await w.service.advance(10);
+    await w.service.claimOffer({ one: async () => ({ id: 1 }) } as never, 10, 1);
+    const sqls = w.query.mock.calls.map((c) => String(c[0]));
+    expect(sqls.filter((q) => q.includes('expires_at'))).not.toHaveLength(0);
+    for (const q of sqls.filter((x) => /expires_at\s*(>|<=)\s*now\(\)/.test(x))) {
+      throw new Error(`transaction-start clock in: ${q}`);
+    }
+  });
+
+  it('claim and decline use clock_timestamp()', async () => {
+    const w = world();
+    await w.service.advance(10);
+    let claimSql = '';
+    await w.service.claimOffer({ one: async (sql: string) => ((claimSql = sql), { id: 1 }) } as never, 10, 1);
+    expect(claimSql).toContain('expires_at > clock_timestamp()');
+    await w.service.decline(1, 1);
+    const decline = w.query.mock.calls.map((c) => String(c[0])).find((q) => q.includes("SET status = 'DECLINED'"))!;
+    expect(decline).toContain('expires_at > clock_timestamp()');
   });
 });
 
