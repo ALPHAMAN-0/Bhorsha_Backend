@@ -864,6 +864,42 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       const byDriver = await expectCall(201, 'post', `/rides/${booked.data.id}/cancel`, driver);
       expect(byDriver.data).toMatchObject({ status: 'CANCELLED', cancel_reason: 'DRIVER_CANCELLED' });
       expect(byDriver.data.passengers.every((p: Body) => p.status === 'CANCELLED')).toBe(true);
+      // S13: the rider pays nothing when the driver cancels, and it is counted as the driver's metric.
+      expect(byDriver.data.cancellation).toMatchObject({ fee_charged: false, fee_bdt: 0, reason: 'DRIVER_CANCELLED' });
+      const [metric] = await app.get(DataSource).query('SELECT cancelled_by_driver_id FROM rides WHERE id = $1', [booked.data.id]);
+      expect(metric.cancelled_by_driver_id).not.toBeNull();
+      expect(cancelled.data.cancellation).toMatchObject({ fee_charged: false, reason: 'NO_DRIVER_YET' });
+    });
+
+    it('GET /rides/:id/cancel-fee and POST /rides/:id/cancel: free for 2 minutes after accept, then a fee goes to the driver', async () => {
+      const db = app.get(DataSource);
+      const route = { origin_lat: pickup.lat, origin_lng: pickup.lng, dest_lat: farAway.lat, dest_lng: farAway.lng };
+      const booked = await expectCall(201, 'post', '/rides', riderB, route);
+      const path = `/rides/${booked.data.id}/cancel-fee`;
+      expect((await expectCall(200, 'get', path, riderB)).data).toMatchObject({ fee_charged: false, reason: 'NO_DRIVER_YET' });
+      await expectCall(403, 'get', path, riderA); // not on it
+      await expectCall(403, 'get', path, driver); // riders only
+      await expectCall(404, 'get', '/rides/999999/cancel-fee', riderB);
+
+      await expectCall(200, 'post', `/rides/${booked.data.id}/accept`, driver);
+      const free = await expectCall(200, 'get', path, riderB);
+      expect(free.data).toMatchObject({ fee_charged: false, fee_bdt: 0, reason: 'WITHIN_FREE_WINDOW' });
+
+      // Only the test moves the clock: as if the driver had accepted 5 minutes ago.
+      await db.query(`UPDATE rides SET accepted_at = now() - interval '5 minutes' WHERE id = $1`, [booked.data.id]);
+      await db.query(`UPDATE ride_passengers SET created_at = now() - interval '6 minutes' WHERE ride_id = $1`, [booked.data.id]);
+      const quote = await expectCall(200, 'get', path, riderB);
+      expect(quote.data).toMatchObject({ fee_charged: true, fee_bdt: 30, reason: 'FREE_WINDOW_ENDED' });
+
+      const cancelled = await expectCall(201, 'post', `/rides/${booked.data.id}/cancel`, riderB);
+      expect(cancelled.data).toMatchObject({ status: 'CANCELLED', cancellation: { fee_charged: true, fee_bdt: 30, taken_from: 'DUES' } });
+      const [seat] = await db.query('SELECT cancel_fee_paisa, cancel_fee_driver_id FROM ride_passengers WHERE ride_id = $1', [booked.data.id]);
+      expect(seat.cancel_fee_paisa).toBe(3000);
+      await expectCall(409, 'get', path, riderB); // closed now
+      // The rider owes the fee, and it is on the driver's earnings.
+      expect((await expectCall(200, 'get', '/riders/me/balance', riderB)).data.feesOwedTk).toBeGreaterThanOrEqual(30);
+      const earnings = await expectCall(200, 'get', '/drivers/me/earnings', driver);
+      expect(earnings.data.rideEarnings.cancellationFeesEarnedTk).toBeGreaterThanOrEqual(30);
     });
 
     it('POST /rides/:id/passengers/:pid/no-show: after 5 minutes at the pickup, the seat is freed', async () => {
@@ -1058,6 +1094,19 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       expect(secondPage.data.entries[0].id).toBeLessThan(firstPage.data.entries[0].id);
       await expectCall(403, 'get', '/drivers/me/earnings', riderA);
       await expectCall(400, 'get', '/drivers/me/earnings?limit=500', driver);
+      // S13: cancellation fees, cash fares and net cash earnings come from the ride rows.
+      expect(body.data.rideEarnings).toMatchObject({
+        periodFrom: null,
+        cancellationFeesEarnedTk: expect.any(Number),
+        cashFaresCollectedTk: expect.any(Number),
+        netCashEarningsTk: expect.any(Number),
+      });
+      expect(body.data.rideEarnings.cashFaresCollectedTk).toBeGreaterThan(0);
+      expect(body.data.rideEarnings.netCashEarningsTk).toBeLessThan(body.data.rideEarnings.cashFaresCollectedTk);
+      const future = await expectCall(200, 'get', '/drivers/me/earnings?from=2999-01-01T00:00:00Z', driver);
+      expect(future.data.rideEarnings).toMatchObject({ cashFaresCollectedTk: 0, cancellationFeesEarnedTk: 0 });
+      await expectCall(400, 'get', '/drivers/me/earnings?from=2027-01-02&to=2027-01-01', driver);
+      await expectCall(400, 'get', '/drivers/me/earnings?from=yesterday', driver);
     });
 
     it("POST /rides/:id/passengers/:pid/change: change the driver couldn't give becomes ride credit", async () => {
