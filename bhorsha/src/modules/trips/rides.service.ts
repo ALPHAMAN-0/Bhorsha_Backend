@@ -200,7 +200,7 @@ export class RidesService {
       destinationLabel: dto.destination ?? null,
     };
 
-    return inTransaction(this.dataSource, async (tx) => {
+    const view = await inTransaction(this.dataSource, async (tx) => {
       await this.releaseWaitingBooking(tx, user.id, 'NO_DRIVER_FOUND', true);
       const ride = (await tx.one<RideRow>(INSERT_RIDE_SQL, [
         vehicleType,
@@ -224,6 +224,8 @@ export class RidesService {
       });
       return this.loadRide(tx, ride.id, user);
     });
+    void this.realtime.rideChanged(view.id);
+    return view;
   }
 
   /** Rides the user booked, joined or drives, newest first. */
@@ -353,7 +355,8 @@ export class RidesService {
     );
     const seat = passengers.find((p) => p.rider_id === user.id && LIVE_SEAT_STATUSES.includes(p.status));
     if (!seat && !passengers.some((p) => p.rider_id === user.id)) {
-      throw new ForbiddenException('You are not on this ride');
+      // Not 403: that would tell a stranger which ride ids exist.
+      throw new NotFoundException(`Ride ${id} not found`);
     }
     if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
       throw new ConflictException(`This ride is already ${ride.status.toLowerCase()}`);

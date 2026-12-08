@@ -1,7 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsPositive } from 'class-validator';
+import { IsBoolean, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsPositive, Max } from 'class-validator';
 import { VehicleType } from '../../fleet/vehicle-type.js';
+
+/** The longest trip a booking or quote may name: Dhaka city scope. */
+export const MAX_DISTANCE_KM = 100;
 
 /** Query of GET /rides/quote. Every field is optional: by default a 5 km solo CAR trip. */
 export class QuoteQueryDto {
@@ -10,11 +13,12 @@ export class QuoteQueryDto {
   @IsEnum(VehicleType, { message: 'vehicle_type must be BIKE, CAR or CNG' })
   vehicle_type: VehicleType = VehicleType.CAR;
 
-  @ApiPropertyOptional({ type: Number, example: 5, default: 5, description: 'Trip distance in km' })
+  @ApiPropertyOptional({ type: Number, example: 5, default: 5, description: 'Trip distance in km (up to 100)' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({}, { message: 'distance_km must be a number' })
   @IsPositive({ message: 'distance_km must be above 0' })
+  @Max(MAX_DISTANCE_KM, { message: `distance_km must be at most ${MAX_DISTANCE_KM} km` })
   distance_km: number = 5;
 
   @ApiPropertyOptional({

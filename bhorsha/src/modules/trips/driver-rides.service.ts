@@ -525,7 +525,7 @@ export class DriverRidesService {
       return { rideId, ...rideAfter, ...marked.records[0] };
     });
     void this.realtime.rideChanged(rideId);
-    // After the commit: a no-show's bKash payment goes back (S13 will keep a no-show fee).
+    // After the commit: a no-show's bKash payment goes back in full (a no-show carries no fee).
     this.seatRefunds.refundSoon([passengerId], 'NO_SHOW');
     return noShow;
   }

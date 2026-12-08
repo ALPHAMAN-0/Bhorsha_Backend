@@ -116,7 +116,8 @@ export class RidesController {
     description:
       'Cancelling is free for 2 minutes after a driver accepted, while no driver has accepted, or when the ' +
       "driver's arrival time grew by 5 minutes or more. After that a fee goes to the driver. This changes " +
-      'nothing: the rider app calls it to warn before cancelling. 409 when the seat or ride is already closed.',
+      'nothing: the rider app calls it to warn before cancelling. 404 when the ride does not exist or the rider ' +
+      'is not on it (the same answer, so ride ids do not leak); 409 when the seat or ride is already closed.',
   })
   @ApiOkResponse({ type: CancellationView })
   cancelFee(@CurrentUser() user: AuthUser, @Param('id', ParseIntPipe) id: number) {

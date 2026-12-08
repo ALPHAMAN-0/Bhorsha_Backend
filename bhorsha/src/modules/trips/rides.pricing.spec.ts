@@ -38,6 +38,7 @@ function setup() {
     release: vi.fn(),
     query,
   };
+  const rideChanged = vi.fn();
   const service = new RidesService(
     pricingService as unknown as PricingService,
     { createQueryRunner: () => runner } as unknown as DataSource,
@@ -45,13 +46,13 @@ function setup() {
     {} as SeatRefundService,
     {} as never,
     {} as never,
-    { rideChanged: vi.fn() } as never,
+    { rideChanged } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();
   internals.loadRide = vi.fn().mockResolvedValue({ id: 8 });
-  return { service, pricingService, query };
+  return { service, pricingService, query, rideChanged, runner };
 }
 
 describe('RidesService.createRide: the locked price (S3, S11)', () => {
@@ -77,5 +78,16 @@ describe('RidesService.createRide: the locked price (S3, S11)', () => {
       destinationLabel: 'Gulshan',
     });
     expect(seatInsert[1]).toContain(19_500);
+  });
+});
+
+describe('RidesService.createRide: realtime hint', () => {
+  it('tells the realtime layer about the new ride after the commit', async () => {
+    const { service, rideChanged, runner } = setup();
+
+    await service.createRide(rider, booking as never);
+
+    expect(rideChanged).toHaveBeenCalledWith(8);
+    expect(runner.commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(rideChanged.mock.invocationCallOrder[0]);
   });
 });
