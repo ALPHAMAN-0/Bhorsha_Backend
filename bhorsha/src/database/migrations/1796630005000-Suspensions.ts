@@ -69,6 +69,19 @@ export class Suspensions1796630005000 implements MigrationInterface {
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
+    // The tables are the record of why users.suspended_until was set: before they go, undo what
+    // the suspensions caused, so a revert never leaves a user suspended with no record. A value
+    // later than every suspension (set by an admin afterwards) is kept.
+    await queryRunner.query(`
+      UPDATE users u
+         SET suspended_until = (
+               SELECT min(x.previous_until) FROM suspensions x WHERE x.user_id = u.id AND x.lifted_at IS NULL
+             )
+       WHERE EXISTS (SELECT 1 FROM suspensions x WHERE x.user_id = u.id AND x.lifted_at IS NULL)
+         AND u.suspended_until <= (
+               SELECT max(x.ends_at) FROM suspensions x WHERE x.user_id = u.id AND x.lifted_at IS NULL
+             )
+    `);
     await queryRunner.query(`DROP TABLE IF EXISTS suspension_strikes`);
     await queryRunner.query(`DROP TABLE IF EXISTS suspensions`);
   }

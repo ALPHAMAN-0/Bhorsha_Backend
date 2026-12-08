@@ -1,6 +1,7 @@
 import { Logger, NotFoundException } from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
 import type { NotifyService } from '../notify/notify.service.js';
+import type { LocationService } from '../realtime/location.service.js';
 import { SuspensionsService, type SuspensionRow, type UserLock } from './suspensions.service.js';
 
 const NOW = new Date('2026-12-07T10:00:00Z');
@@ -15,12 +16,14 @@ interface Scene {
   leftEnds?: Date | null;
   userUntil?: Date | null;
   noUser?: boolean;
+  /** How many driver profiles the OFFLINE update changed (0 for a rider). */
+  offlined?: number;
 }
 
 function setup(scene: Scene = {}) {
-  const { counted = [], live = [], leftEnds = null, userUntil = null, noUser = false } = scene;
+  const { counted = [], live = [], leftEnds = null, userUntil = null, noUser = false, offlined = 0 } = scene;
   const query = vi.fn(async (sql: string, _params: unknown[] = []) => {
-    if (sql.includes('FROM users WHERE id=$1 FOR UPDATE')) {
+    if (sql.includes('FROM users WHERE id=$1 FOR NO KEY UPDATE')) {
       return noUser ? [] : [{ id: 5, email: 'a@b.test', full_name: 'Rahim <b>', suspended_until: userUntil }];
     }
     if (sql.includes('FROM strikes s')) {
@@ -31,6 +34,9 @@ function setup(scene: Scene = {}) {
         { id: 70, user_id: 5, strike_count: 3, starts_at: NOW, ends_at: day(7), previous_until: null },
       ];
     }
+    if (sql.includes("SET status='OFFLINE'")) {
+      return [{ n: offlined }];
+    }
     if (sql.includes('FROM suspensions x')) {
       return live;
     }
@@ -40,11 +46,16 @@ function setup(scene: Scene = {}) {
     return [];
   });
   const sendEmail = vi.fn().mockResolvedValue(true);
-  const service = new SuspensionsService({ query } as unknown as DataSource, { sendEmail } as unknown as NotifyService);
+  const driverOffline = vi.fn().mockResolvedValue(undefined);
+  const service = new SuspensionsService(
+    { query } as unknown as DataSource,
+    { sendEmail } as unknown as NotifyService,
+    { driverOffline } as unknown as LocationService,
+  );
   const m = { query } as unknown as EntityManager;
   const calls = (part: string) => query.mock.calls.filter(([sql]) => sql.includes(part));
   const user: UserLock = { id: 5, email: 'a@b.test', full_name: 'Rahim <b>', suspended_until: userUntil };
-  return { service, m, query, calls, sendEmail, user };
+  return { service, m, query, calls, sendEmail, user, driverOffline };
 }
 
 const fresh = (...ids: number[]) => ids.map((id) => ({ id, used: false }));
@@ -126,7 +137,7 @@ describe('SuspensionsService.reconsider', () => {
 
     await service.reconsider(m, 5, 9, 'STRIKE_REVOKED');
 
-    expect(query.mock.calls[0][0]).toContain('FROM users WHERE id=$1 FOR UPDATE');
+    expect(query.mock.calls[0][0]).toContain('FROM users WHERE id=$1 FOR NO KEY UPDATE');
     expect(query.mock.calls[1][0]).toContain('FROM strikes s');
   });
 
@@ -228,6 +239,54 @@ describe('SuspensionsService.reconsider', () => {
   });
 });
 
+describe('SuspensionsService driver going offline', () => {
+  it('sets an ONLINE driver OFFLINE in the same transaction as the suspension', async () => {
+    const { service, m, user, calls } = setup({ counted: fresh(1, 2, 3), offlined: 1 });
+
+    const suspension = await service.suspendIfDue(m, user);
+
+    const [[sql, params]] = calls("SET status='OFFLINE'");
+    expect(sql).toContain('driver_profiles');
+    expect(sql).toContain("status <> 'OFFLINE'");
+    expect(params).toEqual([5]);
+    expect(suspension?.driver_went_offline).toBe(true);
+  });
+
+  it('marks a rider (no driver profile changed) as not offlined', async () => {
+    const { service, m, user } = setup({ counted: fresh(1, 2, 3), offlined: 0 });
+
+    expect((await service.suspendIfDue(m, user))?.driver_went_offline).toBe(false);
+  });
+
+  it('touches no driver profile when nothing is due', async () => {
+    const { service, m, user, calls } = setup({ counted: fresh(1, 2) });
+
+    await service.suspendIfDue(m, user);
+
+    expect(calls("SET status='OFFLINE'")).toHaveLength(0);
+  });
+
+  it('removes the driver from the live GEO sets after the commit, and survives a failure', async () => {
+    const { service, user, driverOffline } = setup();
+    const suspension = { id: 70, user_id: 5, strike_count: 3, ends_at: day(7), driver_went_offline: true } as SuspensionRow;
+
+    await service.notifySuspended(user, suspension);
+    expect(driverOffline).toHaveBeenCalledWith(5);
+
+    driverOffline.mockRejectedValueOnce(new Error('redis down'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    await expect(service.notifySuspended(user, suspension)).resolves.toBeUndefined();
+  });
+
+  it('does not touch the GEO sets for a rider', async () => {
+    const { service, user, driverOffline } = setup();
+
+    await service.notifySuspended(user, { id: 70, ends_at: day(7), strike_count: 3, driver_went_offline: false } as SuspensionRow);
+
+    expect(driverOffline).not.toHaveBeenCalled();
+  });
+});
+
 describe('SuspensionsService.notifySuspended', () => {
   beforeEach(() => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -271,7 +330,7 @@ describe('SuspensionsService.listFor', () => {
       .fn()
       .mockResolvedValueOnce([{ count: 12 }])
       .mockResolvedValueOnce([{ id: 70, active: true, strikeIds: [1, 2, 3] }]);
-    const service = new SuspensionsService({ query } as unknown as DataSource, {} as NotifyService);
+    const service = new SuspensionsService({ query } as unknown as DataSource, {} as NotifyService, {} as LocationService);
 
     const page = await service.listFor(5, 2, 10);
 
