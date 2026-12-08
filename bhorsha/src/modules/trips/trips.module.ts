@@ -4,6 +4,8 @@ import { FleetModule } from '../fleet/fleet.module.js';
 import { LedgerModule } from '../ledger/ledger.module.js';
 import { NotifyModule } from '../notify/notify.module.js';
 import { PricingModule } from '../pricing/pricing.module.js';
+import { CancellationFeeService } from './cancellation-fee.service.js';
+import { CancellationPolicy } from './cancellation-policy.js';
 import { DriverRidesController } from './driver-rides.controller.js';
 import { DriverRidesService } from './driver-rides.service.js';
 import { Rating } from './entities/rating.entity.js';
@@ -37,6 +39,8 @@ import { TripReceiptService } from './trip-receipt.service.js';
     RatingsService,
     TripReceiptService,
     SeatRefundService,
+    CancellationPolicy, // the cancellation fee settings (S13)
+    CancellationFeeService,
   ],
   // Sharing's seat transaction writes rides and ride_passengers through RidesService;
   // safety checks that an SOS sender is on the ride with RidesService.findOne.

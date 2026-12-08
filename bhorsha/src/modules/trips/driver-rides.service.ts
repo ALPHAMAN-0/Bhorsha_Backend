@@ -18,6 +18,7 @@ import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
 import { LedgerService } from '../ledger/ledger.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
+import { CancellationPolicy } from './cancellation-policy.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
@@ -316,6 +317,7 @@ export class DriverRidesService {
     private readonly tripReceiptService: TripReceiptService,
     private readonly ledger: LedgerService,
     private readonly seatRefunds: SeatRefundService,
+    private readonly cancellationPolicy: CancellationPolicy,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -364,7 +366,9 @@ export class DriverRidesService {
         userId,
         ride.vehicleType,
       );
-      return this.markAccepted(runner, ride, userId, vehicleId);
+      const accepted = await this.markAccepted(runner, ride, userId, vehicleId);
+      await this.storeAcceptedEta(runner, rideId, profile);
+      return accepted;
     });
   }
 
@@ -761,6 +765,34 @@ export class DriverRidesService {
         throw new ConflictException('You already have an active ride');
       }
       throw error;
+    }
+  }
+
+  /**
+   * Stores the driver's straight-line pickup ETA on each waiting seat, from their last known
+   * location (S13): a later cancel is free if the ETA has grown by 5 minutes or more. Nothing is
+   * stored when the driver has sent no location: then that rule does not apply.
+   */
+  private async storeAcceptedEta(
+    runner: QueryRunner,
+    rideId: number,
+    driver: { lastLat: number | null; lastLng: number | null },
+  ): Promise<void> {
+    const { lastLat, lastLng } = driver;
+    if (typeof lastLat !== 'number' || typeof lastLng !== 'number') {
+      return;
+    }
+    const seats: { id: number; pickupLat: string; pickupLng: string }[] = await runner.query(
+      `SELECT id, pickup_lat AS "pickupLat", pickup_lng AS "pickupLng"
+         FROM ride_passengers WHERE ride_id = $1 AND status = 'CONFIRMED'`,
+      [rideId],
+    );
+    for (const seat of seats) {
+      const eta = this.cancellationPolicy.pickupEtaSeconds(
+        { lat: lastLat, lng: lastLng },
+        { lat: Number(seat.pickupLat), lng: Number(seat.pickupLng) },
+      );
+      await runner.query('UPDATE ride_passengers SET accepted_eta_seconds = $2 WHERE id = $1', [seat.id, eta]);
     }
   }
 

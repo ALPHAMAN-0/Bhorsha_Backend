@@ -219,3 +219,31 @@ describe('validateEnv: secrets and the client address in production (S5)', () =>
     expect(() => validateEnv({ ...base, JWT_ACCESS_SECRET: 'dev', BCRYPT_ROUNDS: '4' })).not.toThrow();
   });
 });
+
+describe('validateEnv: cancellation fee', () => {
+  it('accepts the defaults and per-vehicle fees', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        CANCEL_FREE_WINDOW_SECONDS: '120',
+        CANCEL_ETA_GROWTH_SECONDS: '300',
+        CANCELLATION_FEE_TK: '30',
+        CANCELLATION_FEE_TK_BIKE: '15.50',
+        CANCELLATION_FEE_TK_CNG: '0',
+        PICKUP_ETA_SPEED_KMH: '20',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['CANCEL_FREE_WINDOW_SECONDS', '-1', 'CANCEL_FREE_WINDOW_SECONDS must be a whole number'],
+    ['CANCEL_FREE_WINDOW_SECONDS', '2 min', 'CANCEL_FREE_WINDOW_SECONDS must be a whole number'],
+    ['CANCEL_ETA_GROWTH_SECONDS', '5', 'CANCEL_ETA_GROWTH_SECONDS must be a whole number'],
+    ['PICKUP_ETA_SPEED_KMH', '0', 'PICKUP_ETA_SPEED_KMH must be a whole number'],
+    ['CANCELLATION_FEE_TK', '-5', 'CANCELLATION_FEE_TK must be an amount in Tk'],
+    ['CANCELLATION_FEE_TK', '30.555', 'CANCELLATION_FEE_TK must be an amount in Tk'],
+    ['CANCELLATION_FEE_TK_CAR', 'free', 'CANCELLATION_FEE_TK_CAR must be an amount in Tk'],
+  ])('refuses %s=%j', (key, value, message) => {
+    expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
+  });
+});

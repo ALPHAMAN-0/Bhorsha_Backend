@@ -61,6 +61,22 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('CHANGE_AS_CREDIT must be true or false');
   }
 
+  // --- Cancellation fee (S13, README §11): the free window, the ETA rule and the fee ---
+  const whole = (key: string, min: number, max: number) => {
+    const value = config[key];
+    if (set(key) && !(typeof value === 'string' && /^\d{1,6}$/.test(value) && Number(value) >= min && Number(value) <= max)) {
+      errors.push(`${key} must be a whole number from ${min} to ${max}`);
+    }
+  };
+  whole('CANCEL_FREE_WINDOW_SECONDS', 0, 3600);
+  whole('CANCEL_ETA_GROWTH_SECONDS', 30, 3600);
+  whole('PICKUP_ETA_SPEED_KMH', 1, 120);
+  for (const key of ['CANCELLATION_FEE_TK', 'CANCELLATION_FEE_TK_BIKE', 'CANCELLATION_FEE_TK_CAR', 'CANCELLATION_FEE_TK_CNG']) {
+    if (set(key) && !tk(config[key])) {
+      errors.push(`${key} must be an amount in Tk, e.g. 30 (0 means no fee)`);
+    }
+  }
+
   // --- Payments (S8, README §14): bKash, or the fake provider for development and tests ---
   const httpUrl = (value: unknown) => {
     try {

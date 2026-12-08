@@ -1,10 +1,12 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import type { VehiclesService } from '../fleet/vehicles.service.js';
 import type { LedgerService } from '../ledger/ledger.service.js';
 import { DriverRidesService } from './driver-rides.service.js';
+import { CancellationPolicy } from './cancellation-policy.js';
 import type { SeatRefundService } from './seat-refund.service.js';
 import type { TripReceiptService } from './trip-receipt.service.js';
 
@@ -75,6 +77,7 @@ function setup(scene: Scene = {}) {
     {} as TripReceiptService,
     {} as LedgerService,
     { refundSoon: vi.fn() } as unknown as SeatRefundService,
+    new CancellationPolicy({ get: () => undefined } as unknown as ConfigService),
   );
   const ran = (part: string) =>
     query.mock.calls.some(([sql]) => sql.includes(part));
@@ -178,6 +181,7 @@ describe('DriverRidesService.accept', () => {
       {} as TripReceiptService,
       {} as LedgerService,
       {} as SeatRefundService,
+      new CancellationPolicy({ get: () => undefined } as unknown as ConfigService),
     );
     return { service, query };
   }
