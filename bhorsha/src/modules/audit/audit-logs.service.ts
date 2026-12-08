@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
-import { limitOf, positiveId } from '../../common/input.js';
+import { fromFilter, limitOf, positiveId, toFilterEnd } from '../../common/input.js';
 export interface AuditContext { userId: number | null; requestId?: string; ip?: string; }
 @Injectable()
 export class AuditLogsService {
@@ -16,8 +16,9 @@ export class AuditLogsService {
     const filter=(sql:string, value:unknown)=>{ if(value!==undefined){args.push(value);conditions.push(`${sql} = $${args.length}`);} };
     if(q.userId!==undefined) filter('user_id',positiveId(q.userId,'userId'));
     if(q.entity!==undefined) { if(typeof q.entity!=='string'||!/^\w{1,100}$/.test(q.entity)) throw new BadRequestException('Invalid entity'); filter('entity',q.entity); }
-    if(q.from!==undefined) {const d=new Date(String(q.from));if(isNaN(d.getTime()))throw new BadRequestException('Invalid from'); args.push(d);conditions.push(`created_at >= $${args.length}`);}
-    if(q.to!==undefined) {const d=new Date(String(q.to));if(isNaN(d.getTime()))throw new BadRequestException('Invalid to'); args.push(d);conditions.push(`created_at <= $${args.length}`);}
+    if(q.from!==undefined) {args.push(fromFilter(q.from));conditions.push(`created_at >= $${args.length}`);}
+    // to is inclusive: to=2026-12-01 keeps the whole 1st (toFilterEnd is the next midnight).
+    if(q.to!==undefined) {args.push(toFilterEnd(q.to));conditions.push(`created_at < $${args.length}`);}
     if(q.cursor!==undefined){ const raw=String(q.cursor); if(!/^\d+$/.test(raw))throw new BadRequestException('Invalid cursor'); const n=BigInt(raw); if(n<=0n)throw new BadRequestException('Invalid cursor');args.push(n.toString());conditions.push(`id < $${args.length}`); }
     args.push(limitOf(q.limit));
     return this.db.query(`SELECT * FROM audit_logs ${conditions.length?'WHERE '+conditions.join(' AND '):''} ORDER BY id DESC LIMIT $${args.length}`,args);

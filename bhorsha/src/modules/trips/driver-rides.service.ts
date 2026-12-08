@@ -23,6 +23,10 @@ import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
 
 const SEARCH_RADIUS_KM = 3;
+/**
+ * A ride request older than this is not shown to drivers and can't be accepted: its rider has
+ * most likely given up, and a driver accepting it would drive to someone who left.
+ */
 const OPEN_REQUEST_WINDOW = '10 minutes';
 const MAX_RESULTS = 20;
 const ACTIVE_RIDE_INDEX = 'uq_rides_one_active_per_driver';
@@ -72,6 +76,7 @@ const ACCEPT_RIDE_SQL = `
 UPDATE rides
    SET status = 'ACCEPTED', driver_id = $2, vehicle_id = $3, accepted_at = now()
  WHERE id = $1 AND status = 'REQUESTED' AND version = $4
+   AND created_at > now() - $5::interval
 RETURNING id AS "rideId", status, vehicle_type AS "vehicleType", is_shared AS "isShared",
           seats_free AS "seatsFree", driver_id AS "driverId", vehicle_id AS "vehicleId",
           accepted_at AS "acceptedAt", version`;
@@ -743,10 +748,11 @@ export class DriverRidesService {
     try {
       const result: QueryResult<AcceptedRide> = await runner.query(
         ACCEPT_RIDE_SQL,
-        [ride.id, userId, vehicleId, ride.version],
+        [ride.id, userId, vehicleId, ride.version, OPEN_REQUEST_WINDOW],
         true,
       );
       if (result.records.length === 0) {
+        // Taken meanwhile, or older than the open window.
         throw new ConflictException('Ride is no longer available');
       }
       return result.records[0];

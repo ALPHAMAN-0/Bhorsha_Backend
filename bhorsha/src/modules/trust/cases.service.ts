@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 import {
   AuditLogsService,
   type AuditContext,
@@ -34,6 +34,25 @@ import { lockCase } from './locks.js';
 
 const types = Object.values(CaseType);
 const statuses = Object.values(CaseStatus);
+
+/**
+ * Who a case can be assigned to: an active support officer or admin, never a rider or driver.
+ * The current assignee sent back unchanged (a whole form) stays, as when assignedTo is left out.
+ */
+async function assigneeOf(m: EntityManager, value: unknown, current: number | null): Promise<number> {
+  const id = positiveId(value, 'assignedTo');
+  if (id === current) {
+    return id;
+  }
+  const [row] = await m.query(
+    `SELECT id FROM users WHERE id = $1 AND role IN ('SUPPORT', 'ADMIN') AND is_active`,
+    [id],
+  );
+  if (!row) {
+    throw new BadRequestException('assignedTo must be an active support officer or admin');
+  }
+  return id;
+}
 
 /**
  * A support case as the API shows it: the database's amount_claimed_paisa becomes amount_claimed_tk
@@ -216,7 +235,7 @@ export class CasesService {
       const assigned =
         body.assignedTo === undefined
           ? old.assigned_to
-          : positiveId(body.assignedTo, 'assignedTo');
+          : await assigneeOf(m, body.assignedTo, old.assigned_to);
 
       const resolution =
         body.resolution === undefined

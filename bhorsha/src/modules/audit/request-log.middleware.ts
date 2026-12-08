@@ -138,7 +138,7 @@ export function describe(req: Request, res: Response, answer: unknown, known: Kn
     status: Math.min(599, Math.max(100, status)),
     durationMs: Math.min(INT_MAX, Math.max(0, Math.round(known.durationMs))),
     errorCode: textOf(error?.code, 64),
-    errorMessage: textOf(typeof error?.message === 'string' ? error.message.replace(QUERY_IN_TEXT, '') : null, 300),
+    errorMessage: textOf(typeof error?.message === 'string' ? safeMessage(error.message, known.path) : null, 300),
     ipAddress: ipOf(req.ip),
     userAgent: textOf(req.get('user-agent'), 200),
   };
@@ -195,6 +195,15 @@ export function safePath(path: string): string {
   const rest = path.startsWith(`${PREFIX}/`) ? path.slice(PREFIX.length) : path;
   const kept = rest.split('/').map((part) => (part === '' || WORD.test(part) || ID.test(part) ? part : ':x'));
   return (rest === path ? '' : PREFIX) + kept.join('/');
+}
+
+/**
+ * The error message without what safePath keeps out of the path column. Nest's answer to an
+ * unknown address repeats it whole: "Cannot GET /api/v1/users/01711000000?x=1".
+ */
+function safeMessage(message: string, path: string): string {
+  const masked = safePath(path);
+  return message.replaceAll(path, () => masked).replace(QUERY_IN_TEXT, '');
 }
 
 /** The client's address as the inet column takes it: no IPv6 zone ("%eth0"), else null. */

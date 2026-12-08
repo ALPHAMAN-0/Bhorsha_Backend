@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource } from 'typeorm';
-import { limitOf } from '../../common/input.js';
+import { fromFilter, limitOf, toFilterEnd } from '../../common/input.js';
 import { AuditLogsService } from './audit-logs.service.js';
 import { actionOf } from './request-actions.js';
 
@@ -194,10 +194,10 @@ export class RequestLogsService implements OnModuleInit, BeforeApplicationShutdo
       where.push('l.status >= 400');
     }
     if (q.from !== undefined) {
-      where.push(`l.created_at >= ${param(dateOf(q.from, 'from'))}`);
+      where.push(`l.created_at >= ${param(fromFilter(q.from))}`);
     }
     if (q.to !== undefined) {
-      where.push(`l.created_at <= ${param(dateOf(q.to, 'to'))}`);
+      where.push(`l.created_at < ${param(toFilterEnd(q.to))}`);
     }
     if (q.cursor !== undefined) {
       where.push(`l.id < ${param(cursorOf(q.cursor))}`);
@@ -440,14 +440,6 @@ function flag(value: unknown, field: string): boolean {
     return true;
   }
   throw new BadRequestException(`${field} must be true or false`);
-}
-
-function dateOf(value: unknown, field: string): Date {
-  const date = new Date(String(value));
-  if (Number.isNaN(date.getTime())) {
-    throw new BadRequestException(`${field} must be an ISO date or date-time`);
-  }
-  return date;
 }
 
 function cursorOf(value: unknown): string {

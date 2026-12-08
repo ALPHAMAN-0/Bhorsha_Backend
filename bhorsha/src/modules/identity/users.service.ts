@@ -6,9 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, type EntityManager, Repository } from 'typeorm';
 import type { Page } from '../../common/dto/page.js';
 import type { AuthUser } from '../../common/guards/auth-user.js';
+import { Tx } from '../../common/transaction.js';
 import {
   DriverAvailability,
   DriverProfile,
@@ -21,6 +22,7 @@ import {
 } from './dto/list-users-query.dto.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
 import { PasswordService } from './password.service.js';
+import { SessionsService } from './sessions.service.js';
 import { type PublicUser, toPublicUser } from './user-response.js';
 
 @Injectable()
@@ -29,6 +31,7 @@ export class UsersService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly passwords: PasswordService,
+    private readonly sessions: SessionsService,
   ) {}
 
   async list(query: ListUsersQueryDto): Promise<Page<PublicUser>> {
@@ -127,11 +130,7 @@ export class UsersService {
     await this.dataSource.transaction(async (manager) => {
       await manager.update(User, { id }, patch);
       if (dto.isActive === false) {
-        await manager.update(
-          DriverProfile,
-          { userId: id },
-          { status: DriverAvailability.OFFLINE },
-        );
+        await this.signOut(manager, id);
       }
     });
     return this.findOne(id);
@@ -150,11 +149,21 @@ export class UsersService {
     }
     await this.dataSource.transaction(async (manager) => {
       await manager.update(User, { id }, { isActive: false });
-      await manager.update(
-        DriverProfile,
-        { userId: id },
-        { status: DriverAvailability.OFFLINE },
-      );
+      await this.signOut(manager, id);
     });
+  }
+
+  /**
+   * After a deactivation, in its transaction: a driver goes offline, and every session of the
+   * account ends. The guard already refuses a deactivated account, but without this, its old
+   * sessions (and a stolen refresh token among them) would work again once it is reactivated.
+   */
+  private async signOut(manager: EntityManager, id: number): Promise<void> {
+    await manager.update(
+      DriverProfile,
+      { userId: id },
+      { status: DriverAvailability.OFFLINE },
+    );
+    await this.sessions.endAll(new Tx(manager.queryRunner!), id, 'DEACTIVATED');
   }
 }

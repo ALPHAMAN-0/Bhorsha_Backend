@@ -120,11 +120,18 @@ export function straightLineMeters(from: Point, to: Point): number {
   return Math.round(6371000 * 2 * Math.asin(Math.sqrt(a)));
 }
 
-/** The trip distance in metres: the rider's route distance if given, else the straight line. */
+/**
+ * The trip distance in metres: the rider's route distance if given, else the straight line.
+ * No road is shorter than the straight line, so a route distance below it is raised to it: the
+ * rider can't book a long trip at a short trip's fare. Two stops at the same place give 0, with
+ * or without a route distance, so the caller refuses them.
+ */
 export function tripMeters(distanceKm: number | undefined, from: Point, to: Point): number {
-  return distanceKm !== undefined
-    ? Math.round(distanceKm * 1000)
-    : straightLineMeters(from, to);
+  const straight = straightLineMeters(from, to);
+  if (distanceKm === undefined || straight === 0) {
+    return straight;
+  }
+  return Math.max(Math.round(distanceKm * 1000), straight);
 }
 
 /** A stop from its numeric columns, which raw SQL returns as strings. */

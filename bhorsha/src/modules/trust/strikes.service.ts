@@ -26,6 +26,9 @@ import {
 import { StrikeStatus } from './entities/strike.entity.js';
 import { lockCase, lockStrike } from './locks.js';
 
+/** ADR-018: a strike expires 90 days after it is issued, and never lasts longer. */
+const STRIKE_LIFETIME_MS = 90 * 24 * 60 * 60_000;
+
 @Injectable()
 export class StrikesService {
   constructor(
@@ -154,6 +157,13 @@ export class StrikesService {
         );
       }
 
+      // An expired strike no longer counts; a new expiry would bring it back.
+      if (new Date(old.expires_at).getTime() <= Date.now()) {
+        throw new ConflictException(
+          'This strike has expired and can no longer be edited',
+        );
+      }
+
       const reason =
         body.reason === undefined
           ? old.reason
@@ -170,6 +180,17 @@ export class StrikesService {
       ) {
         throw new BadRequestException(
           'Expiry must be after issue',
+        );
+      }
+
+      // Only a new expiry: the stored one came from now() + interval '90 days' in SQL.
+      if (
+        body.expiresAt !== undefined &&
+        new Date(expires).getTime() >
+          new Date(old.issued_at).getTime() + STRIKE_LIFETIME_MS
+      ) {
+        throw new BadRequestException(
+          'A strike lasts at most 90 days from its issue: expiresAt can be at most that',
         );
       }
 

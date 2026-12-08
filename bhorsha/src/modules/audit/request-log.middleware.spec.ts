@@ -188,6 +188,18 @@ describe('RequestLogMiddleware', () => {
     expect(entry?.path).toBe('/api/v1/users/:x');
   });
 
+  it('masks the address in the message of a 404 the same way as the path', () => {
+    const { entry } = run(fakeReq({ method: 'GET', originalUrl: '/api/v1/users/01711000000?x=1' }), {
+      route: '*path',
+      status: 404,
+      answer: {
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Cannot GET /api/v1/users/01711000000?x=1' },
+      },
+    });
+    expect(entry?.errorMessage).toBe('Cannot GET /api/v1/users/:x');
+  });
+
   it('drops what the database would refuse: NUL characters and IPv6 zones', () => {
     const { entry } = run(fakeReq({ ip: 'fe80::1%eth0' }), {
       route: '/api/v1/rides/:id/cancel',

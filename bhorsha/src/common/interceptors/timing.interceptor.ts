@@ -23,7 +23,8 @@ export class TimingInterceptor implements NestInterceptor {
       if (!response.headersSent) {
         response.setHeader('X-Response-Time', `${ms}ms`);
       }
-      this.logger.log(`${request.method} ${request.originalUrl} ${ms}ms`);
+      // Without the query string, which can hold phone numbers and locations.
+      this.logger.log(`${request.method} ${request.originalUrl.split('?', 1)[0]} ${ms}ms`);
     };
 
     return next.handle().pipe(tap({ next: record, error: record }));

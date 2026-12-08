@@ -69,7 +69,9 @@ export class CreateJoinRequestDto {
 
   @ApiPropertyOptional({
     example: 3.2,
-    description: 'Your route distance in km. Leave it out to use the straight-line distance.',
+    description:
+      'Your route distance in km. Leave it out to use the straight-line distance. ' +
+      'A distance shorter than the straight line is raised to it.',
   })
   @IsOptional()
   @IsNumber()

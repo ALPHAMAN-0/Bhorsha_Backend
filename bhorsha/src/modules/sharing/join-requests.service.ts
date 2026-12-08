@@ -354,9 +354,10 @@ export class JoinRequestsService {
   }
 
   private async joinableOffer(offerId: number) {
-    const [offer]: (RouteOfferRow & { ride_seats_free: number | null })[] =
+    const [offer]: (RouteOfferRow & { ride_seats_free: number | null; ride_status: string | null })[] =
       await this.dataSource.query(
-        `SELECT o.*, o.expires_at <= now() AS expired, r.seats_free AS ride_seats_free
+        `SELECT o.*, o.expires_at <= now() AS expired, r.seats_free AS ride_seats_free,
+                r.status AS ride_status
            FROM route_offers o LEFT JOIN rides r ON r.id = o.ride_id
           WHERE o.id = $1`,
         [offerId],
@@ -364,7 +365,10 @@ export class JoinRequestsService {
     if (!offer) {
       throw new NotFoundException(`Route offer ${offerId} not found`);
     }
-    if (offer.status !== 'OPEN' || offer.expired) {
+    // An offer whose ride has ended (completed or cancelled) stays OPEN until it expires, but
+    // no request for it could ever be accepted (the seat step needs a running ride).
+    const rideEnded = offer.ride_status !== null && !RUNNING_RIDE_STATUSES.includes(offer.ride_status);
+    if (offer.status !== 'OPEN' || offer.expired || rideEnded) {
       throw new ConflictException('This route offer is closed');
     }
     return {

@@ -234,6 +234,20 @@ describe('PaymentsService', () => {
     expect(intents.get(1)).toMatchObject({ status: 'FAILED', provider_ref: null });
   });
 
+  it('answers 503, and starts nothing new, when bKash is silent about the earlier payment', async () => {
+    const { service, provider, intents } = setup();
+    await service.start(seatFare);
+    intents.get(1)!.expires_at = new Date(Date.now() - 1000); // its checkout ran out
+    provider.complete.mockRejectedValueOnce(new Error('bKash could not be reached (/execute)'));
+
+    await expect(service.start(seatFare)).rejects.toThrow(
+      new ServiceUnavailableException('bKash is not answering about your earlier payment: try again in a minute'),
+    );
+    expect(provider.createCheckout).toHaveBeenCalledTimes(1);
+    expect(intents.get(1)).toMatchObject({ status: 'PENDING' });
+    expect(intents.has(2)).toBe(false);
+  });
+
   it('confirm() asks the provider for the real status before recording anything', async () => {
     const { service, provider, ledger, log } = setup();
     await service.start(seatFare);

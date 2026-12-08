@@ -1,6 +1,7 @@
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -8,7 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import type { Page } from '../../common/dto/page.js';
 import { type AuthUser, isStaff } from '../../common/guards/auth-user.js';
 import { paisaToTk } from '../../common/money.js';
@@ -124,7 +125,18 @@ export class PaymentsService {
       if (open && Number(live.amount_paisa) === input.amountPaisa) {
         return this.view(live);
       }
-      const now = await this.resolvePending(live);
+      let now: IntentRow;
+      try {
+        now = await this.resolvePending(live);
+      } catch (error) {
+        if (error instanceof HttpException || error instanceof QueryFailedError) {
+          throw error;
+        }
+        // As in confirm(): bKash did not answer. The earlier payment may still go through, so
+        // no new one starts (and no cash yet).
+        this.logger.warn(`Payment ${live.id}: the provider did not answer (${(error as Error).message})`);
+        throw new ServiceUnavailableException('bKash is not answering about your earlier payment: try again in a minute');
+      }
       if (now.status === PaymentStatus.SUCCEEDED) {
         throw new ConflictException(
           input.purpose === PaymentPurpose.RIDE_FARE ? 'This seat is already paid' : 'Your earlier dues payment went through',

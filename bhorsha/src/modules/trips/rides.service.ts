@@ -72,6 +72,10 @@ UPDATE rides SET status = 'CANCELLED', cancel_reason = $2, cancelled_at = now()
  WHERE id = $1 AND status NOT IN ('COMPLETED', 'CANCELLED')
 RETURNING id`;
 
+/** Ends a shared ride whose last waiting seat closed after someone was already dropped off. */
+const COMPLETE_RIDE_SQL = `
+UPDATE rides SET status = 'COMPLETED', completed_at = now() WHERE id = $1`;
+
 /** A rider's live seat (CONFIRMED or PICKED_UP) and the status of its ride. */
 export interface LiveSeat {
   id: number;
@@ -232,10 +236,11 @@ export class RidesService {
   }
 
   /**
-   * The driver cancels the whole ride (only before anyone is on board). A rider
-   * cancels their own seat before pickup: on a shared ride the seat is freed for
-   * others; when no live seat is left, the ride is cancelled (or completed, if
-   * someone was already dropped off).
+   * The driver cancels the whole ride (only while nobody is on board): the waiting
+   * seats close, and the ride is cancelled (or completed, if someone was already
+   * dropped off). A rider cancels their own seat before pickup: on a shared ride
+   * the seat is freed for others; when no live seat is left, the ride is cancelled
+   * (or completed, if someone was already dropped off).
    */
   async cancelRide(user: AuthUser, id: number): Promise<RideView> {
     let closedSeats: number[] = [];
@@ -267,7 +272,13 @@ export class RidesService {
           RETURNING id`,
           [id],
         );
-        await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
+        // Someone already dropped off rode and paid: the ride happened, so it ends as
+        // COMPLETED (as when its last rider cancels), not as a ride the driver cancelled.
+        if (ride.status === 'IN_PROGRESS' && passengers.some((p) => p.status === 'DROPPED')) {
+          await tx.rows(COMPLETE_RIDE_SQL, [id]);
+        } else {
+          await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
+        }
         closedSeats = cancelled.map((seat) => seat.id);
       } else {
         closedSeats = [await this.cancelOwnSeat(tx, ride, passengers, user.id)];
@@ -344,10 +355,7 @@ export class RidesService {
     }
     const someoneDropped = passengers.some((p) => p.status === 'DROPPED');
     if (someoneDropped && ride.status === 'IN_PROGRESS') {
-      await tx.rows(
-        `UPDATE rides SET status = 'COMPLETED', completed_at = now() WHERE id = $1`,
-        [ride.id],
-      );
+      await tx.rows(COMPLETE_RIDE_SQL, [ride.id]);
     } else {
       await tx.rows(CANCEL_RIDE_SQL, [ride.id, 'RIDER_CANCELLED']);
     }

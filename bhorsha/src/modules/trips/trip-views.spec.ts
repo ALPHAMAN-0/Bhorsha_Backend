@@ -1,6 +1,11 @@
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
-import { type PassengerRow, toPassengerView } from './trip-views.js';
+import {
+  type PassengerRow,
+  straightLineMeters,
+  toPassengerView,
+  tripMeters,
+} from './trip-views.js';
 
 const seatOfC: PassengerRow = {
   id: 31,
@@ -86,5 +91,31 @@ describe('toPassengerView', () => {
     expect(view).not.toHaveProperty('rider_first_name');
     expect(view).not.toHaveProperty('rider_rating');
     expect([rider_first_name, rider_rating]).toEqual(['Nusrat', 4.5]);
+  });
+});
+
+describe('tripMeters', () => {
+  const dhanmondi = { lat: 23.7465, lng: 90.376 };
+  const airport = { lat: 23.8513, lng: 90.4086 };
+  const straight = straightLineMeters(dhanmondi, airport);
+
+  it('uses the straight line when the rider gives no route distance', () => {
+    expect(tripMeters(undefined, dhanmondi, airport)).toBe(straight);
+  });
+
+  it('keeps a route distance longer than the straight line', () => {
+    expect(tripMeters(18.4, dhanmondi, airport)).toBe(18_400);
+    expect(straight).toBeLessThan(18_400);
+  });
+
+  it('raises a route distance shorter than the straight line to it', () => {
+    // About 12 km apart: booking it as 0.5 km would lock in the base fare only.
+    expect(straight).toBeGreaterThan(11_000);
+    expect(tripMeters(0.5, dhanmondi, airport)).toBe(straight);
+  });
+
+  it('gives 0 for two stops at the same place, even with a route distance', () => {
+    expect(tripMeters(5, dhanmondi, dhanmondi)).toBe(0);
+    expect(tripMeters(undefined, dhanmondi, dhanmondi)).toBe(0);
   });
 });

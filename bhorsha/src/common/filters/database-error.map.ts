@@ -83,6 +83,18 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.NOT_FOUND,
     message: 'Support case not found',
   },
+  fk_support_cases_subject: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'The reported user does not exist',
+  },
+  fk_support_cases_ride: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Ride not found',
+  },
+  fk_support_cases_assigned_to: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'The assigned officer does not exist',
+  },
   ck_users_emergency_contact_not_self: {
     status: HttpStatus.BAD_REQUEST,
     message: 'Your emergency contact must be someone else: not your own phone',

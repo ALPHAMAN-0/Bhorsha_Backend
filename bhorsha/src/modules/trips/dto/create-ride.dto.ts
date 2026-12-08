@@ -34,7 +34,8 @@ export class CreateRideDto {
   @ApiPropertyOptional({
     example: 8.5,
     description:
-      'Route distance in km (min 0.5). Leave it out to use the straight-line distance between the two points.',
+      'Route distance in km (min 0.5). Leave it out to use the straight-line distance between the two points. ' +
+      'A distance shorter than the straight line is raised to it.',
   })
   @IsOptional()
   @IsNumber()

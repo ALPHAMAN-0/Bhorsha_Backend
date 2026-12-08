@@ -205,4 +205,16 @@ describe('mapDatabaseError', () => {
     expect(mapDatabaseError(undefined)).toBeNull();
     expect(mapDatabaseError({ code: '42P01' })).toBeNull();
   });
+
+  it('answers 404 for a support case about a user or ride that does not exist', () => {
+    expect(
+      mapDatabaseError({ code: '23503', constraint: 'fk_support_cases_subject' }),
+    ).toMatchObject({ status: HttpStatus.NOT_FOUND, message: 'The reported user does not exist' });
+    expect(
+      mapDatabaseError({ code: '23503', constraint: 'fk_support_cases_ride' }),
+    ).toMatchObject({ status: HttpStatus.NOT_FOUND, message: 'Ride not found' });
+    expect(
+      mapDatabaseError({ code: '23503', constraint: 'fk_support_cases_assigned_to' }),
+    ).toMatchObject({ status: HttpStatus.NOT_FOUND });
+  });
 });

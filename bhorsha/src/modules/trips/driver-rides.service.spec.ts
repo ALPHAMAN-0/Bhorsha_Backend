@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { DriversService } from '../fleet/drivers.service.js';
+import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import type { VehiclesService } from '../fleet/vehicles.service.js';
 import type { LedgerService } from '../ledger/ledger.service.js';
 import { DriverRidesService } from './driver-rides.service.js';
@@ -147,5 +148,54 @@ describe('DriverRidesService.noShow', () => {
     const { service } = setup({ rideDriverId: 99 });
 
     await expect(service.noShow(20, 8, 31)).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('DriverRidesService.accept', () => {
+  /** A fake database for accept(): ride 8 waits for a driver; the UPDATE answers with `updated`. */
+  function acceptSetup(updated: object[]) {
+    const query = vi.fn((sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM rides') && sql.includes('FOR UPDATE')) {
+        return [{ id: 8, status: 'REQUESTED', vehicleType: 'CAR', driverId: null, version: 1 }];
+      }
+      if (sql.includes('FROM vehicles')) {
+        return [{ id: 5 }];
+      }
+      return { records: sql.includes("SET status = 'ACCEPTED'") ? updated : [] };
+    });
+    const runner = {
+      connect: vi.fn(),
+      startTransaction: vi.fn(),
+      commitTransaction: vi.fn(),
+      rollbackTransaction: vi.fn(),
+      release: vi.fn(),
+      query,
+    };
+    const service = new DriverRidesService(
+      { findMe: vi.fn().mockResolvedValue({ status: DriverAvailability.ONLINE }) } as unknown as DriversService,
+      {} as VehiclesService,
+      { createQueryRunner: () => runner } as unknown as DataSource,
+      {} as TripReceiptService,
+      {} as LedgerService,
+      {} as SeatRefundService,
+    );
+    return { service, query };
+  }
+
+  it('accepts a request only while it is inside the 10-minute open window', async () => {
+    const accepted = { rideId: 8, status: 'ACCEPTED', driverId: 20, vehicleId: 5, version: 2 };
+    const { service, query } = acceptSetup([accepted]);
+
+    await expect(service.accept(20, 8)).resolves.toEqual(accepted);
+
+    const [sql, params] = query.mock.calls.find(([text]) => text.includes("SET status = 'ACCEPTED'"))!;
+    expect(sql).toContain('created_at > now() - $5::interval');
+    expect(params?.[4]).toBe('10 minutes');
+  });
+
+  it('answers 409 for a request that is too old or already taken', async () => {
+    const { service } = acceptSetup([]);
+
+    await expect(service.accept(20, 8)).rejects.toThrow('Ride is no longer available');
   });
 });
