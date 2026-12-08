@@ -112,7 +112,7 @@ These are architecture drivers, not paperwork:
 | Observability | OpenTelemetry → Grafana (Prometheus, Loki, Tempo) · Sentry |
 | Monorepo | Turborepo + pnpm |
 
-> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the schema and demo data. Locations are plain latitude and longitude, so there is no PostGIS. The code is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, not a Turborepo. Redis, Socket.IO, Next.js, Barikoi, OSRM, bKash, AWS and the observability stack are out of scope.
+> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the schema and demo data. Locations are plain latitude and longitude, so there is no PostGIS. The code is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, not a Turborepo. Redis (optional: `REDIS_URL`, with an in-memory twin), Socket.IO (live driver location and ride hints, S9), the ledger with bKash tokenized checkout (and a fake provider for tests) and the nightly payment reconciliation are built. Next.js, Barikoi, OSRM, AWS and the observability stack are out of scope.
 
 ## 5. Architecture Decision Records
 
@@ -407,7 +407,7 @@ Bhorsha_Backend/
 
 All the code uses the document's layout (`src/modules/<module>`), with the modules from [§8](#8-system-architecture) that the course release needs, and follows the boundary rules there. A module writes only its own tables. Other modules call it through the services it exports. The seat transaction is the one place where two modules, `sharing` and `trips`, write in the same transaction.
 
-Only the course-release modules exist. Location, dispatch, ledger and geo are out of scope: driver location is two columns on `driver_profiles`, drivers pull open requests instead of receiving dispatch offers, and SOS is an email.
+The course-release modules exist, plus `ledger`, `realtime` (location and sockets, S9), `pricing`, `flood` and `trust`. Dispatch and geo are not built yet: drivers pull open requests instead of receiving dispatch offers (S10 adds them), distances are straight-line, and SOS is an email.
 
 Each module keeps its own entities, DTOs, controllers and services and registers its entities with `TypeOrmModule.forFeature()`.
 
@@ -911,9 +911,11 @@ The course deliverable is a backend-only subset of this architecture, demonstrat
 
 **In scope:** password login with JWT and roles, users, driver profiles and verification, vehicles, driver status and location, fare rules that the admin can edit and a fare quote before booking, ride booking with a locked fare, the ride state machine and accept, route offers, driver invites and join requests with the seat transaction, ratings, SOS by email, cases, strikes and appeals, the audit log, and a load test of 50 parallel requests for the last seat.
 
-**Simplified:** dispatch uses a pull model (drivers within 3 km list open requests and the first accept wins); locations are stored as latitude and longitude and distances are straight-line, instead of PostGIS; each vehicle type has one fare rule that the admin can edit, with no version history; the fare is capped at the legal ceiling and stored at booking, and a quote is computed on request and not stored; clients poll `GET /rides/:id` instead of using sockets.
+**Simplified:** dispatch uses a pull model (drivers within 3 km list open requests and the first accept wins); locations are stored as latitude and longitude and distances are straight-line, instead of PostGIS; each vehicle type has one fare rule that the admin can edit, with no version history; the fare is capped at the legal ceiling and stored at booking, and a quote is computed on request and not stored; clients can follow a ride with Socket.IO hints and still call `GET /rides/:id` after a reconnect.
 
-**Out of scope:** the three Next.js apps and Capacitor, Socket.IO, FCM push, bKash and Nagad, Barikoi and OSRM, H3 surge, the waterlogging layer, evidence PDFs, nightly reconciliation, AWS and Terraform, and the observability stack.
+**Built since:** Socket.IO and Redis (optional) for live location and ride hints, bKash tokenized checkout with the ledger and the nightly payment reconciliation, versioned fare rules with surge, jam protection and the flood-zone check.
+
+**Out of scope:** the three Next.js apps and Capacitor, FCM push, Nagad, Barikoi and OSRM, H3 surge, evidence PDFs, AWS and Terraform, and the observability stack.
 
 **Future work (only after the report's requirements are done):** OTP phone verification, document upload, automatic matching into active shared rides, share request and share consent on solo rides, the ledger with cash change and driver dues, fare rule history and stored quotes, idempotency keys, the first-name-only co-rider view, and breakdown handover.
 
