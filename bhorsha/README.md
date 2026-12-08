@@ -338,6 +338,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | DELETE | `/strikes/:id` | Support+ | Revoke a strike |
 | POST | `/strikes/:id/appeals` | Struck user | Appeal a strike |
 | PATCH | `/appeals/:id` | Support+ | Decide an appeal; 403 for the officer who issued the strike |
+| GET | `/users/me/suspensions` | Any user | Your own suspensions, newest first (`active`, `endsAt`, `liftedReason`, the `strikeIds` behind each) |
+| GET | `/users/:id/suspensions` | Support+ | The same for one user; `page` and `limit` |
 | GET | `/audit-logs` | Support+ | Filter by user, entity and date |
 | GET | `/audit-logs/:id` | Support+ | One entry |
 | GET | `/request-logs` | Support+ | Every request, newest first: by reference code, user, ride or failures. IP and app for admins only |
