@@ -1,9 +1,10 @@
 import 'reflect-metadata';
 import type { DataSource } from 'typeorm';
+import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator.js';
 import { Role } from '../identity/entities/user.entity.js';
 import type { OpsLiveService as OpsLive } from './ops-live.service.js';
-import { OpsLiveService } from './ops-live.service.js';
+import { LIVE_RIDES_PREDICATE, OpsLiveService } from './ops-live.service.js';
 import { RealtimeController } from './realtime.controller.js';
 
 describe('OpsLiveService.snapshot', () => {
@@ -21,6 +22,20 @@ describe('OpsLiveService.snapshot', () => {
     const sqls = query.mock.calls.map(([sql]) => sql as string).join('\n');
     expect(sqls).toContain("dp.status = 'ONLINE'");
     expect(sqls).toContain("status NOT IN ('COMPLETED', 'CANCELLED')");
+  });
+
+  it('joins the driver to every ride they are on, a handover included', async () => {
+    const query = vi.fn().mockResolvedValue([]);
+    await new OpsLiveService({ query } as unknown as DataSource).snapshot();
+    const sql = query.mock.calls.map(([text]) => String(text)).find((text) => text.includes('FROM driver_profiles'))!;
+    expect(sql).toContain("r.status IN ('ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'AWAITING_HANDOVER')");
+  });
+
+  it('reads the live rides with the predicate of the partial index of migration 1796630012000', async () => {
+    const query = vi.fn().mockResolvedValue([]);
+    await new OpsLiveService({ query } as unknown as DataSource).snapshot();
+    const sql = query.mock.calls.map(([text]) => String(text)).find((text) => text.includes('FROM rides'))!;
+    expect(sql).toContain(`WHERE ${LIVE_RIDES_PREDICATE}`);
   });
 
   it('is empty with nobody online', async () => {
@@ -49,11 +64,57 @@ describe('RealtimeController permissions', () => {
     const snapshot = vi.fn().mockResolvedValue({ drivers: [] });
     const issueTicket = vi.fn().mockResolvedValue({ ticket: 't' });
     const lastKnown = vi.fn().mockResolvedValue({ rideId: 8 });
-    const controller = new RealtimeController({ issueTicket } as never, { snapshot } as unknown as OpsLive, { lastKnown } as never);
+    const controller = new RealtimeController(
+      { issueTicket } as never,
+      { snapshot } as unknown as OpsLive,
+      { lastKnown } as never,
+      new RateLimiter(),
+    );
     const user = { id: 3, role: Role.RIDER, suspendedUntil: null };
     expect(await controller.ticket(user)).toEqual({ ticket: 't' });
     expect(await controller.live()).toEqual({ drivers: [] });
     expect(await controller.driverLocation(user, 8)).toEqual({ rideId: 8 });
     expect(lastKnown).toHaveBeenCalledWith(user, 8);
+  });
+
+  describe('POST /realtime/ticket limits', () => {
+    const make = (now: () => number = () => 0) => {
+      const issueTicket = vi.fn().mockResolvedValue({ ticket: 't' });
+      const controller = new RealtimeController({ issueTicket } as never, {} as never, {} as never, new RateLimiter(now));
+      return { controller, issueTicket };
+    };
+    const user = (id: number, sessionId: string) => ({ id, role: Role.RIDER, suspendedUntil: null, sessionId });
+
+    it('allows 5 tickets a minute per session, the 6th is a 429 with Retry-After seconds', async () => {
+      const { controller, issueTicket } = make();
+      for (let i = 0; i < 5; i++) {
+        await controller.ticket(user(3, 's1'));
+      }
+      await expect(controller.ticket(user(3, 's1'))).rejects.toMatchObject({
+        status: 429,
+        response: { details: { retryAfterSeconds: 60 } },
+      });
+      expect(issueTicket).toHaveBeenCalledTimes(5);
+    });
+
+    it('allows 10 tickets a minute per user across sessions', async () => {
+      const { controller, issueTicket } = make();
+      for (let i = 0; i < 10; i++) {
+        await controller.ticket(user(3, `s${i % 2}-${Math.floor(i / 5)}`));
+      }
+      await expect(controller.ticket(user(3, 'fresh'))).rejects.toMatchObject({ status: 429 });
+      await controller.ticket(user(4, 'other')); // another user is not affected
+      expect(issueTicket).toHaveBeenCalledTimes(11);
+    });
+
+    it('lets the session ask again after the minute', async () => {
+      let now = 0;
+      const { controller } = make(() => now);
+      for (let i = 0; i < 5; i++) {
+        await controller.ticket(user(3, 's1'));
+      }
+      now = 60_000;
+      await expect(controller.ticket(user(3, 's1'))).resolves.toEqual({ ticket: 't' });
+    });
   });
 });

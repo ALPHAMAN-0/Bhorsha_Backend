@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Param, ParseIntPipe, Post } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiTooManyRequestsResponse } from '@nestjs/swagger';
+import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import type { AuthUser } from '../../common/guards/auth-user.js';
@@ -16,6 +17,7 @@ export class RealtimeController {
     @Inject(SocketAuthService) private readonly socketAuth: SocketAuthService,
     @Inject(OpsLiveService) private readonly opsLive: OpsLiveService,
     @Inject(RideLocationService) private readonly rideLocation: RideLocationService,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
   ) {}
 
   @Post('realtime/ticket')
@@ -24,9 +26,16 @@ export class RealtimeController {
     description:
       'For a web app that keeps the JWT in an httpOnly cookie behind a server-side proxy: the proxy calls this with the ' +
       'cookie\'s token and gives the ticket to the browser, which opens a socket with `auth: { ticket }`. ' +
-      'Valid 60 seconds, single use, bound to your user and login session.',
+      'Valid 60 seconds, single use, bound to your user and login session. Limits: 5 tickets a minute per login ' +
+      'session and 10 a minute per user (429 with Retry-After).',
   })
-  ticket(@CurrentUser() user: AuthUser) {
+  @ApiTooManyRequestsResponse({ description: 'Too many tickets asked for: wait for Retry-After seconds' })
+  async ticket(@CurrentUser() user: AuthUser) {
+    // A ticket lives 60 s, so 5 a minute per session means at most 5 live tickets per session.
+    if (user.sessionId) {
+      this.limiter.enforce(`ticket:session:${user.sessionId}`, 5, 60_000, 'Too many socket tickets for this login: wait a moment');
+    }
+    this.limiter.enforce(`ticket:user:${user.id}`, 10, 60_000, 'Too many socket tickets: wait a moment');
     return this.socketAuth.issueTicket(user);
   }
 

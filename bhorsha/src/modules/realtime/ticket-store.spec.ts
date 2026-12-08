@@ -19,6 +19,30 @@ describe('InMemoryTicketStore', () => {
     expect(await store.consume(ticket)).toBeNull();
   });
 
+  it('drops expired tickets when a new one is issued, and keeps the live ones', async () => {
+    let now = 0;
+    const store = new InMemoryTicketStore(() => now);
+    await store.issue(OWNER);
+    await store.issue(OWNER);
+    now = 30_000;
+    const live = await store.issue(OWNER);
+    expect(store.size).toBe(3);
+    now = TICKET_TTL_SECONDS * 1000 + 1;
+    await store.issue(OWNER); // the first two have expired
+    expect(store.size).toBe(2);
+    expect(await store.consume(live)).toEqual(OWNER);
+  });
+
+  it('issues in constant time however many tickets are waiting (no scan of the whole map)', async () => {
+    const store = new InMemoryTicketStore(() => 0);
+    const started = performance.now();
+    for (let i = 0; i < 40_000; i++) {
+      await store.issue(OWNER);
+    }
+    expect(store.size).toBe(40_000);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it('is still valid just before 60 s', async () => {
     let now = 0;
     const store = new InMemoryTicketStore(() => now);
