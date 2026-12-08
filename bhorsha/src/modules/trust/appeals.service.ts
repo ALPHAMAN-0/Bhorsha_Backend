@@ -16,12 +16,14 @@ import {
 } from '../../common/guards/support-auth.js';
 import { jsonBody, nonempty, oneOf } from '../../common/input.js';
 import { lockStrike } from './locks.js';
+import { SuspensionsService } from './suspensions.service.js';
 
 @Injectable()
 export class AppealsService {
   constructor(
     private readonly db: DataSource,
     private readonly audit: AuditLogsService,
+    private readonly suspensions: SuspensionsService,
   ) {}
 
   async submit(
@@ -155,6 +157,9 @@ export class AppealsService {
           before,
           after,
         );
+
+        // An accepted appeal can bring the user under 3 strikes: lift the suspension it caused.
+        await this.suspensions.reconsider(m, old.user_id, old.strike_id, 'APPEAL_ACCEPTED');
       }
 
       const {
