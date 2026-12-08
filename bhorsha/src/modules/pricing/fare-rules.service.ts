@@ -150,8 +150,13 @@ export class FareRulesService {
         });
       }
 
-      // now() is the transaction's start time: the old row ends at the instant the new one starts.
-      const [{ now }] = (await runner.query('SELECT now() AS now')) as {
+      // The old row ends at the instant the new one starts. Not now(), the transaction's start: a
+      // version made after that moment (a race) would end before it began and break
+      // effective_to >= effective_from. The clock, but never earlier than the row being closed.
+      const [{ now }] = (await runner.query(
+        'SELECT GREATEST(clock_timestamp(), $1::timestamptz) AS now',
+        [rule.effectiveFrom],
+      )) as {
         now: Date;
       }[];
       await runner.manager.update(FareRule, { id }, { effectiveTo: now });

@@ -102,8 +102,8 @@ describe('StrikesService.revoke and suspension', () => {
   });
 });
 
-function appeals(opts: { strikeUserId?: number; appealStatus?: string } = {}) {
-  const { mock, order } = suspensionsMock(null);
+function appeals(opts: { strikeUserId?: number; appealStatus?: string; due?: SuspensionRow } = {}) {
+  const { mock, order } = suspensionsMock(opts.due ?? null);
   const query = vi.fn(async (sql: string) => {
     if (sql.includes('FROM appeals a')) {
       return [
@@ -148,6 +148,33 @@ describe('AppealsService and suspension', () => {
     await service.decide(other, ctx, 4, { status: 'REJECTED', decisionReason: 'Fair strike' });
 
     expect(mock.reconsider).not.toHaveBeenCalled();
+  });
+
+  it('a rejected appeal puts the strike back in the count: locks the user and suspends if due, then emails', async () => {
+    const { service, mock, order } = appeals({ due: suspension });
+
+    await service.decide(other, ctx, 4, { status: 'REJECTED', decisionReason: 'Fair strike' });
+
+    expect(mock.lockUser).toHaveBeenCalledWith(expect.anything(), 5);
+    expect(mock.suspendIfDue).toHaveBeenCalledWith(expect.anything(), locked);
+    expect(order).toEqual(['lock', 'count', 'email']);
+  });
+
+  it('a rejected appeal that makes no 3rd counted strike sends no email', async () => {
+    const { service, mock } = appeals();
+
+    await service.decide(other, ctx, 4, { status: 'REJECTED', decisionReason: 'Fair strike' });
+
+    expect(mock.suspendIfDue).toHaveBeenCalled();
+    expect(mock.notifySuspended).not.toHaveBeenCalled();
+  });
+
+  it('an accepted appeal never runs the suspension count', async () => {
+    const { service, mock } = appeals();
+
+    await service.decide(other, ctx, 4, { status: 'ACCEPTED', decisionReason: 'Wrong driver' });
+
+    expect(mock.suspendIfDue).not.toHaveBeenCalled();
   });
 
   it('filing an appeal does not lift a running suspension, and a suspended user can still file it', async () => {

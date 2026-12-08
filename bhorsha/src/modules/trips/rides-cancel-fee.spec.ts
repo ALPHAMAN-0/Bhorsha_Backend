@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
@@ -29,7 +29,9 @@ interface Scene {
   isShared?: boolean;
   seats?: { id: number; rider_id: number; status?: string; createdAgo?: number; eta?: number | null }[];
   /** The driver's latest location. */
-  driverAt?: { lastLat: number | null; lastLng: number | null };
+  driverAt?: { lastLat: number | null; lastLng: number | null; lastLocationAt?: Date | null };
+  /** REALTIME_STALE_SECONDS in the config. */
+  staleSeconds?: number;
   held?: { fromHeldPaisa: number; fromDuesPaisa: number };
 }
 
@@ -41,8 +43,10 @@ function setup(scene: Scene = {}) {
     acceptedAgo = 600,
     isShared = false,
     seats = [{ id: 41, rider_id: 12 }],
-    driverAt = { lastLat: 23.78, lastLng: 90.4 },
+    driverAt: driverPosition = { lastLat: 23.78, lastLng: 90.4 },
   } = scene;
+  // A fresh position unless the scene says otherwise.
+  const driverAt = { lastLocationAt: secondsAgo(5), ...driverPosition };
   const ride = {
     id: 8,
     status: rideStatus,
@@ -98,13 +102,14 @@ function setup(scene: Scene = {}) {
     query: (sql: string, params: unknown[]) => query(sql, params).records,
   } as unknown as DataSource;
   const policy = new CancellationPolicy({ get: () => undefined } as unknown as ConfigService);
+  const config = { get: (key: string) => (key === 'REALTIME_STALE_SECONDS' ? scene.staleSeconds : undefined) } as unknown as ConfigService;
   const service = new RidesService(
     {} as PricingService,
     dataSource,
     {} as PaymentsService,
     { refundSoon } as unknown as SeatRefundService,
     { postCancellationFee } as unknown as LedgerService,
-    new CancellationFeeService(policy, { findMe: vi.fn().mockResolvedValue(driverAt) } as unknown as DriversService),
+    new CancellationFeeService(policy, { findMe: vi.fn().mockResolvedValue(driverAt) } as unknown as DriversService, config),
     { rideChanged: vi.fn() } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
@@ -190,6 +195,34 @@ describe('RidesService.cancelRide: the cancellation fee (S13)', () => {
     expect(result.cancellation.fee_charged).toBe(true);
     expect(result.cancellation.eta_growth_seconds).toBeLessThan(300);
     expect(postCancellationFee).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a stale driver position (older than 15 s): the ETA rule cannot be shown, so the fee applies", async () => {
+    const { service, postCancellationFee } = setup({
+      driverAt: { lastLat: 23.8, lastLng: 90.4, lastLocationAt: secondsAgo(16) },
+    });
+
+    const result = await service.cancelRide(rider, 8);
+
+    expect(result.cancellation).toMatchObject({ fee_charged: true, eta_growth_seconds: null });
+    expect(postCancellationFee).toHaveBeenCalledOnce();
+  });
+
+  it('still uses a position exactly at the limit, and treats a position with no time as unknown', async () => {
+    const atLimit = setup({ driverAt: { lastLat: 23.8, lastLng: 90.4, lastLocationAt: secondsAgo(15) } });
+    expect((await atLimit.service.cancelRide(rider, 8)).cancellation.reason).toBe('DRIVER_ETA_GREW');
+
+    const noTime = setup({ driverAt: { lastLat: 23.8, lastLng: 90.4, lastLocationAt: null } });
+    expect((await noTime.service.cancelRide(rider, 8)).cancellation.fee_charged).toBe(true);
+  });
+
+  it('reads the age limit from REALTIME_STALE_SECONDS', async () => {
+    const { service } = setup({
+      staleSeconds: 60,
+      driverAt: { lastLat: 23.8, lastLng: 90.4, lastLocationAt: secondsAgo(40) },
+    });
+
+    expect((await service.cancelRide(rider, 8)).cancellation.reason).toBe('DRIVER_ETA_GREW');
   });
 
   it('charges when the driver sent no location: the ETA rule cannot be shown', async () => {
@@ -324,10 +357,10 @@ describe('RidesService.cancelFeeQuote', () => {
     await expect(service.cancelFeeQuote(rider, 8)).resolves.toMatchObject({ reason: 'NO_DRIVER_YET' });
   });
 
-  it('refuses someone who is not on the ride, before saying anything of its state', async () => {
+  it('answers 404 for a ride the caller is not on, the same as for a missing ride (no existence leak)', async () => {
     const { service } = setup({ rideStatus: 'COMPLETED' });
 
-    await expect(service.cancelFeeQuote({ ...rider, id: 99 }, 8)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.cancelFeeQuote({ ...rider, id: 99 }, 8)).rejects.toThrow(new NotFoundException('Ride 8 not found'));
   });
 
   it('refuses a closed ride, a seat already on board, and a missing ride', async () => {

@@ -18,6 +18,13 @@ describe('assertNotSuspended', () => {
     expect(() => assertNotSuspended({ suspendedUntil: until })).toThrow('2026-12-10T10:00:00.000Z');
   });
 
+  it('names another party when asked, so the message is not about "your" account', () => {
+    const until = new Date('2026-12-10T10:00:00Z');
+    expect(() => assertNotSuspended({ suspendedUntil: until }, "The driver's account")).toThrow(
+      "The driver's account is suspended until 2026-12-10T10:00:00.000Z",
+    );
+  });
+
   it('takes a date sent as text', () => {
     expect(() => assertNotSuspended({ suspendedUntil: '2026-12-10T10:00:00Z' })).toThrow(ForbiddenException);
   });

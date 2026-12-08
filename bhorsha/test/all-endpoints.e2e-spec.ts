@@ -924,7 +924,7 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       const booked = await expectCall(201, 'post', '/rides', riderB, route);
       const path = `/rides/${booked.data.id}/cancel-fee`;
       expect((await expectCall(200, 'get', path, riderB)).data).toMatchObject({ fee_charged: false, reason: 'NO_DRIVER_YET' });
-      await expectCall(403, 'get', path, riderA); // not on it
+      await expectCall(404, 'get', path, riderA); // not on it: same 404 as a missing ride
       await expectCall(403, 'get', path, driver); // riders only
       await expectCall(404, 'get', '/rides/999999/cancel-fee', riderB);
 

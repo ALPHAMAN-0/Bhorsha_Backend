@@ -74,6 +74,20 @@ describe('SurgeService', () => {
     expect(dataSource.query.mock.calls[0][1]).toEqual([VehicleType.CAR, 23.75, 90.39, '10 minutes', 3]);
   });
 
+  it('narrows drivers and requests with a bounding box on lat/lng before the haversine', async () => {
+    const { service, dataSource } = setup({ SURGE_ENABLED: 'true' });
+    await service.surgeFor(VehicleType.CAR, { lat: 23.75, lng: 90.39 });
+
+    const sql: string = dataSource.query.mock.calls[0][0];
+    for (const column of ['d.last_lat', 'd.last_lng', 'p.pickup_lat', 'p.pickup_lng']) {
+      const box = sql.indexOf(`${column} BETWEEN`);
+      expect(box, `${column} bounding box`).toBeGreaterThan(-1);
+      // The box comes first in the AND chain, so it filters before the trig runs.
+      expect(box).toBeLessThan(sql.indexOf('asin', box));
+    }
+    expect(sql).toContain('cos(radians(pt.lat))');
+  });
+
   it('counts the whole city when no pickup is given', async () => {
     const { service, dataSource } = setup({ SURGE_ENABLED: 'true' });
     await service.surgeFor(VehicleType.CNG);

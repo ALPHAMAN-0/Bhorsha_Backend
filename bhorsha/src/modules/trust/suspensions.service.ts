@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { NotifyService } from '../notify/notify.service.js';
+import { LocationService } from '../realtime/location.service.js';
 
 /** README §16: this many counted strikes suspend a user. */
 export const STRIKES_TO_SUSPEND = 3;
@@ -33,6 +34,8 @@ export interface SuspensionRow {
   starts_at: Date;
   ends_at: Date;
   previous_until: Date | null;
+  /** Set by suspendIfDue: a driver profile was set OFFLINE, so notifySuspended clears the GEO sets. */
+  driver_went_offline?: boolean;
 }
 
 type LiftReason = 'STRIKE_REVOKED' | 'APPEAL_ACCEPTED';
@@ -44,12 +47,17 @@ export class SuspensionsService {
   constructor(
     private readonly db: DataSource,
     private readonly notify: NotifyService,
+    private readonly location: LocationService,
   ) {}
 
-  /** Locks the user row, so two strikes (or a strike and an appeal) at once are counted one by one. */
+  /**
+   * Locks the user row, so two strikes (or a strike and an appeal) at once are counted one by one.
+   * FOR NO KEY UPDATE excludes the other strike flows the same way, but does not block inserts
+   * of rows that reference the user (rides, payments, ...).
+   */
   async lockUser(m: EntityManager, userId: number): Promise<UserLock> {
     const [user] = await m.query(
-      'SELECT id, email, full_name, suspended_until FROM users WHERE id=$1 FOR UPDATE',
+      'SELECT id, email, full_name, suspended_until FROM users WHERE id=$1 FOR NO KEY UPDATE',
       [userId],
     );
     if (!user) {
@@ -86,6 +94,16 @@ export class SuspensionsService {
       'UPDATE users SET suspended_until=GREATEST(suspended_until, $2::timestamptz) WHERE id=$1',
       [user.id, suspension.ends_at],
     );
+    // A suspended driver must not stay available: OFFLINE now, out of the GEO sets after the commit.
+    const [off] = await m.query(
+      `WITH o AS (
+         UPDATE driver_profiles SET status='OFFLINE'
+          WHERE user_id=$1 AND status <> 'OFFLINE'
+          RETURNING 1)
+       SELECT count(*)::int AS n FROM o`,
+      [user.id],
+    );
+    suspension.driver_went_offline = Number(off?.n ?? 0) > 0;
     return suspension;
   }
 
@@ -144,8 +162,18 @@ export class SuspensionsService {
     return ids;
   }
 
-  /** Emails the user about a suspension. Call it after the commit: it never throws. */
+  /**
+   * After the commit: takes a driver out of the live GEO sets and emails the user about the
+   * suspension. It never throws.
+   */
   async notifySuspended(user: UserLock, suspension: SuspensionRow): Promise<void> {
+    if (suspension.driver_went_offline) {
+      try {
+        await this.location.driverOffline(user.id);
+      } catch (error) {
+        this.logger.error(`Could not remove driver #${user.id} from the live sets: ${(error as Error).message}`);
+      }
+    }
     try {
       if (!user.email) {
         return;

@@ -45,6 +45,7 @@ function setup(dispatchOn = false) {
     closeRun: vi.fn().mockResolvedValue([]),
     notifyWithdrawn: vi.fn(),
   };
+  const rideChanged = vi.fn();
   const service = new RidesService(
     pricingService as unknown as PricingService,
     { createQueryRunner: () => runner } as unknown as DataSource,
@@ -52,14 +53,14 @@ function setup(dispatchOn = false) {
     {} as SeatRefundService,
     {} as never,
     {} as never,
-    { rideChanged: vi.fn() } as never,
+    { rideChanged } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     dispatch as never,
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();
   internals.loadRide = vi.fn().mockResolvedValue({ id: 8 });
-  return { service, pricingService, query, dispatch };
+  return { service, pricingService, query, dispatch, rideChanged, runner };
 }
 
 describe('RidesService.createRide: the locked price (S3, S11)', () => {
@@ -102,5 +103,16 @@ describe('RidesService.createRide: dispatch (S10)', () => {
     await service.createRide(rider, booking as never);
     expect(dispatch.startRun).not.toHaveBeenCalled();
     expect(dispatch.advanceSoon).not.toHaveBeenCalled();
+  });
+});
+
+describe('RidesService.createRide: realtime hint', () => {
+  it('tells the realtime layer about the new ride after the commit', async () => {
+    const { service, rideChanged, runner } = setup();
+
+    await service.createRide(rider, booking as never);
+
+    expect(rideChanged).toHaveBeenCalledWith(8);
+    expect(runner.commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(rideChanged.mock.invocationCallOrder[0]);
   });
 });

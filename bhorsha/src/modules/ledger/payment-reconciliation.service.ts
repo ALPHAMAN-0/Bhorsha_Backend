@@ -21,6 +21,9 @@ const DHAKA_OFFSET_MS = 6 * HOUR_MS;
 const RUN_AT_DHAKA_HOUR = 2;
 /** How many days back the nightly check catches up when the API slept through some (RECONCILE_CATCHUP_DAYS). */
 export const DEFAULT_CATCHUP_DAYS = 14;
+/** A day that failed is tried again after this long, doubling with each failure up to the cap. */
+const RETRY_BASE_MS = 30 * 60_000;
+const RETRY_CAP_MS = 6 * HOUR_MS;
 /** A refund still PENDING after this long is an ops ticket: the sweep retries for 2 days (REFUND_STUCK_AFTER_HOURS). */
 export const DEFAULT_REFUND_STUCK_HOURS = 48;
 
@@ -65,6 +68,12 @@ export function dhakaHour(instant: number): number {
   return new Date(instant + DHAKA_OFFSET_MS).getUTCHours();
 }
 
+/** How long a day that has failed this many times waits before it is checked again: 30 min, 1 h, 2 h ... 6 h. */
+export function retryDelayMs(attempts: number): number {
+  const n = Number.isFinite(attempts) && attempts >= 1 ? Math.floor(attempts) : 1;
+  return Math.min(RETRY_BASE_MS * 2 ** Math.min(n - 1, 10), RETRY_CAP_MS);
+}
+
 export function toReconciliationView(row: RunRow) {
   return {
     id: row.id,
@@ -92,7 +101,9 @@ export function toReconciliationView(row: RunRow) {
  * On a host that sleeps (Render's free plan) whole days can pass with no job running, so the
  * nightly check also takes every earlier day that has no DONE run, oldest first, up to
  * RECONCILE_CATCHUP_DAYS back (14 by default). It stops at the first run that fails, so the next
- * hour tries that day again before any later one.
+ * hour tries that day again before any later one. A day that keeps failing is tried again after
+ * 30 minutes, then 1 h, 2 h ... at most every 6 h (attempts in its run row), so a broken check does
+ * not repeat every payment lookup on each tick.
  */
 @Injectable()
 export class PaymentReconciliationService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -126,12 +137,16 @@ export class PaymentReconciliationService implements OnApplicationBootstrap, OnM
     }
     const yesterday = dhakaDate(now - DAY_MS);
     const first = dhakaDate(now - this.catchUpDays * DAY_MS);
-    const done: { day: string }[] = await this.dataSource.query(
-      `SELECT to_char(run_date, 'YYYY-MM-DD') AS day FROM payment_reconciliations
-        WHERE status = 'DONE' AND run_date >= $1::date AND run_date <= $2::date`,
-      [first, yesterday],
-    );
-    const isDone = new Set(done.map((row) => row.day));
+    const known: { day: string; status: string; attempts: number; last_attempt_at: Date }[] =
+      await this.dataSource.query(
+        `SELECT to_char(run_date, 'YYYY-MM-DD') AS day, status, attempts,
+                coalesce(finished_at, started_at) AS last_attempt_at
+           FROM payment_reconciliations
+          WHERE status IN ('DONE', 'FAILED') AND run_date >= $1::date AND run_date <= $2::date`,
+        [first, yesterday],
+      );
+    const isDone = new Set(known.filter((row) => row.status === 'DONE').map((row) => row.day));
+    const failed = new Map(known.filter((row) => row.status === 'FAILED').map((row) => [row.day, row]));
     const runs: NonNullable<Awaited<ReturnType<PaymentReconciliationService['run']>>>[] = [];
     for (let at = Date.parse(`${first}T00:00:00Z`); ; at += DAY_MS) {
       const day = new Date(at).toISOString().slice(0, 10);
@@ -140,6 +155,12 @@ export class PaymentReconciliationService implements OnApplicationBootstrap, OnM
       }
       if (isDone.has(day)) {
         continue;
+      }
+      // A day that keeps failing waits (30 min, doubling up to 6 h) instead of re-running every check
+      // on each hourly tick; later days wait behind it, as when a run fails.
+      const earlier = failed.get(day);
+      if (earlier && now < new Date(earlier.last_attempt_at).getTime() + retryDelayMs(earlier.attempts)) {
+        break;
       }
       const result = await this.run(day, false);
       if (result) {
@@ -176,14 +197,14 @@ export class PaymentReconciliationService implements OnApplicationBootstrap, OnM
       ? `INSERT INTO payment_reconciliations (run_date) VALUES ($1::date)
          ON CONFLICT (run_date) DO UPDATE
             SET status = 'RUNNING', payments_checked = 0, mismatch_count = 0, mismatches = '[]', error = NULL,
-                started_at = now(), finished_at = NULL
+                started_at = now(), finished_at = NULL, attempts = payment_reconciliations.attempts + 1
           WHERE payment_reconciliations.status <> 'RUNNING'
              OR payment_reconciliations.started_at < now() - interval '1 hour'
          RETURNING id`
       : `INSERT INTO payment_reconciliations (run_date) VALUES ($1::date)
          ON CONFLICT (run_date) DO UPDATE
             SET status = 'RUNNING', payments_checked = 0, mismatch_count = 0, mismatches = '[]', error = NULL,
-                started_at = now(), finished_at = NULL
+                started_at = now(), finished_at = NULL, attempts = payment_reconciliations.attempts + 1
           WHERE payment_reconciliations.status = 'FAILED'
              OR (payment_reconciliations.status = 'RUNNING' AND payment_reconciliations.started_at < now() - interval '1 hour')
          RETURNING id`;

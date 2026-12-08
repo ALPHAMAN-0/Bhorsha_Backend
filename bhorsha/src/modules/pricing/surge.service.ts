@@ -46,6 +46,11 @@ export function surgeLabel(multiplier: number): string | null {
   return `High demand: fares are ${multiplier}x right now${capped}`;
 }
 
+/*
+ * The bounding box (BETWEEN on lat/lng, 110 km per degree: a little less than a real degree, so the
+ * box is always a bit wider than the radius) lets the database drop far rows with plain comparisons,
+ * and use an index on the driver position, before it runs the trigonometry of the haversine.
+ */
 const SURGE_COUNTS_SQL = `
 WITH pt AS (SELECT $2::numeric AS lat, $3::numeric AS lng)
 SELECT
@@ -54,16 +59,23 @@ SELECT
      JOIN ride_passengers p ON p.ride_id = r.id AND p.status = 'CONFIRMED' AND p.join_request_id IS NULL, pt
     WHERE r.status = 'REQUESTED' AND r.vehicle_type = $1::vehicle_type
       AND r.created_at > now() - $4::interval
-      AND (pt.lat IS NULL OR 6371 * 2 * asin(sqrt(
+      AND (pt.lat IS NULL OR (
+            p.pickup_lat BETWEEN pt.lat - $5 / 110.0 AND pt.lat + $5 / 110.0
+        AND p.pickup_lng BETWEEN pt.lng - $5 / (110.0 * greatest(cos(radians(pt.lat)), 0.01))
+                             AND pt.lng + $5 / (110.0 * greatest(cos(radians(pt.lat)), 0.01))
+        AND 6371 * 2 * asin(sqrt(
             power(sin(radians(p.pickup_lat - pt.lat) / 2), 2)
           + cos(radians(pt.lat)) * cos(radians(p.pickup_lat))
-          * power(sin(radians(p.pickup_lng - pt.lng) / 2), 2))) <= $5)) AS "openRequests",
+          * power(sin(radians(p.pickup_lng - pt.lng) / 2), 2))) <= $5))) AS "openRequests",
   (SELECT count(*)::int
      FROM driver_profiles d, pt
     WHERE d.status = 'ONLINE'
       AND EXISTS (SELECT 1 FROM vehicles v
                    WHERE v.driver_id = d.user_id AND v.type = $1::vehicle_type AND v.deleted_at IS NULL)
       AND (pt.lat IS NULL OR (d.last_lat IS NOT NULL AND d.last_lng IS NOT NULL
+           AND d.last_lat BETWEEN pt.lat - $5 / 110.0 AND pt.lat + $5 / 110.0
+           AND d.last_lng BETWEEN pt.lng - $5 / (110.0 * greatest(cos(radians(pt.lat)), 0.01))
+                              AND pt.lng + $5 / (110.0 * greatest(cos(radians(pt.lat)), 0.01))
            AND 6371 * 2 * asin(sqrt(
             power(sin(radians(d.last_lat - pt.lat) / 2), 2)
           + cos(radians(pt.lat)) * cos(radians(d.last_lat))

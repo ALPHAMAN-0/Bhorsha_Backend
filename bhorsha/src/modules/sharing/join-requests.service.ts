@@ -13,6 +13,7 @@ import { inTransaction, type Tx } from '../../common/transaction.js';
 import { VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from '../trips/rides.service.js';
 import {
@@ -89,6 +90,7 @@ export class JoinRequestsService {
     private readonly dataSource: DataSource,
     config: ConfigService,
     private readonly floodCheck: FloodRouteCheck,
+    private readonly realtime: RealtimeService,
   ) {
     const ttl = Number(config.get('RIDER_REQUEST_TTL_SECONDS', DEFAULT_REQUEST_TTL_SECONDS));
     this.requestTtlSeconds = Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_REQUEST_TTL_SECONDS;
@@ -222,7 +224,7 @@ export class JoinRequestsService {
     user: AuthUser,
     accept: boolean,
   ): Promise<JoinRequestView & { seat?: PassengerView }> {
-    return inTransaction(this.dataSource, async (tx) => {
+    const outcome = await inTransaction(this.dataSource, async (tx) => {
       const request = await tx.one<JoinRequestRow & { expired: boolean }>(
         'SELECT *, expires_at <= now() AS expired FROM join_requests WHERE id = $1',
         [requestId],
@@ -247,8 +249,11 @@ export class JoinRequestsService {
 
       if (!accept) {
         const declined = await this.closeRequest(tx, requestId, 'DECLINED');
-        return toJoinRequestView(declined);
+        return { view: toJoinRequestView(declined) as JoinRequestView & { seat?: PassengerView }, rideId: null };
       }
+
+      // 0. Both sides must be in good standing now (a suspension may have started since the request).
+      await this.assertPartiesNotSuspended(tx, request, user.id);
 
       // 1. A route offer is locked first; heading home with no ride yet starts one now.
       const targetRideId = request.route_offer_id !== null
@@ -293,8 +298,8 @@ export class JoinRequestsService {
         distanceM: request.distance_m,
         farePaisa: request.quoted_fare_paisa,
         ceilingPaisa: request.ceiling_paisa,
-        // The commission rate is locked now, when the seat is taken, like the fare (S3).
-        pricingSnapshot: { ...request.pricing_snapshot, commissionBps: this.pricingService.commissionBps },
+        // The commission rate was locked with the quote, like the fare (S3): it does not move on accept.
+        pricingSnapshot: { ...request.pricing_snapshot, commissionBps: (request.pricing_snapshot?.commissionBps as number | undefined) ?? this.pricingService.commissionBps },
       });
 
       // 6. Take the seats (ck_rides_seats_free backstops a race).
@@ -302,8 +307,30 @@ export class JoinRequestsService {
 
       // 7. Mark the request accepted; 0 rows means it was answered or expired meanwhile.
       const accepted = await this.closeRequest(tx, requestId, 'ACCEPTED');
-      return { ...toJoinRequestView(accepted), seat: toPassengerView(seat, target, user) };
+      return {
+        view: { ...toJoinRequestView(accepted), seat: toPassengerView(seat, target, user) },
+        rideId: targetRideId as number | null,
+      };
     });
+    if (outcome.rideId !== null) {
+      void this.realtime.rideChanged(outcome.rideId);
+    }
+    return outcome.view;
+  }
+
+  /** Locks the rider's and the driver's user rows (in id order) and refuses a suspended one. */
+  private async assertPartiesNotSuspended(tx: Tx, request: JoinRequestRow, answererId: number): Promise<void> {
+    const ids = [...new Set([request.rider_id, request.driver_id])].sort((a, b) => a - b);
+    const users = await tx.rows<{ id: number; suspended_until: Date | null }>(
+      'SELECT id, suspended_until FROM users WHERE id = ANY($1::int[]) ORDER BY id FOR SHARE',
+      [ids],
+    );
+    for (const row of users) {
+      const who = row.id === answererId
+        ? 'Your account'
+        : row.id === request.rider_id ? "The rider's account" : "The driver's account";
+      assertNotSuspended({ suspendedUntil: row.suspended_until }, who);
+    }
   }
 
   // ---------------------------------------------------------------- helpers

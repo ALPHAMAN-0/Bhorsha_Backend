@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { PaymentProvider } from './providers/payment-provider.js';
-import { dhakaDate, dhakaHour, PaymentReconciliationService } from './payment-reconciliation.service.js';
+import { dhakaDate, dhakaHour, PaymentReconciliationService, retryDelayMs } from './payment-reconciliation.service.js';
 
 describe('Dhaka time for the nightly payment check', () => {
   it('reads the calendar day in Dhaka (UTC+6), not on the server', () => {
@@ -16,8 +16,16 @@ describe('Dhaka time for the nightly payment check', () => {
 });
 
 /** The service with its database stubbed: which days are DONE, and what run() was asked. */
-function nightlyService(doneDays: string[], settings: Record<string, string> = {}) {
-  const dataSource = { query: vi.fn(async () => doneDays.map((day) => ({ day }))) };
+function nightlyService(
+  doneDays: string[],
+  settings: Record<string, string> = {},
+  failed: { day: string; attempts: number; lastAttemptAt: Date }[] = [],
+) {
+  const rows = [
+    ...doneDays.map((day) => ({ day, status: 'DONE', attempts: 1, last_attempt_at: new Date() })),
+    ...failed.map((f) => ({ day: f.day, status: 'FAILED', attempts: f.attempts, last_attempt_at: f.lastAttemptAt })),
+  ];
+  const dataSource = { query: vi.fn(async () => rows) };
   const config = { get: (key: string, fallback?: unknown) => settings[key] ?? fallback } as unknown as ConfigService;
   const service = new PaymentReconciliationService(
     dataSource as unknown as DataSource,
@@ -88,6 +96,60 @@ describe('the nightly payment check catches up', () => {
     const runs = await service.nightly();
     expect(run.mock.calls.map((call) => call[0])).toEqual(['2026-12-05', '2026-12-06']);
     expect(runs).toHaveLength(1);
+  });
+});
+
+describe('retryDelayMs: backoff of a failing day', () => {
+  it('doubles from 30 minutes and stops at 6 hours', () => {
+    const minutes = [1, 2, 3, 4, 5, 6, 20].map((attempts) => retryDelayMs(attempts) / 60_000);
+    expect(minutes).toEqual([30, 60, 120, 240, 360, 360, 360]);
+  });
+
+  it('treats a missing or bad attempt count as the first', () => {
+    expect(retryDelayMs(0)).toBe(30 * 60_000);
+    expect(retryDelayMs(Number.NaN)).toBe(30 * 60_000);
+  });
+});
+
+describe('the nightly payment check backs off a day that keeps failing', () => {
+  afterEach(() => vi.useRealTimers());
+  const NOW = '2026-12-06T20:00:00Z'; // 02:00 on the 7th in Dhaka
+  const minutesAgo = (m: number) => new Date(Date.parse(NOW) - m * 60_000);
+  const setNow = () => vi.useFakeTimers().setSystemTime(new Date(NOW));
+  const settings = { RECONCILE_CATCHUP_DAYS: '2' };
+
+  it('skips a failed day for 30 minutes after its last attempt, and does not run later days ahead of it', async () => {
+    setNow();
+    const { service, run } = nightlyService(['2026-12-04'], settings, [
+      { day: '2026-12-05', attempts: 1, lastAttemptAt: minutesAgo(29) },
+    ]);
+
+    await expect(service.nightly()).resolves.toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('retries it once the 30 minutes are over', async () => {
+    setNow();
+    const { service, ran } = nightlyService(['2026-12-04'], settings, [
+      { day: '2026-12-05', attempts: 1, lastAttemptAt: minutesAgo(31) },
+    ]);
+
+    await service.nightly();
+    expect(ran).toEqual(['2026-12-05', '2026-12-06']);
+  });
+
+  it('waits longer after each failure: 1 hour after the second, 6 hours at most', async () => {
+    setNow();
+    const second = nightlyService(['2026-12-04'], settings, [{ day: '2026-12-05', attempts: 2, lastAttemptAt: minutesAgo(45) }]);
+    await second.service.nightly();
+    expect(second.ran).toEqual([]);
+
+    const many = nightlyService(['2026-12-04'], settings, [{ day: '2026-12-05', attempts: 30, lastAttemptAt: minutesAgo(361) }]);
+    await many.service.nightly();
+    expect(many.ran).toEqual(['2026-12-05', '2026-12-06']);
+    const capped = nightlyService(['2026-12-04'], settings, [{ day: '2026-12-05', attempts: 30, lastAttemptAt: minutesAgo(350) }]);
+    await capped.service.nightly();
+    expect(capped.ran).toEqual([]);
   });
 });
 

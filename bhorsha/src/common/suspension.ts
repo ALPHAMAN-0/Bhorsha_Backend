@@ -20,9 +20,12 @@ export function suspendedUntilOf(user: MaybeSuspended | null | undefined): Date 
  * booking, going online, accepting, offering a route, asking to join. Logging in, reading their own
  * data, cancelling, finishing a trip and filing appeals stay open, so they do not call this.
  */
-export function assertNotSuspended(user: MaybeSuspended | null | undefined): void {
+export function assertNotSuspended(
+  user: MaybeSuspended | null | undefined,
+  subject = 'Your account',
+): void {
   const until = suspendedUntilOf(user);
   if (until) {
-    throw new ForbiddenException(`Your account is suspended until ${until.toISOString()}`);
+    throw new ForbiddenException(`${subject} is suspended until ${until.toISOString()}`);
   }
 }

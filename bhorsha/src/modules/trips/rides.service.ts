@@ -245,6 +245,7 @@ export class RidesService {
     if (this.dispatch.enabled) {
       await this.dispatch.advanceSoon(view.id); // the first offer goes out at once, after the commit
     }
+    void this.realtime.rideChanged(view.id);
     return view;
   }
 
@@ -404,7 +405,8 @@ export class RidesService {
     );
     const seat = passengers.find((p) => p.rider_id === user.id && LIVE_SEAT_STATUSES.includes(p.status));
     if (!seat && !passengers.some((p) => p.rider_id === user.id)) {
-      throw new ForbiddenException('You are not on this ride');
+      // Not 403: that would tell a stranger which ride ids exist.
+      throw new NotFoundException(`Ride ${id} not found`);
     }
     if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
       throw new ConflictException(`This ride is already ${ride.status.toLowerCase()}`);

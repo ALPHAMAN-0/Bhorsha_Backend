@@ -16,7 +16,7 @@ import {
 } from '../../common/guards/support-auth.js';
 import { jsonBody, nonempty, oneOf } from '../../common/input.js';
 import { lockStrike } from './locks.js';
-import { SuspensionsService } from './suspensions.service.js';
+import { SuspensionsService, type SuspensionRow, type UserLock } from './suspensions.service.js';
 
 @Injectable()
 export class AppealsService {
@@ -89,7 +89,7 @@ export class AppealsService {
       'decisionReason',
     );
 
-    return this.db.transaction(async (m) => {
+    const decided = await this.db.transaction(async (m) => {
       const [old] = await m.query(
         `SELECT a.*, s.user_id, s.issued_by,
                 s.status AS strike_status
@@ -162,6 +162,14 @@ export class AppealsService {
         await this.suspensions.reconsider(m, old.user_id, old.strike_id, 'APPEAL_ACCEPTED');
       }
 
+      // A rejected appeal puts the strike back in the count: the user may be at 3 again.
+      let locked: UserLock | null = null;
+      let suspension: SuspensionRow | null = null;
+      if (status === 'REJECTED') {
+        locked = await this.suspensions.lockUser(m, old.user_id);
+        suspension = await this.suspensions.suspendIfDue(m, locked);
+      }
+
       const {
         user_id,
         issued_by,
@@ -179,7 +187,13 @@ export class AppealsService {
         row,
       );
 
-      return row;
+      return { row, locked, suspension };
     });
+
+    // After the commit: a failed email must not undo the decision or the suspension.
+    if (decided.locked && decided.suspension) {
+      await this.suspensions.notifySuspended(decided.locked, decided.suspension);
+    }
+    return decided.row;
   }
 }

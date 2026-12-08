@@ -621,6 +621,7 @@ export class LedgerService {
       cashFaresPaisa: Number(row.cashFaresPaisa),
       cashRideCount: Number(row.cashRideCount),
       cashCommissionPaisa: Number(row.cashCommissionPaisa),
+      jamProtectionPaisa: Number(row.jamProtectionPaisa),
     };
   }
 

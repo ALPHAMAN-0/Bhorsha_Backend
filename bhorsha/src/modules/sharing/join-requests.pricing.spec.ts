@@ -4,6 +4,7 @@ import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
 import type { PricingService } from '../pricing/pricing.service.js';
 import type { RidesService } from '../trips/rides.service.js';
+import type { RealtimeService } from '../realtime/realtime.service.js';
 import { JoinRequestsService } from './join-requests.service.js';
 
 const driver: AuthUser = { id: 20, role: Role.DRIVER, suspendedUntil: null };
@@ -29,13 +30,23 @@ const request = {
   pricing_snapshot: { fareRuleId: 4, predictedMinutes: 9, commissionBps: 1500 },
 };
 
-function setup(currentBps: number) {
-  const query = vi.fn((sql: string) => {
+function setup(
+  currentBps: number,
+  users: { id: number; suspended_until: Date | null }[] = [
+    { id: 12, suspended_until: null },
+    { id: 20, suspended_until: null },
+  ],
+  pending = request as Record<string, unknown>,
+) {
+  const query = vi.fn((sql: string, _params?: unknown[]) => {
     if (sql.includes('FROM join_requests WHERE id')) {
-      return { records: [request] };
+      return { records: [pending] };
     }
     if (sql.includes('UPDATE join_requests')) {
       return { records: [{ ...request, status: 'ACCEPTED' }] };
+    }
+    if (sql.includes('FROM users')) {
+      return { records: users };
     }
     return { records: [] };
   });
@@ -55,31 +66,112 @@ function setup(currentBps: number) {
     insertSeat: vi.fn().mockResolvedValue({ id: 40, rider_id: 12, status: 'CONFIRMED', seats: 1 }),
     takeSeats: vi.fn(),
   };
+  const rideChanged = vi.fn().mockResolvedValue(undefined);
   const service = new JoinRequestsService(
     ridesService as unknown as RidesService,
     { commissionBps: currentBps } as unknown as PricingService,
     { createQueryRunner: () => runner } as unknown as DataSource,
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     { assertOffered: vi.fn() } as never,
+    { rideChanged } as unknown as RealtimeService,
   );
-  return { service, ridesService };
+  return { service, ridesService, rideChanged, runner, query };
 }
 
 describe('JoinRequestsService.respondJoinRequest: the commission rate is locked when the seat is joined (S3)', () => {
-  it('writes the rate in force at joining into the seat snapshot, keeping the quote details', async () => {
+  it('keeps the rate stored with the request (the quote), not the rate at accept time', async () => {
     const { service, ridesService } = setup(1200);
 
     await service.respondJoinRequest(5, driver, true);
 
     const seat = ridesService.insertSeat.mock.calls[0][1];
-    expect(seat.pricingSnapshot).toEqual({ fareRuleId: 4, predictedMinutes: 9, commissionBps: 1200 });
+    expect(seat.pricingSnapshot).toEqual({ fareRuleId: 4, predictedMinutes: 9, commissionBps: 1500 });
     expect(seat.farePaisa).toBe(12_000);
     expect(seat.joinRequestId).toBe(5);
+  });
+
+  it('falls back to the current rate when the request carries none', async () => {
+    const { service, ridesService } = setup(1200, undefined, { ...request, pricing_snapshot: { fareRuleId: 4 } });
+
+    await service.respondJoinRequest(5, driver, true);
+
+    expect(ridesService.insertSeat.mock.calls[0][1].pricingSnapshot.commissionBps).toBe(1200);
   });
 
   it('does not change the quoted request snapshot object', async () => {
     const { service } = setup(900);
     await service.respondJoinRequest(5, driver, true);
     expect(request.pricing_snapshot.commissionBps).toBe(1500);
+  });
+});
+
+describe('JoinRequestsService.respondJoinRequest: suspension and realtime', () => {
+  const until = new Date(Date.now() + 86_400_000);
+
+  it('refuses a suspended answering driver, checking their locked row, and takes no seat', async () => {
+    const { service, ridesService, query } = setup(1500, [
+      { id: 12, suspended_until: null },
+      { id: 20, suspended_until: until },
+    ]);
+
+    await expect(service.respondJoinRequest(5, driver, true)).rejects.toThrow(/Your account is suspended/);
+
+    const lock = query.mock.calls.find(([sql]) => String(sql).includes('FROM users'))!;
+    expect(String(lock[0])).toMatch(/ORDER BY id\s+FOR SHARE/);
+    expect(lock[1]).toEqual([[12, 20]]);
+    expect(ridesService.insertSeat).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the requesting rider was suspended in the meantime', async () => {
+    const { service, ridesService } = setup(1500, [
+      { id: 12, suspended_until: until },
+      { id: 20, suspended_until: null },
+    ]);
+
+    await expect(service.respondJoinRequest(5, driver, true)).rejects.toThrow(/rider's account is suspended/);
+    expect(ridesService.insertSeat).not.toHaveBeenCalled();
+  });
+
+  it('refuses a suspended invited rider answering a driver invite', async () => {
+    const invite = { ...request, initiated_by: 'DRIVER' };
+    const rider: AuthUser = { id: 12, role: Role.RIDER, suspendedUntil: null };
+    const { service, ridesService } = setup(1500, [
+      { id: 12, suspended_until: until },
+      { id: 20, suspended_until: null },
+    ], invite);
+
+    await expect(service.respondJoinRequest(5, rider, true)).rejects.toThrow(/Your account is suspended/);
+    expect(ridesService.insertSeat).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the inviting driver was suspended in the meantime', async () => {
+    const invite = { ...request, initiated_by: 'DRIVER' };
+    const rider: AuthUser = { id: 12, role: Role.RIDER, suspendedUntil: null };
+    const { service } = setup(1500, [
+      { id: 12, suspended_until: null },
+      { id: 20, suspended_until: until },
+    ], invite);
+
+    await expect(service.respondJoinRequest(5, rider, true)).rejects.toThrow(/driver's account is suspended/);
+  });
+
+  it('lets a decline through even for a suspended user', async () => {
+    const { service, query } = setup(1500, [{ id: 20, suspended_until: until }]);
+
+    await expect(service.respondJoinRequest(5, driver, false)).resolves.toMatchObject({ id: 5 });
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('FROM users'))).toBe(false);
+  });
+
+  it('sends a ride hint after the commit of an accept, and none when it fails', async () => {
+    const ok = setup(1500);
+    await ok.service.respondJoinRequest(5, driver, true);
+    expect(ok.rideChanged).toHaveBeenCalledWith(31);
+    expect(ok.runner.commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(
+      ok.rideChanged.mock.invocationCallOrder[0],
+    );
+
+    const bad = setup(1500, [{ id: 20, suspended_until: until }]);
+    await expect(bad.service.respondJoinRequest(5, driver, true)).rejects.toThrow();
+    expect(bad.rideChanged).not.toHaveBeenCalled();
   });
 });
