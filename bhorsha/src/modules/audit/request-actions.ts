@@ -75,6 +75,8 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /strikes': 'Gave a strike',
   'GET /strikes': 'Looked at strikes',
   'GET /strikes/:id': 'Looked at a strike',
+  'GET /users/me/suspensions': 'Looked at their own suspensions',
+  'GET /users/:id/suspensions': "Looked at a user's suspensions",
   'PATCH /strikes/:id': "Changed a strike's reason",
   'DELETE /strikes/:id': 'Revoked a strike',
   'POST /strikes/:id/appeals': 'Appealed a strike',
