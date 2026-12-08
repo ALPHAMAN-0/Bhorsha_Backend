@@ -21,6 +21,7 @@ import { TransferKind } from '../ledger/accounts.js';
 import { LedgerService } from '../ledger/ledger.service.js';
 import { commissionOf, jamProtection } from '../ledger/postings.js';
 import { jamProtectionPaisa } from '../pricing/jam-protection.js';
+import { type Breadcrumb, reachedDropoffAt } from './jam-arrival.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
 import { CancellationPolicy } from './cancellation-policy.js';
@@ -131,7 +132,18 @@ UPDATE ride_passengers
  WHERE id = $1 AND status = 'PICKED_UP'
 RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
           locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
+          drop_lat AS "dropLat", drop_lng AS "dropLng",
           picked_up_at AS "pickedUpAt", dropped_at AS "droppedAt"`;
+
+/** The breadcrumbs of a ride around a drop-off point (a box wider than 150 m; jam-arrival.ts measures). */
+const NEAR_DROPOFF_BREADCRUMBS_SQL = `
+SELECT lat::float8 AS lat, lng::float8 AS lng, recorded_at AS "recordedAt"
+  FROM ride_breadcrumbs
+ WHERE ride_id = $1
+   AND recorded_at BETWEEN $2 AND $3
+   AND lat BETWEEN $4::float8 - 0.003 AND $4::float8 + 0.003
+   AND lng BETWEEN $5::float8 - 0.003 AND $5::float8 + 0.003
+ ORDER BY recorded_at`;
 
 /** A seat this driver dropped off recently: change can be recorded only soon after the fare. */
 const LOCK_DROPPED_SEAT_SQL = `
@@ -252,6 +264,8 @@ interface DroppedPassenger {
   riderId: number;
   farePaisa: string;
   pricingSnapshot: Record<string, unknown>;
+  dropLat: string | number;
+  dropLng: string | number;
   pickedUpAt: Date;
   droppedAt: Date;
 }
@@ -469,6 +483,7 @@ export class DriverRidesService {
       const jamPaisa = await this.payJamProtection(
         new Tx(runner),
         userId,
+        rideId,
         dropped,
         commissionBps,
       );
@@ -865,19 +880,32 @@ export class DriverRidesService {
 
   /**
    * Pays the driver for a jam in the drop-off transaction: per_min x the minutes beyond 1.5x the
-   * predicted trip time, at most half of this passenger's commission. Posted once per passenger
+   * predicted trip time (measured to the arrival at the drop-off point), at most half of this passenger's commission. Posted once per passenger
    * (business key jam:<passengerId>), so a retry can't pay twice. Returns the paisa paid.
    */
   private async payJamProtection(
     tx: Tx,
     driverId: number,
+    rideId: number,
     dropped: DroppedPassenger,
     commissionBps: number,
   ): Promise<number> {
+    // The trip ends when the driver was at the drop-off point (breadcrumbs), not when they pressed
+    // the button: both timestamps of the button are the driver's. No such breadcrumb: no payment.
+    const dropoff = { lat: Number(dropped.dropLat), lng: Number(dropped.dropLng) };
+    const crumbs = await tx.rows<Breadcrumb>(NEAR_DROPOFF_BREADCRUMBS_SQL, [
+      rideId,
+      dropped.pickedUpAt,
+      dropped.droppedAt,
+      dropoff.lat,
+      dropoff.lng,
+    ]);
+    const reachedAt = reachedDropoffAt(crumbs, dropoff, dropped.pickedUpAt, dropped.droppedAt);
+    if (reachedAt === null) {
+      return 0;
+    }
     const actualMinutes =
-      (new Date(dropped.droppedAt).getTime() -
-        new Date(dropped.pickedUpAt).getTime()) /
-      60_000;
+      (reachedAt.getTime() - new Date(dropped.pickedUpAt).getTime()) / 60_000;
     const amountPaisa = jamProtectionPaisa({
       predictedMinutes: dropped.pricingSnapshot?.predictedMinutes,
       perMinPaisa: dropped.pricingSnapshot?.perMinPaisa,

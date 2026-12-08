@@ -21,11 +21,19 @@ interface Scene {
   created?: boolean;
   /** COMMISSION_BPS now (what an older booking without a locked rate would fall back to). */
   envBps?: number;
+  /**
+   * Minutes after pickup of the breadcrumb that first shows the driver at the drop-off point;
+   * defaults to tripMinutes (they pressed drop-off on arrival). null: no breadcrumb near it.
+   */
+  reachedAfter?: number | null;
+  /** Further breadcrumbs, far from the drop-off point. */
+  farCrumbs?: number;
 }
 
 /** A fake database and ledger for dropoff(): the ride is in progress and the passenger on board. */
 function setup(scene: Scene = {}) {
-  const { snapshot = SNAPSHOT, tripMinutes = 20, farePaisa = '40000', created = true, envBps = 1500 } = scene;
+  const { snapshot = SNAPSHOT, tripMinutes = 20, farePaisa = '40000', created = true, envBps = 1500, farCrumbs = 2 } = scene;
+  const reachedAfter = scene.reachedAfter === undefined ? tripMinutes : scene.reachedAfter;
   const query = vi.fn((sql: string) => {
     if (sql.includes('FROM rides') && sql.includes('FOR UPDATE')) {
       return [{ id: 8, status: 'IN_PROGRESS', driverId: 20, version: 3 }];
@@ -43,11 +51,23 @@ function setup(scene: Scene = {}) {
             riderId: 3,
             farePaisa,
             pricingSnapshot: snapshot,
+            dropLat: '23.790000',
+            dropLng: '90.410000',
             pickedUpAt: PICKED_UP_AT,
             droppedAt: minutesLater(tripMinutes),
           },
         ],
       };
+    }
+    if (sql.includes('FROM ride_breadcrumbs')) {
+      const far = Array.from({ length: farCrumbs }, (_, i) => ({
+        lat: 23.7, lng: 90.3, recordedAt: minutesLater(i + 1),
+      }));
+      const near = reachedAfter === null ? [] : [
+        { lat: 23.79, lng: 90.41, recordedAt: minutesLater(reachedAfter) },
+        { lat: 23.79, lng: 90.41, recordedAt: minutesLater(tripMinutes) },
+      ];
+      return { records: [...far, ...near] };
     }
     if (sql.includes('count(*)')) {
       return [{ live: 0 }];
@@ -164,6 +184,43 @@ describe('DriverRidesService.dropoff: jam protection (FR-PR-5)', () => {
     const { service, ledger } = setup({ tripMinutes: 300, envBps: 5000 });
     await service.dropoff(20, 8, 31);
     expect(ledger.post.mock.calls[0][1].lines[0].amountPaisa).toBe(2000); // 10% of Tk 400, halved
+  });
+
+  it('measures the trip to the arrival at the drop-off point, not to the drop-off button', async () => {
+    // Arrived after 38 min (8 min beyond 30 = Tk 8); the driver waited and pressed the button at 120.
+    const { service, ledger } = setup({ tripMinutes: 120, reachedAfter: 38 });
+
+    const result = await service.dropoff(20, 8, 31);
+
+    expect(ledger.post.mock.calls[0][1].lines[0].amountPaisa).toBe(800);
+    expect(result.jamProtectionTk).toBe(8);
+  });
+
+  it('pays nothing when the driver arrived within 1.5x and only pressed the button late', async () => {
+    const { service, ledger } = setup({ tripMinutes: 120, reachedAfter: 25 });
+
+    const result = await service.dropoff(20, 8, 31);
+
+    expect(ledger.post).not.toHaveBeenCalled();
+    expect(result.jamProtectionTk).toBe(0);
+  });
+
+  it('pays nothing when no breadcrumb shows the driver at the drop-off point', async () => {
+    const { service, ledger } = setup({ tripMinutes: 120, reachedAfter: null });
+
+    const result = await service.dropoff(20, 8, 31);
+
+    expect(ledger.post).not.toHaveBeenCalled();
+    expect(result.jamProtectionTk).toBe(0);
+  });
+
+  it('pays nothing when there are no breadcrumbs at all, and still drops the passenger off', async () => {
+    const { service, ledger } = setup({ tripMinutes: 120, reachedAfter: null, farCrumbs: 0 });
+
+    const result = await service.dropoff(20, 8, 31);
+
+    expect(ledger.post).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ passengerStatus: 'DROPPED', jamProtectionTk: 0 });
   });
 
   it('posts in the same transaction as the drop-off', async () => {
