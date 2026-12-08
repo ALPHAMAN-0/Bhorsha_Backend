@@ -35,6 +35,16 @@ import {
 const DEFAULT_REQUEST_TTL_SECONDS = 12;
 const MAX_NEARBY_RESULTS = 20;
 
+/** A pending request's route and the vehicle type of the ride (or route offer) it asks to join. */
+const ROUTE_OF_PENDING_REQUEST_SQL = `
+SELECT COALESCE(r.vehicle_type, o.vehicle_type) AS "vehicleType",
+       jr.pickup_lat AS "pickupLat", jr.pickup_lng AS "pickupLng",
+       jr.drop_lat AS "dropLat", jr.drop_lng AS "dropLng"
+  FROM join_requests jr
+  LEFT JOIN rides r ON r.id = jr.ride_id
+  LEFT JOIN route_offers o ON o.id = jr.route_offer_id
+ WHERE jr.id = $1 AND jr.status = 'PENDING'`;
+
 const NEARBY_SQL = `
 SELECT 'RIDE' AS kind, r.id AS ride_id, NULL::int AS route_offer_id, r.driver_id,
        r.vehicle_type, r.seats_free AS seats_available, r.status::text AS status,
@@ -224,6 +234,9 @@ export class JoinRequestsService {
     user: AuthUser,
     accept: boolean,
   ): Promise<JoinRequestView & { seat?: PassengerView }> {
+    if (accept) {
+      await this.assertRouteStillOffered(requestId);
+    }
     const outcome = await inTransaction(this.dataSource, async (tx) => {
       const request = await tx.one<JoinRequestRow & { expired: boolean }>(
         'SELECT *, expires_at <= now() AS expired FROM join_requests WHERE id = $1',
@@ -316,6 +329,30 @@ export class JoinRequestsService {
       void this.realtime.rideChanged(outcome.rideId);
     }
     return outcome.view;
+  }
+
+  /**
+   * A zone rule may have been created since the request was made: check the route again before
+   * the seat is taken (S12). Runs before the transaction, so the flood check never needs a second
+   * pool connection while the transaction holds one. A missing or answered request is left to the
+   * transaction, which gives the proper error.
+   */
+  private async assertRouteStillOffered(requestId: number): Promise<void> {
+    const [row]: {
+      vehicleType: string;
+      pickupLat: string;
+      pickupLng: string;
+      dropLat: string;
+      dropLng: string;
+    }[] = await this.dataSource.query(ROUTE_OF_PENDING_REQUEST_SQL, [requestId]);
+    if (!row) {
+      return;
+    }
+    await this.floodCheck.assertOffered(
+      row.vehicleType as VehicleType,
+      { lat: Number(row.pickupLat), lng: Number(row.pickupLng) },
+      { lat: Number(row.dropLat), lng: Number(row.dropLng) },
+    );
   }
 
   /** Locks the rider's and the driver's user rows (in id order) and refuses a suspended one. */

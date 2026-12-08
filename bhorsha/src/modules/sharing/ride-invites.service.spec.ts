@@ -1,6 +1,7 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, UnprocessableEntityException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { DriversService } from '../fleet/drivers.service.js';
+import type { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import type { PricingService } from '../pricing/pricing.service.js';
 import { RideInvitesService } from './ride-invites.service.js';
 
@@ -29,12 +30,20 @@ function setup(driverUntil: Date | null) {
   });
   const priceTrip = vi.fn().mockResolvedValue({ farePaisa: 12_000, ceilingPaisa: 20_000, snapshot: {} });
   const findMe = vi.fn().mockResolvedValue({});
+  const assertOffered = vi.fn().mockResolvedValue(undefined);
+  const route = {
+    vehicleType: 'CAR', pickupLat: '23.780000', pickupLng: '90.406000', dropLat: '23.790000', dropLng: '90.410000',
+  };
   const service = new RideInvitesService(
     { findMe } as unknown as DriversService,
     { priceTrip } as unknown as PricingService,
-    { transaction: async (work: (m: unknown) => unknown) => work({ query }) } as unknown as DataSource,
+    {
+      query: async () => [route],
+      transaction: async (work: (m: unknown) => unknown) => work({ query }),
+    } as unknown as DataSource,
+    { assertOffered } as unknown as FloodRouteCheck,
   );
-  return { service, priceTrip, query };
+  return { service, priceTrip, query, assertOffered };
 }
 
 describe('RideInvitesService.invite', () => {
@@ -54,5 +63,23 @@ describe('RideInvitesService.invite', () => {
     await service.invite(20, 31, { waitingRideId: 40 } as never);
 
     expect(priceTrip).toHaveBeenCalledWith('CAR', 4000, true, { pickup: { lat: 23.78, lng: 90.406 } });
+  });
+
+  it('checks the flood rules for the ride vehicle type on the invited rider route', async () => {
+    const { service, assertOffered } = setup(null);
+
+    await service.invite(20, 31, { waitingRideId: 40 } as never);
+
+    expect(assertOffered).toHaveBeenCalledWith('CAR', { lat: 23.78, lng: 90.406 }, { lat: 23.79, lng: 90.41 });
+  });
+
+  it('refuses with 422 and the reason when a rule bans the vehicle type there, and invites nobody', async () => {
+    const { service, assertOffered, query } = setup(null);
+    assertOffered.mockRejectedValue(new UnprocessableEntityException('Deep water reported on the route near X'));
+
+    await expect(service.invite(20, 31, { waitingRideId: 40 } as never)).rejects.toThrow(
+      'Deep water reported on the route near X',
+    );
+    expect(query.mock.calls.some(([sql]) => sql.includes('INSERT INTO join_requests'))).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { UnprocessableEntityException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
@@ -38,6 +39,11 @@ function setup(
   ],
   pending = request as Record<string, unknown>,
 ) {
+  const assertOffered = vi.fn().mockResolvedValue(undefined);
+  // The route read before the transaction, for the flood check.
+  const preflight = vi.fn(async () => [
+    { vehicleType: 'BIKE', pickupLat: '23.78', pickupLng: '90.4', dropLat: '23.79', dropLng: '90.41' },
+  ]);
   const query = vi.fn((sql: string, _params?: unknown[]) => {
     if (sql.includes('FROM join_requests WHERE id')) {
       return { records: [pending] };
@@ -70,12 +76,12 @@ function setup(
   const service = new JoinRequestsService(
     ridesService as unknown as RidesService,
     { commissionBps: currentBps } as unknown as PricingService,
-    { createQueryRunner: () => runner } as unknown as DataSource,
+    { createQueryRunner: () => runner, query: preflight } as unknown as DataSource,
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
-    { assertOffered: vi.fn() } as never,
+    { assertOffered } as never,
     { rideChanged } as unknown as RealtimeService,
   );
-  return { service, ridesService, rideChanged, runner, query };
+  return { service, ridesService, rideChanged, runner, query, assertOffered, preflight };
 }
 
 describe('JoinRequestsService.respondJoinRequest: the commission rate is locked when the seat is joined (S3)', () => {
@@ -173,5 +179,25 @@ describe('JoinRequestsService.respondJoinRequest: suspension and realtime', () =
     const bad = setup(1500, [{ id: 20, suspended_until: until }]);
     await expect(bad.service.respondJoinRequest(5, driver, true)).rejects.toThrow();
     expect(bad.rideChanged).not.toHaveBeenCalled();
+  });
+
+  it('checks the flood rules again on accept, with the ride vehicle type and the rider route', async () => {
+    const { service, assertOffered } = setup(1500);
+    await service.respondJoinRequest(5, driver, true);
+    expect(assertOffered).toHaveBeenCalledWith('BIKE', { lat: 23.78, lng: 90.4 }, { lat: 23.79, lng: 90.41 });
+  });
+
+  it('refuses the accept with 422 when a rule appeared since the request, and takes no seat', async () => {
+    const { service, assertOffered, ridesService, runner } = setup(1500);
+    assertOffered.mockRejectedValue(new UnprocessableEntityException('Deep water reported on the route near X'));
+    await expect(service.respondJoinRequest(5, driver, true)).rejects.toThrow('Deep water reported');
+    expect(ridesService.insertSeat).not.toHaveBeenCalled();
+    expect(runner.startTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not check the route when the request is declined', async () => {
+    const { service, assertOffered } = setup(1500);
+    await service.respondJoinRequest(5, driver, false);
+    expect(assertOffered).not.toHaveBeenCalled();
   });
 });
