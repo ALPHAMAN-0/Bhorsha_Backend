@@ -83,6 +83,7 @@ export class SessionsService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly logger = new Logger('Sessions');
   private readonly expiresIn: string;
   private readonly refreshDays: number;
+  private readonly endListeners: ((sessionId: string) => void)[] = [];
   private readonly job = new IntervalJob('SessionsPrune', HOUR_MS, () => this.prune());
 
   constructor(
@@ -263,7 +264,41 @@ export class SessionsService implements OnApplicationBootstrap, OnModuleDestroy 
       throw new BadRequestException('This request has no login session to end (log in with a token)');
     }
     await inTransaction(this.dataSource, (tx) => this.end(tx, user.sessionId!, 'LOGOUT'));
+    this.notifyEnded(user.sessionId);
     return { message: 'Logged out' };
+  }
+
+  /**
+   * Called with the session id after a logout is committed, so the socket layer can close that
+   * session's sockets at once. Other ways a session ends (another device, deactivation, a reused
+   * token) are caught by the socket layer's periodic check through liveSessionIds.
+   */
+  onSessionEnded(listener: (sessionId: string) => void): void {
+    this.endListeners.push(listener);
+  }
+
+  /** Which of these sessions can still be used: not ended, and their user is active. One query. */
+  async liveSessionIds(sessionIds: string[]): Promise<Set<string>> {
+    const ids = sessionIds.filter((id) => UUID.test(id));
+    if (ids.length === 0) {
+      return new Set();
+    }
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT s.id FROM auth_sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.id = ANY($1::uuid[]) AND s.revoked_at IS NULL AND u.is_active`,
+      [ids],
+    );
+    return new Set(rows.map((row) => row.id));
+  }
+
+  private notifyEnded(sessionId: string): void {
+    for (const listener of this.endListeners) {
+      try {
+        listener(sessionId);
+      } catch (error) {
+        this.logger.warn(`Session-ended listener failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**

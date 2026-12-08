@@ -45,6 +45,16 @@ export class SocketAuthService {
     return this.sessions.authenticate({ sub: user.id, sid: user.sessionId });
   }
 
+  /** Which of these sessions can still be used (not ended, user active), in one query. */
+  liveSessions(sessionIds: string[]): Promise<Set<string>> {
+    return this.sessions.liveSessionIds(sessionIds);
+  }
+
+  /** The listener is called with the id of a session that was just logged out. */
+  onSessionEnded(listener: (sessionId: string) => void): void {
+    this.sessions.onSessionEnded(listener);
+  }
+
   private async identify(handshake: Handshake): Promise<AuthUser> {
     const ticket = handshake.auth?.ticket;
     if (typeof ticket === 'string' && ticket.length > 0) {

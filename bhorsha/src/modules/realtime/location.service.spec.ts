@@ -88,6 +88,32 @@ describe('LocationService.record', () => {
   });
 });
 
+describe('LocationService breadcrumb clock', () => {
+  const clocks = (service: LocationService) => (service as unknown as { lastCrumb: Map<number, number> }).lastCrumb;
+
+  it('forgets the driver once there is no ride in progress, so the map cannot grow forever', async () => {
+    const riding = setup({ rides: [{ id: 8, status: 'IN_PROGRESS' }] });
+    await riding.service.record({ driverId: 5, status: 'ONLINE', lat: 23.78, lng: 90.4, at: T0 });
+    expect(clocks(riding.service).has(5)).toBe(true);
+    riding.query.mockImplementation((sql: string) => (sql.includes('INSERT') ? [] : [{ types: ['CAR'], rides: [] }]));
+    await riding.service.record({ driverId: 5, status: 'ONLINE', lat: 23.78, lng: 90.4, at: at(5) });
+    expect(clocks(riding.service).size).toBe(0);
+  });
+
+  it('forgets a driver who is not yet on the trip (ACCEPTED) as well', async () => {
+    const { service } = setup({ rides: [{ id: 8, status: 'ACCEPTED' }] });
+    await service.record({ driverId: 5, status: 'ONLINE', lat: 23.78, lng: 90.4, at: T0 });
+    expect(clocks(service).size).toBe(0);
+  });
+
+  it('forgets the driver when they go offline', async () => {
+    const { service } = setup({ rides: [{ id: 8, status: 'IN_PROGRESS' }] });
+    await service.record({ driverId: 5, status: 'ONLINE', lat: 23.78, lng: 90.4, at: T0 });
+    await service.driverOffline(5);
+    expect(clocks(service).size).toBe(0);
+  });
+});
+
 describe('LocationService.sweep and driverOffline', () => {
   it('removes drivers who stopped pinging from the GEO sets', async () => {
     const { service, store } = setup();

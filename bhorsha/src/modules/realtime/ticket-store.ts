@@ -25,12 +25,20 @@ export class InMemoryTicketStore implements TicketStore {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
+  /** Tickets held (live, or expired but not yet pruned). */
+  get size(): number {
+    return this.tickets.size;
+  }
+
   async issue(owner: TicketOwner): Promise<string> {
     const nowMs = this.now();
+    // A Map iterates in insertion order and every ticket lives the same time, so the oldest
+    // (first) are the first to expire: stop at the first live one. O(1) amortised per issue.
     for (const [h, t] of this.tickets) {
-      if (t.expiresAt <= nowMs) {
-        this.tickets.delete(h); // keeps the map from growing
+      if (t.expiresAt > nowMs) {
+        break;
       }
+      this.tickets.delete(h);
     }
     const ticket = newTicket();
     this.tickets.set(hash(ticket), { ...owner, expiresAt: nowMs + TICKET_TTL_SECONDS * 1000 });

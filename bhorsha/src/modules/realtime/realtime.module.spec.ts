@@ -7,6 +7,7 @@ import { io } from 'socket.io-client';
 import { DataSource } from 'typeorm';
 import { IdentityModule } from '../identity/identity.module.js';
 import { SessionsService } from '../identity/sessions.service.js';
+import { RateLimitModule } from '../../common/rate-limit/rate-limiter.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { LocationService } from './location.service.js';
 import { InMemoryLocationStore, LOCATION_STORE } from './location-store.js';
@@ -21,7 +22,11 @@ import { RealtimeService } from './realtime.service.js';
   providers: [
     {
       provide: SessionsService,
-      useValue: { authenticate: async () => ({ id: 2, role: Role.SUPPORT, suspendedUntil: null, sessionId: 's' }) },
+      useValue: {
+        authenticate: async () => ({ id: 2, role: Role.SUPPORT, suspendedUntil: null, sessionId: 's' }),
+        onSessionEnded: () => undefined,
+        liveSessionIds: async () => new Set<string>(),
+      },
     },
     { provide: DataSource, useValue: { query: async () => [] } },
   ],
@@ -32,7 +37,7 @@ class FakeIdentityModule {}
 describe('RealtimeModule wiring', () => {
   it('builds with no REDIS_URL: in-memory store, gateways listening, controller routed', async () => {
     delete process.env.REDIS_URL;
-    const module = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), RealtimeModule] })
+    const module = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), RateLimitModule, RealtimeModule] })
       .overrideModule(IdentityModule)
       .useModule(FakeIdentityModule)
       .compile();

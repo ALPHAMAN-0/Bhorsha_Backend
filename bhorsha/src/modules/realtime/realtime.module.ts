@@ -2,6 +2,7 @@ import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
 import { IdentityModule } from '../identity/identity.module.js';
+import { BreadcrumbRetentionService } from './breadcrumb-retention.service.js';
 import { DriverGateway, OpsGateway, RiderGateway } from './realtime.gateways.js';
 import { LocationService } from './location.service.js';
 import { InMemoryLocationStore, LOCATION_STORE } from './location-store.js';
@@ -56,6 +57,7 @@ const REDIS = 'REALTIME_REDIS';
     },
     RealtimeService,
     LocationService,
+    BreadcrumbRetentionService,
     RideAccessService,
     SocketAuthService,
     SocketHubService,

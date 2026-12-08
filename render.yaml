@@ -60,3 +60,7 @@ services:
       # (rediss://default:<password>@<host>:6379).
       - key: REDIS_URL
         sync: false
+      # Browser origins allowed to call the API (CORS), separated by commas, e.g. https://app.bhorsha.com.
+      # Required in production: the API refuses to start without it (there is no localhost fallback).
+      - key: CORS_ORIGINS
+        sync: false

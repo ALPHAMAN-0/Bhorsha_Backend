@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { RateLimitModule } from './common/rate-limit/rate-limiter.js';
 import { IdempotencyModule } from './common/idempotency/idempotency.module.js';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor.js';
 import { LoggerMiddleware } from './common/middleware/logger.middleware.js';
@@ -46,6 +47,7 @@ import { TrustModule } from './modules/trust/trust.module.js';
         extra: { max: Number(config.get('DB_POOL_MAX', 10)) },
       }),
     }),
+    RateLimitModule, // in-memory sliding-window limits (tickets, location pings, socket joins)
     IdempotencyModule, // Idempotency-Key on booking, accept, join and payment (README §8)
     // The modules of README section 8, each in src/modules, each writing only its own tables
     // (doc/databaseSQL.md section 1). Routes are registered in this order, and Swagger lists

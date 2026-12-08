@@ -121,3 +121,89 @@ describe('RealtimeService without sockets', () => {
     expect(() => service.driverLocation(1, [1], 1, 1)).not.toThrow();
   });
 });
+
+describe('RealtimeService: sockets that no longer belong to a ride room', () => {
+  /** A namespace whose ride:8 room holds these sockets (userId each). */
+  function roomOf(userIds: number[]) {
+    const members = userIds.map((id) => ({
+      data: { user: { id } },
+      leave: vi.fn().mockResolvedValue(undefined),
+      emit: vi.fn(),
+    }));
+    const namespace: Emitter = {
+      to: () => ({ emit: () => undefined }),
+      in: (room: string) => ({ fetchSockets: async () => (room === 'ride:8' ? members : []) }),
+    };
+    return { namespace, members };
+  }
+  const ride = (row: Record<string, unknown> | null) =>
+    vi.fn((sql: string) => (sql.includes('AS riders') ? (row ? [row] : []) : [{ status: 'IN_PROGRESS', version: 5 }]));
+
+  const setupRooms = (riders: number[], drivers: number[], row: Record<string, unknown> | null) => {
+    const service = new RealtimeService({ query: ride(row) } as unknown as DataSource);
+    const rider = roomOf(riders);
+    const driver = roomOf(drivers);
+    service.register('rider', rider.namespace);
+    service.register('driver', driver.namespace);
+    return { service, rider: rider.members, driver: driver.members };
+  };
+
+  it('removes a rider whose seat was cancelled, dropped off or marked no-show, and tells them with ride:left', async () => {
+    const { service, rider } = setupRooms([3, 4], [5], { status: 'IN_PROGRESS', driverId: 5, riders: [4] });
+    await service.rideChanged(8);
+    expect(rider[0].leave).toHaveBeenCalledWith('ride:8');
+    expect(rider[0].emit).toHaveBeenCalledWith('ride:left', { rideId: 8 });
+    expect(rider[1].leave).not.toHaveBeenCalled();
+  });
+
+  it('removes a replaced driver and keeps the new one', async () => {
+    const { service, driver } = setupRooms([], [5, 9], { status: 'ACCEPTED', driverId: 9, riders: [3] });
+    await service.rideChanged(8);
+    expect(driver[0].leave).toHaveBeenCalledWith('ride:8');
+    expect(driver[0].emit).toHaveBeenCalledWith('ride:left', { rideId: 8 });
+    expect(driver[1].leave).not.toHaveBeenCalled();
+  });
+
+  it('empties the room when the ride is over (after the final ride:updated went out)', async () => {
+    const { service, rider, driver } = setupRooms([3], [5], { status: 'COMPLETED', driverId: 5, riders: [3] });
+    await service.rideChanged(8);
+    expect(rider[0].leave).toHaveBeenCalledWith('ride:8');
+    expect(driver[0].leave).toHaveBeenCalledWith('ride:8');
+  });
+
+  it('rideUpdated checks the room as well', async () => {
+    const { service, rider } = setupRooms([3], [], { status: 'IN_PROGRESS', driverId: 5, riders: [] });
+    service.rideUpdated(8, 'IN_PROGRESS', 6);
+    await vi.waitFor(() => expect(rider[0].leave).toHaveBeenCalledWith('ride:8'));
+  });
+
+  it('asks the database nothing when nobody sits in the room', async () => {
+    const query = ride({ status: 'IN_PROGRESS', driverId: 5, riders: [] });
+    const service = new RealtimeService({ query } as unknown as DataSource);
+    service.register('rider', roomOf([]).namespace);
+    service.register('driver', roomOf([]).namespace);
+    await service.pruneRideRoom(8);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('keeps everyone when the database cannot answer, and never throws', async () => {
+    const service = new RealtimeService({ query: vi.fn().mockRejectedValue(new Error('db down')) } as unknown as DataSource);
+    const rider = roomOf([3]);
+    service.register('rider', rider.namespace);
+    await expect(service.pruneRideRoom(8)).resolves.toBeUndefined();
+    expect(rider.members[0].leave).not.toHaveBeenCalled();
+  });
+
+  it('removes everyone when the ride no longer exists', async () => {
+    const { service, rider } = setupRooms([3], [], null);
+    await service.pruneRideRoom(8);
+    expect(rider[0].leave).toHaveBeenCalledWith('ride:8');
+  });
+
+  it('one socket that fails to leave does not stop the others', async () => {
+    const { service, rider } = setupRooms([3, 4], [], { status: 'IN_PROGRESS', driverId: 5, riders: [] });
+    rider[0].leave.mockRejectedValue(new Error('gone'));
+    await service.pruneRideRoom(8);
+    expect(rider[1].leave).toHaveBeenCalledWith('ride:8');
+  });
+});

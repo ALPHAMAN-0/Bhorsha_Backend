@@ -493,7 +493,7 @@ const socket = io('https://api.example.com/rider', { auth: { token: accessToken 
 socket.on('connect_error', (e) => console.log(e.message, e.data?.status));               // 401 or 403
 ```
 
-The handshake runs the same check as the HTTP guard (signature, expiry, then the user and the login session are read fresh: a revoked session or a deactivated user is refused), then checks the role of the namespace. Send the access token as `auth.token` (or an `Authorization: Bearer` header from a non-browser client), never in the URL. A web app that keeps its JWT in an httpOnly cookie calls `POST /realtime/ticket` from its server-side proxy and gives the ticket to the browser, which connects with `auth: { ticket }`. A ticket works once and then for nothing; an unknown, used or expired one is refused, and the session is checked again when it is used. Access tokens are checked at the handshake and again at every `ride:join`: a socket whose session ended is told so and closed at its next join, but is not closed by itself.
+The handshake runs the same check as the HTTP guard (signature, expiry, then the user and the login session are read fresh: a revoked session or a deactivated user is refused), then checks the role of the namespace. Send the access token as `auth.token` (or an `Authorization: Bearer` header from a non-browser client), never in the URL. A web app that keeps its JWT in an httpOnly cookie calls `POST /realtime/ticket` from its server-side proxy and gives the ticket to the browser, which connects with `auth: { ticket }`. A ticket works once and then for nothing; an unknown, used or expired one is refused, and the session is checked again when it is used. Access tokens are checked at the handshake and again at every `ride:join`: a socket whose session ended is told so and closed at its next join. A logout closes that session's sockets at once, and every 60 s the API closes the sockets of any session that ended another way (another device, a reused refresh token, a deactivated account). Limits: 5 tickets a minute per login session and 10 a minute per user (429 with `Retry-After`), `ride:join` and `ride:leave` together 20 per socket per 10 s (then `{ ok: false, error, retryAfterSeconds }`), socket messages above 1 KB are refused, and `PUT /drivers/me/location` accepts one update per second per driver (429 with `Retry-After`). The limits are in memory, per API instance. In production `REDIS_URL` must be `rediss://` and `CORS_ORIGINS` must be set.
 
 **Messages from the client** (with an acknowledgement callback; `/driver` and `/rider` only):
 
@@ -508,6 +508,7 @@ The handshake runs the same check as the HTTP guard (signature, expiry, then the
 |---|---|---|
 | `ride:updated` | `ride:{id}` in `/rider` and `/driver`, and `ops:dhaka` | `{ rideId, status, version, at }` after accept, arrive, pickup, drop-off, no-show and cancel |
 | `driver:location` | `ride:{id}` of each active ride of the driver in `/rider`; `ops:dhaka` | `{ driverId, rideId, lat, lng, at }`. Only the driver's position: co-riders never get another rider's data. The ops copy carries the first active ride, or `null` |
+| `ride:left` | one socket | `{ rideId }`. After a ride change the API checks who sits in `ride:{id}`: a rider whose seat ended (cancelled, dropped off, no-show), a replaced driver, and everyone when the ride is over are removed from the room and get this hint |
 | `ride:offer` | `driver:{id}` in `/driver` | The offer (fare, trip, pickup ETA, coarse destination), see [Dispatch](#dispatch-siam-srcmodulesdispatch) |
 | `ride:offer:withdrawn` | `driver:{id}` in `/driver` | `{ offerId, driverId, rideId, reason }`: an offer closed without your answer |
 
@@ -515,7 +516,7 @@ The handshake runs the same check as the HTTP guard (signature, expiry, then the
 
 **Redis keys** (or the in-memory twin, behind the `LocationStore` interface): `drivers:geo:{bike|car|cng}` (GEO set of available drivers: ONLINE with no active ride), `driver:{id}:state` (15 s TTL), `drivers:lastseen` (sorted set; every 5 s a sweep removes drivers not seen for `REALTIME_STALE_SECONDS` from the GEO sets), `socket:ticket:{hash}` (60 s). With `REDIS_URL`, `main.ts` also sets the Socket.IO Redis adapter, so a room event reaches sockets on every API instance. Postgres keeps `driver_profiles.last_lat/last_lng/last_location_at` as before.
 
-**Breadcrumbs.** While a ride is IN_PROGRESS the driver's position is saved to `ride_breadcrumbs (ride_id, driver_id, lat, lng, recorded_at)` at most every 15 s. Plain lat/lng, no PostGIS; the 90-day purge is not built yet.
+**Breadcrumbs.** While a ride is IN_PROGRESS the driver's position is saved to `ride_breadcrumbs (ride_id, driver_id, lat, lng, recorded_at)` at most every 15 s. Plain lat/lng, no PostGIS; a daily job deletes rows older than `BREADCRUMB_RETENTION_DAYS` (default 90), 10 000 rows per statement.
 
 ## Project structure
 

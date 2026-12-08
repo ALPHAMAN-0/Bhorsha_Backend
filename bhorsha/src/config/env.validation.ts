@@ -219,9 +219,35 @@ export function validateEnv(config: Record<string, unknown>) {
     }
     if (redisProtocol !== 'redis:' && redisProtocol !== 'rediss:') {
       errors.push('REDIS_URL must be a redis:// or rediss:// URL (leave it empty to keep live locations in memory)');
+    } else if (production && redisProtocol !== 'rediss:') {
+      // Locations, socket tickets and room events cross the network: never in clear text in production.
+      errors.push('REDIS_URL must be a rediss:// (TLS) URL in production: a hosted Redis such as Upstash gives one');
     }
   }
   wholeIn('REALTIME_STALE_SECONDS', 5, 600, 'a whole number of seconds');
+  wholeIn('BREADCRUMB_RETENTION_DAYS', 1, 3650, 'a whole number of days');
+
+  // --- Browser origins (CORS): production never falls back to the local driver app ---
+  const origins = String(config.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+  if (production && origins.length === 0) {
+    errors.push(
+      'CORS_ORIGINS must be set in production: the https origins of the web apps that call the API, separated by commas (there is no localhost fallback)',
+    );
+  } else if (
+    origins.some((origin) => {
+      try {
+        return new URL(origin).host === '' && !origin.startsWith('capacitor://');
+      } catch {
+        return true;
+      }
+    })
+  ) {
+    // Capacitor apps send capacitor://localhost; every other origin is an http(s) one.
+    errors.push('CORS_ORIGINS must be a comma-separated list of origins with a scheme, e.g. https://app.bhorsha.com');
+  }
 
   // --- Dispatch (S10, README §11): offers to nearby drivers, one by one and then a wave ---
   if (set('DISPATCH_ENABLED') && config.DISPATCH_ENABLED !== 'true' && config.DISPATCH_ENABLED !== 'false') {
