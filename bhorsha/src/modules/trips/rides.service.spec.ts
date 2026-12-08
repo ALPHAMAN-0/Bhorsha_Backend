@@ -3,6 +3,7 @@ import type { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
 import type { PaymentsService } from '../ledger/payments.service.js';
+import type { RealtimeService } from '../realtime/realtime.service.js';
 import type { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from './rides.service.js';
 import type { SeatRefundService } from './seat-refund.service.js';
@@ -56,14 +57,16 @@ function setup(rideStatus: string, seats: Seat[]) {
     query,
   };
   const refundSoon = vi.fn();
+  const rideChanged = vi.fn();
   const service = new RidesService(
     {} as PricingService,
     { createQueryRunner: () => runner } as unknown as DataSource,
     {} as PaymentsService,
     { refundSoon } as unknown as SeatRefundService,
+    { rideChanged } as unknown as RealtimeService,
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
-  return { service, ran, refundSoon };
+  return { service, ran, refundSoon, rideChanged };
 }
 
 describe('RidesService.cancelRide by the driver', () => {
@@ -90,6 +93,16 @@ describe('RidesService.cancelRide by the driver', () => {
     expect(view.status).toBe('CANCELLED');
     expect(ran("status = 'COMPLETED'")).toBe(false);
     expect(refundSoon).toHaveBeenCalledWith([32], 'CANCELLED');
+  });
+
+  it('tells the ride room after the commit, and not when the cancel is refused', async () => {
+    const { service, rideChanged } = setup('ACCEPTED', [{ id: 32, rider_id: 13, status: 'CONFIRMED' }]);
+    await service.cancelRide(driver, 8);
+    expect(rideChanged).toHaveBeenCalledExactlyOnceWith(8);
+
+    const refused = setup('IN_PROGRESS', [{ id: 32, rider_id: 13, status: 'PICKED_UP' }]);
+    await expect(refused.service.cancelRide(driver, 8)).rejects.toBeInstanceOf(ConflictException);
+    expect(refused.rideChanged).not.toHaveBeenCalled();
   });
 
   it('refuses while a passenger is on board', async () => {

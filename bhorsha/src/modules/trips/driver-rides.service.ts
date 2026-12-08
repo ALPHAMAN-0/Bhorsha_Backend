@@ -17,6 +17,7 @@ import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
 import { LedgerService } from '../ledger/ledger.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
@@ -316,6 +317,7 @@ export class DriverRidesService {
     private readonly tripReceiptService: TripReceiptService,
     private readonly ledger: LedgerService,
     private readonly seatRefunds: SeatRefundService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -354,7 +356,7 @@ export class DriverRidesService {
       throw new ForbiddenException('Go online to accept rides');
     }
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const accepted = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRide(runner, rideId);
       if (ride.status !== 'REQUESTED') {
         throw new ConflictException('Ride is no longer available');
@@ -366,12 +368,14 @@ export class DriverRidesService {
       );
       return this.markAccepted(runner, ride, userId, vehicleId);
     });
+    void this.realtime.rideChanged(rideId); // hint to the ride's room, after the commit
+    return accepted;
   }
 
   async arrive(userId: number, rideId: number): Promise<Arrival> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const arrival = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       const result: QueryResult = await runner.query(
         MARK_ARRIVAL_SQL,
@@ -384,6 +388,8 @@ export class DriverRidesService {
       const status = await this.moveToArrived(runner, ride);
       return { rideId, status, ...result.records[0] } as Arrival;
     });
+    void this.realtime.rideChanged(rideId);
+    return arrival;
   }
 
   async pickup(
@@ -394,7 +400,7 @@ export class DriverRidesService {
   ): Promise<Pickup> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const pickedUp = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       await this.checkPassenger(runner, rideId, passengerId, pin);
       const result: QueryResult = await runner.query(
@@ -410,6 +416,8 @@ export class DriverRidesService {
       const rideStatus = await this.startRide(runner, ride);
       return { rideId, rideStatus, ...result.records[0] } as Pickup;
     });
+    void this.realtime.rideChanged(rideId);
+    return pickedUp;
   }
 
   async dropoff(
@@ -451,6 +459,7 @@ export class DriverRidesService {
         payment: toSettlementView(settlement),
       };
     });
+    void this.realtime.rideChanged(rideId);
     // Sent after the commit, so a failed email can never undo the drop-off.
     // Not awaited: the driver does not wait for the mail server.
     void this.tripReceiptService.send(passengerId);
@@ -491,6 +500,7 @@ export class DriverRidesService {
       );
       return { rideId, ...rideAfter, ...marked.records[0] };
     });
+    void this.realtime.rideChanged(rideId);
     // After the commit: a no-show's bKash payment goes back (S13 will keep a no-show fee).
     this.seatRefunds.refundSoon([passengerId], 'NO_SHOW');
     return noShow;

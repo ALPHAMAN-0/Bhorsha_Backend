@@ -5,6 +5,7 @@ import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import type { VehiclesService } from '../fleet/vehicles.service.js';
 import type { LedgerService } from '../ledger/ledger.service.js';
 import { DriverRidesService } from './driver-rides.service.js';
+import type { RealtimeService } from '../realtime/realtime.service.js';
 import type { SeatRefundService } from './seat-refund.service.js';
 import type { TripReceiptService } from './trip-receipt.service.js';
 
@@ -60,6 +61,7 @@ function setup(scene: Scene = {}) {
     }
     return records([]);
   });
+  const rideChanged = vi.fn();
   const runner = {
     connect: vi.fn(),
     startTransaction: vi.fn(),
@@ -75,10 +77,11 @@ function setup(scene: Scene = {}) {
     {} as TripReceiptService,
     {} as LedgerService,
     { refundSoon: vi.fn() } as unknown as SeatRefundService,
+    { rideChanged } as unknown as RealtimeService,
   );
   const ran = (part: string) =>
     query.mock.calls.some(([sql]) => sql.includes(part));
-  return { service, runner, ran, noShowAt };
+  return { service, runner, ran, noShowAt, rideChanged };
 }
 
 describe('DriverRidesService.noShow', () => {
@@ -97,6 +100,16 @@ describe('DriverRidesService.noShow', () => {
     });
     expect(ran("cancel_reason = 'RIDER_CANCELLED'")).toBe(true);
     expect(runner.commitTransaction).toHaveBeenCalledOnce();
+  });
+
+  it('tells the ride room after the commit, and says nothing when it fails', async () => {
+    const { service, rideChanged } = setup();
+    await service.noShow(20, 8, 31);
+    expect(rideChanged).toHaveBeenCalledExactlyOnceWith(8);
+
+    const early = setup({ waitLeftSeconds: 125 });
+    await expect(early.service.noShow(20, 8, 31)).rejects.toThrow(ConflictException);
+    expect(early.rideChanged).not.toHaveBeenCalled();
   });
 
   it('keeps a shared ride going when other riders are still on it', async () => {
@@ -154,6 +167,7 @@ describe('DriverRidesService.noShow', () => {
 describe('DriverRidesService.accept', () => {
   /** A fake database for accept(): ride 8 waits for a driver; the UPDATE answers with `updated`. */
   function acceptSetup(updated: object[]) {
+    const rideChanged = vi.fn();
     const query = vi.fn((sql: string, _params?: unknown[]) => {
       if (sql.includes('FROM rides') && sql.includes('FOR UPDATE')) {
         return [{ id: 8, status: 'REQUESTED', vehicleType: 'CAR', driverId: null, version: 1 }];
@@ -178,8 +192,9 @@ describe('DriverRidesService.accept', () => {
       {} as TripReceiptService,
       {} as LedgerService,
       {} as SeatRefundService,
+      { rideChanged } as unknown as RealtimeService,
     );
-    return { service, query };
+    return { service, query, rideChanged };
   }
 
   it('accepts a request only while it is inside the 10-minute open window', async () => {
@@ -191,6 +206,17 @@ describe('DriverRidesService.accept', () => {
     const [sql, params] = query.mock.calls.find(([text]) => text.includes("SET status = 'ACCEPTED'"))!;
     expect(sql).toContain('created_at > now() - $5::interval');
     expect(params?.[4]).toBe('10 minutes');
+  });
+
+  it('tells the ride room after the commit, but not when the accept is refused', async () => {
+    const accepted = { rideId: 8, status: 'ACCEPTED', driverId: 20, vehicleId: 5, version: 2 };
+    const ok = acceptSetup([accepted]);
+    await ok.service.accept(20, 8);
+    expect(ok.rideChanged).toHaveBeenCalledExactlyOnceWith(8);
+
+    const refused = acceptSetup([]);
+    await expect(refused.service.accept(20, 8)).rejects.toThrow();
+    expect(refused.rideChanged).not.toHaveBeenCalled();
   });
 
   it('answers 409 for a request that is too old or already taken', async () => {

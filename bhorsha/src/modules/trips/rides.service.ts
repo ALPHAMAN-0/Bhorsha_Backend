@@ -17,6 +17,7 @@ import { PaymentsService } from '../ledger/payments.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
 import { RideStatus } from './entities/ride.entity.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import {
   type PassengerRow,
@@ -120,6 +121,7 @@ export class RidesService {
     private readonly dataSource: DataSource,
     private readonly payments: PaymentsService,
     private readonly seatRefunds: SeatRefundService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async getQuote(
@@ -285,6 +287,7 @@ export class RidesService {
       }
       return this.loadRide(tx, id, user);
     });
+    void this.realtime.rideChanged(id);
     // After the commit: give back what the cancelled seats paid by bKash (FR-PA-4).
     this.seatRefunds.refundSoon(closedSeats, 'CANCELLED');
     return view;
