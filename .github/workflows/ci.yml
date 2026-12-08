@@ -1,0 +1,136 @@
+# CI for Bhorsha: runs on every pull request and every push.
+# It must be green before a pull request is merged into main (Render deploys from main).
+# There are no real secrets here: the values below are for throwaway test databases only.
+name: CI
+
+on:
+  pull_request:
+  push:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The same pnpm version as render.yaml.
+  PNPM_VERSION: "12.16.1"
+
+jobs:
+  api:
+    name: API (lint, types, unit tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bhorsha
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: bhorsha/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
+      - run: pnpm build
+
+  api-e2e:
+    name: API end-to-end (database image)
+    runs-on: ubuntu-latest
+    needs: api
+    defaults:
+      run:
+        working-directory: bhorsha
+    services:
+      # The same image as docker-compose.yml: it creates the base tables and the seed data.
+      db:
+        image: siam001/bhorsha-db:2.0.0
+        env:
+          POSTGRES_DB: bhorsha
+          POSTGRES_USER: bhorsha
+          POSTGRES_PASSWORD: bhorsha-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bhorsha -d bhorsha"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      # Mock SMTP for the SOS email tests.
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - 1025:1025
+    env:
+      NODE_ENV: development
+      PORT: "3000"
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: bhorsha
+      DB_PASSWORD: bhorsha-ci-only
+      DB_NAME: bhorsha
+      DB_SSL: "false"
+      DB_POOL_MAX: "10"
+      JWT_ACCESS_TTL: 15m
+      BCRYPT_ROUNDS: "10"
+      ALLOW_X_USER_ID: "false"
+      TRUST_PROXY: "0"
+      PAYMENT_PROVIDER: fake
+      ALLOW_FAKE_PAYMENTS: "true"
+      PAYMENT_RETURN_URL: http://localhost:3003/payments/return
+      PUBLIC_API_URL: http://localhost:3000
+      SMS_PROVIDER: console
+      ALLOW_CONSOLE_SMS: "true"
+      MAIL_HOST: localhost
+      MAIL_PORT: "1025"
+      MAIL_FROM: emergency@bhorsha.com
+      CORS_ORIGINS: http://localhost:3003
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: bhorsha/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # A secret made fresh for this run and never printed: no secret is stored in the repository.
+      - name: Make a throwaway JWT secret
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "JWT_ACCESS_SECRET=$secret" >> "$GITHUB_ENV"
+      - name: Apply the migrations
+        run: pnpm migration:run
+      - name: End-to-end tests
+        run: pnpm test:e2e
+
+  driver-app:
+    name: Driver app (types, lint, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: driver-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: driver-app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
