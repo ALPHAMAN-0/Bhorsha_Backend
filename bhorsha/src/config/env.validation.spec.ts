@@ -219,3 +219,26 @@ describe('validateEnv: secrets and the client address in production (S5)', () =>
     expect(() => validateEnv({ ...base, JWT_ACCESS_SECRET: 'dev', BCRYPT_ROUNDS: '4' })).not.toThrow();
   });
 });
+
+describe('validateEnv: live tracking (S9)', () => {
+  it('needs no Redis: it is optional and an empty value means memory', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+    expect(() => validateEnv({ ...base, REDIS_URL: '' })).not.toThrow();
+  });
+
+  it.each(['redis://localhost:6379', 'rediss://default:secret@eu1-example.upstash.io:6379'])('accepts REDIS_URL %s', (url) => {
+    expect(() => validateEnv({ ...base, REDIS_URL: url })).not.toThrow();
+  });
+
+  it.each(['localhost:6379', 'http://localhost:6379', 'not a url'])('refuses REDIS_URL %j', (url) => {
+    expect(() => validateEnv({ ...base, REDIS_URL: url })).toThrow('REDIS_URL must be a redis:// or rediss:// URL');
+  });
+
+  it('accepts a stale time from 5 to 600 seconds and refuses the rest', () => {
+    expect(() => validateEnv({ ...base, REALTIME_STALE_SECONDS: '5' })).not.toThrow();
+    expect(() => validateEnv({ ...base, REALTIME_STALE_SECONDS: '600' })).not.toThrow();
+    for (const value of ['4', '601', '15.5', 'soon']) {
+      expect(() => validateEnv({ ...base, REALTIME_STALE_SECONDS: value })).toThrow('REALTIME_STALE_SECONDS');
+    }
+  });
+});

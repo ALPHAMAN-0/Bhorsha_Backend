@@ -109,6 +109,11 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /audit-logs': 'Read the audit trail',
   'GET /audit-logs/:id': 'Read an audit entry',
   'GET /request-logs': 'Read the request log',
+
+  // realtime
+  'POST /realtime/ticket': 'Asked for a live-updates ticket',
+  'GET /ops/live': 'Opened the live map',
+  'GET /rides/:id/driver-location': 'Looked at the driver location',
 };
 
 const PREFIX = '/api/v1';

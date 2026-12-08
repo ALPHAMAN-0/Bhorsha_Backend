@@ -7,6 +7,7 @@ import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { showPublicRoutesAsPublic } from './common/decorators/public.decorator.js';
 import { corsOrigins } from './config/cors.js';
+import { RealtimeIoAdapter } from './modules/realtime/realtime-io.adapter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -19,6 +20,10 @@ async function bootstrap() {
     origin: corsOrigins(process.env.CORS_ORIGINS),
     exposedHeaders: ['X-Request-Id'],
   });
+  // Socket.IO (README §10): the same origins as the REST API; Redis fans events out across instances.
+  app.useWebSocketAdapter(
+    new RealtimeIoAdapter(app, corsOrigins(process.env.CORS_ORIGINS), process.env.REDIS_URL || undefined),
+  );
   // Behind proxies (Render), the client's address is in X-Forwarded-For. Express takes it from
   // there only for this many proxies: never more, or a client could write its own address.
   const proxies = Number(app.get(ConfigService).get<string>('TRUST_PROXY') || 0);

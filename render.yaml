@@ -53,3 +53,9 @@ services:
       # The request log saves client IPs, but Render's proxies sit in front of the API. Add
       # TRUST_PROXY in the dashboard once you know their number: bhorsha/doc/DEPLOY.md,
       # "Client IP addresses". Without it, every row shows a proxy's address.
+      # Live tracking (README §10). Optional: leave it empty and driver locations stay in the API's
+      # memory, which is right for one free instance. For several instances, or locations that
+      # survive a restart, paste the connection URL of a Redis, e.g. a free Upstash database
+      # (rediss://default:<password>@<host>:6379).
+      - key: REDIS_URL
+        sync: false

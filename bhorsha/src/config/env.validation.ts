@@ -159,6 +159,21 @@ export function validateEnv(config: Record<string, unknown>) {
     );
   }
 
+  // --- Live tracking (S9, README §10): Redis is optional, memory is used without it ---
+  const redisUrl = config.REDIS_URL;
+  if (set('REDIS_URL')) {
+    let redisProtocol: string | null = null;
+    try {
+      redisProtocol = typeof redisUrl === 'string' ? new URL(redisUrl).protocol : null;
+    } catch {
+      redisProtocol = null;
+    }
+    if (redisProtocol !== 'redis:' && redisProtocol !== 'rediss:') {
+      errors.push('REDIS_URL must be a redis:// or rediss:// URL (leave it empty to keep live locations in memory)');
+    }
+  }
+  wholeIn('REALTIME_STALE_SECONDS', 5, 600, 'a whole number of seconds');
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }
