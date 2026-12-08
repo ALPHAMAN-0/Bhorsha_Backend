@@ -67,6 +67,7 @@ describe('a suspended user is refused the actions that need good standing', () =
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     return { service, query, createQueryRunner };
   }
