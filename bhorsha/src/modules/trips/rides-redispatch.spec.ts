@@ -68,7 +68,7 @@ function setup(scene: Scene = {}) {
     dispatch as never,
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
-  return { service, dispatch, ran };
+  return { service, dispatch, ran, query, runner };
 }
 
 describe('RidesService.cancelRide by the driver: re-dispatch (S10, README §11)', () => {
@@ -83,6 +83,25 @@ describe('RidesService.cancelRide by the driver: re-dispatch (S10, README §11)'
     expect(dispatch.startRun).toHaveBeenCalledWith(expect.anything(), 8, { priority: true });
     expect(result.status).toBe('REQUESTED');
     expect(result.cancellation).toMatchObject({ fee_charged: false, reason: 'DRIVER_CANCELLED' });
+  });
+
+  it('expires the pending join requests and invites of the ride in the same transaction', async () => {
+    const { service, query, runner } = setup();
+    await service.cancelRide(driver, 8);
+
+    const call = query.mock.calls.find(([sql]) => String(sql).includes('UPDATE join_requests'))!;
+    expect(call[0]).toContain("SET status = 'EXPIRED'");
+    expect(call[0]).toContain("status = 'PENDING'");
+    expect(call[1]).toEqual([8]);
+    expect(query.mock.invocationCallOrder[query.mock.calls.indexOf(call)]).toBeLessThan(
+      runner.commitTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('leaves join requests alone when the ride is cancelled instead', async () => {
+    const { service, query } = setup({ dispatchOn: false });
+    await service.cancelRide(driver, 8);
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('UPDATE join_requests'))).toBe(false);
   });
 
   it('offers it at once, after the commit', async () => {

@@ -103,6 +103,13 @@ UPDATE rides
    SET status = 'REQUESTED', driver_id = NULL, vehicle_id = NULL, accepted_at = NULL,
        cancelled_by_driver_id = $2
  WHERE id = $1 AND status IN ('ACCEPTED', 'ARRIVED')`;
+/**
+ * Join requests and driver invites (both are join_requests) still waiting on the ride: the driver
+ * is gone, so nobody can answer them. EXPIRED is the status the table allows for it (PENDING > EXPIRED).
+ */
+const EXPIRE_PENDING_REQUESTS_SQL = `
+UPDATE join_requests SET status = 'EXPIRED'
+ WHERE ride_id = $1 AND status = 'PENDING'`;
 const RESET_SEATS_FOR_REDISPATCH_SQL = `
 UPDATE ride_passengers SET arrived_at = NULL, accepted_eta_seconds = NULL
  WHERE ride_id = $1 AND status = 'CONFIRMED'`;
@@ -336,6 +343,7 @@ export class RidesService {
           // priority, never offering the ride to this driver again (their ACCEPTED offer stays on record).
           await tx.rows(RESET_SEATS_FOR_REDISPATCH_SQL, [id]);
           await tx.rows(RESET_FOR_REDISPATCH_SQL, [id, user.id]);
+          await tx.rows(EXPIRE_PENDING_REQUESTS_SQL, [id]);
           await this.dispatch.startRun(tx, id, { priority: true });
           redispatched = true;
           closedSeats = [];
