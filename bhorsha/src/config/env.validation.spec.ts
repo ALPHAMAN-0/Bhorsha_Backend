@@ -274,3 +274,40 @@ describe('validateEnv: live tracking (S9)', () => {
     }
   });
 });
+
+describe('validateEnv: dispatch settings (S10)', () => {
+  it('are optional', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+  });
+
+  it('accepts the documented values', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        DISPATCH_ENABLED: 'false',
+        DISPATCH_OFFER_SECONDS: '12',
+        DISPATCH_SEQUENTIAL_OFFERS: '3',
+        DISPATCH_WAVE_SIZE: '3',
+        DISPATCH_RADIUS_KM: '3',
+        DISPATCH_WIDE_RADIUS_KM: '5',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['DISPATCH_ENABLED', 'yes', 'DISPATCH_ENABLED must be true or false'],
+    ['DISPATCH_OFFER_SECONDS', '1', 'DISPATCH_OFFER_SECONDS must be a whole number of seconds from 3 to 120'],
+    ['DISPATCH_OFFER_SECONDS', 'soon', 'DISPATCH_OFFER_SECONDS must be'],
+    ['DISPATCH_SEQUENTIAL_OFFERS', '0', 'DISPATCH_SEQUENTIAL_OFFERS must be a whole number from 1 to 10'],
+    ['DISPATCH_WAVE_SIZE', '11', 'DISPATCH_WAVE_SIZE must be a whole number from 1 to 10'],
+    ['DISPATCH_RADIUS_KM', '0', 'DISPATCH_RADIUS_KM must be'],
+  ])('refuses %s=%j', (key, value, message) => {
+    expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
+  });
+
+  it('refuses a wide radius smaller than the radius', () => {
+    expect(() => validateEnv({ ...base, DISPATCH_RADIUS_KM: '5', DISPATCH_WIDE_RADIUS_KM: '3' })).toThrow(
+      'DISPATCH_WIDE_RADIUS_KM must not be smaller than DISPATCH_RADIUS_KM',
+    );
+  });
+});
