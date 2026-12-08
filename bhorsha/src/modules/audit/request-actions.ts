@@ -41,6 +41,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /rides': 'Looked at all rides',
   'GET /rides/:id': 'Looked at the ride',
   'POST /rides/:id/cancel': 'Cancelled the ride',
+  'GET /rides/:id/cancel-fee': 'Checked what cancelling the ride would cost',
   'POST /rides/:id/payment': 'Started paying the fare by bKash',
   'GET /rides/open': 'Looked for ride requests',
   'POST /rides/:id/accept': 'Accepted the ride',

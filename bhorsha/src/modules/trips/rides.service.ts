@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -11,11 +12,18 @@ import { type AuthUser, isStaff } from '../../common/guards/auth-user.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { SEAT_CAPACITY, VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
+import { LedgerService } from '../ledger/ledger.service.js';
 import { PaymentPurpose } from '../ledger/entities/payment-intent.entity.js';
 import type { PaymentView } from '../ledger/payment-views.js';
 import { PaymentsService } from '../ledger/payments.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
+import { CancellationFeeService } from './cancellation-fee.service.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
+import {
+  type CancellationView,
+  driverCancelledView,
+  toCancellationView,
+} from './dto/cancellation-view.dto.js';
 import { RideStatus } from './entities/ride.entity.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import {
@@ -72,6 +80,16 @@ UPDATE rides SET status = 'CANCELLED', cancel_reason = $2, cancelled_at = now()
  WHERE id = $1 AND status NOT IN ('COMPLETED', 'CANCELLED')
 RETURNING id`;
 
+/** What a cancelled seat paid (S13): the fee, the part taken from its bKash payment, or why none. */
+const RECORD_CANCEL_FEE_SQL = `
+UPDATE ride_passengers
+   SET cancel_fee_paisa = $2, cancel_fee_from_held_paisa = $3, cancel_fee_waived_reason = $4,
+       cancel_fee_driver_id = $5
+ WHERE id = $1`;
+
+/** The driver who cancelled after accepting: a metric, not a strike (README §11). */
+const RECORD_DRIVER_CANCEL_SQL = `UPDATE rides SET cancelled_by_driver_id = $2 WHERE id = $1`;
+
 /** Ends a shared ride whose last waiting seat closed after someone was already dropped off. */
 const COMPLETE_RIDE_SQL = `
 UPDATE rides SET status = 'COMPLETED', completed_at = now() WHERE id = $1`;
@@ -120,7 +138,11 @@ export class RidesService {
     private readonly dataSource: DataSource,
     private readonly payments: PaymentsService,
     private readonly seatRefunds: SeatRefundService,
+    private readonly ledger: LedgerService,
+    private readonly cancellationFees: CancellationFeeService,
   ) {}
+
+  private readonly logger = new Logger(RidesService.name);
 
   async getQuote(
     vehicleType: VehicleType = VehicleType.CAR,
@@ -242,8 +264,9 @@ export class RidesService {
    * the seat is freed for others; when no live seat is left, the ride is cancelled
    * (or completed, if someone was already dropped off).
    */
-  async cancelRide(user: AuthUser, id: number): Promise<RideView> {
+  async cancelRide(user: AuthUser, id: number): Promise<RideView & { cancellation: CancellationView }> {
     let closedSeats: number[] = [];
+    let cancellation!: CancellationView;
     const view = await inTransaction(this.dataSource, async (tx) => {
       const ride = await tx.one<RideRow>('SELECT * FROM rides WHERE id = $1 FOR UPDATE', [id]);
       if (!ride) {
@@ -280,14 +303,76 @@ export class RidesService {
           await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
         }
         closedSeats = cancelled.map((seat) => seat.id);
+        // The rider pays nothing when the driver cancels; it is counted as the driver's metric.
+        // TODO(S10): re-dispatch the ride with priority (README §11); until then it ends cancelled.
+        await tx.rows(RECORD_DRIVER_CANCEL_SQL, [id, user.id]);
+        this.logger.log(`Driver ${user.id} cancelled ride ${id} after accepting`);
+        cancellation = driverCancelledView();
       } else {
-        closedSeats = [await this.cancelOwnSeat(tx, ride, passengers, user.id)];
+        const seat = await this.cancelOwnSeat(tx, ride, passengers, user.id);
+        closedSeats = [seat.id];
+        cancellation = await this.chargeCancellationFee(tx, ride, seat);
       }
       return this.loadRide(tx, id, user);
     });
     // After the commit: give back what the cancelled seats paid by bKash (FR-PA-4).
     this.seatRefunds.refundSoon(closedSeats, 'CANCELLED');
-    return view;
+    return { ...view, cancellation };
+  }
+
+  /**
+   * What cancelling this seat would cost right now (the rider app warns before cancelling). It
+   * answers as POST /rides/:id/cancel would at this moment, and changes nothing.
+   */
+  async cancelFeeQuote(user: AuthUser, id: number): Promise<CancellationView> {
+    const [ride]: RideRow[] = await this.dataSource.query('SELECT * FROM rides WHERE id = $1', [id]);
+    if (!ride) {
+      throw new NotFoundException(`Ride ${id} not found`);
+    }
+    const passengers: PassengerRow[] = await this.dataSource.query(
+      'SELECT * FROM ride_passengers WHERE ride_id = $1 ORDER BY id',
+      [id],
+    );
+    const seat = passengers.find((p) => p.rider_id === user.id && LIVE_SEAT_STATUSES.includes(p.status));
+    if (!seat && !passengers.some((p) => p.rider_id === user.id)) {
+      throw new ForbiddenException('You are not on this ride');
+    }
+    if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
+      throw new ConflictException(`This ride is already ${ride.status.toLowerCase()}`);
+    }
+    if (!seat) {
+      throw new ConflictException('Your seat on this ride is already closed');
+    }
+    if (seat.status === 'PICKED_UP') {
+      throw new ConflictException('You are already on board: the driver ends your trip at drop-off');
+    }
+    return toCancellationView(await this.cancellationFees.assess(ride, seat));
+  }
+
+  /**
+   * The fee for a seat just cancelled, posted in the cancel's own transaction (so the cancel and
+   * the fee stand or fall together), and the seat's record of what it paid or why not.
+   */
+  private async chargeCancellationFee(tx: Tx, ride: RideRow, seat: PassengerRow): Promise<CancellationView> {
+    const decision = await this.cancellationFees.assess(ride, seat);
+    let fromHeldPaisa = 0;
+    if (decision.feePaisa > 0) {
+      const posted = await this.ledger.postCancellationFee(tx, {
+        passengerId: seat.id,
+        riderId: seat.rider_id,
+        driverId: ride.driver_id!, // a fee needs an accepted ride, which has its driver
+        feePaisa: decision.feePaisa,
+      });
+      fromHeldPaisa = posted.fromHeldPaisa;
+    }
+    await tx.rows(RECORD_CANCEL_FEE_SQL, [
+      seat.id,
+      decision.feePaisa,
+      fromHeldPaisa,
+      decision.waivedReason,
+      decision.feePaisa > 0 ? ride.driver_id : null,
+    ]);
+    return toCancellationView(decision, fromHeldPaisa);
   }
 
   /**
@@ -322,13 +407,13 @@ export class RidesService {
     });
   }
 
-  /** Cancels the rider's own seat; returns its id. */
+  /** Cancels the rider's own seat; returns the seat as it was before. */
   private async cancelOwnSeat(
     tx: Tx,
     ride: RideRow,
     passengers: PassengerRow[],
     riderId: number,
-  ): Promise<number> {
+  ): Promise<PassengerRow> {
     const mine = passengers.find(
       (p) => p.rider_id === riderId && LIVE_SEAT_STATUSES.includes(p.status),
     );
@@ -351,7 +436,7 @@ export class RidesService {
           mine.seats,
         ]);
       }
-      return mine.id;
+      return mine;
     }
     const someoneDropped = passengers.some((p) => p.status === 'DROPPED');
     if (someoneDropped && ride.status === 'IN_PROGRESS') {
@@ -359,7 +444,7 @@ export class RidesService {
     } else {
       await tx.rows(CANCEL_RIDE_SQL, [ride.id, 'RIDER_CANCELLED']);
     }
-    return mine.id;
+    return mine;
   }
 
   // ------------------------------------------------- seat transaction steps
