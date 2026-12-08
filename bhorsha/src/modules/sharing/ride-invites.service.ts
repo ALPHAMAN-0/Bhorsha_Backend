@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { paisaToTk } from '../../common/money.js';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { PricingService, type TripPrice } from '../pricing/pricing.service.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { CreateInviteDto } from './dto/create-invite.dto.js';
@@ -120,6 +121,12 @@ export class RideInvitesService {
     await this.driversService.findMe(userId);
 
     return this.dataSource.transaction(async (manager) => {
+      // The inviting driver must be in good standing now: read their locked row, not the token.
+      const [driver]: { suspended_until: Date | null }[] = await manager.query(
+        'SELECT suspended_until FROM users WHERE id = $1 FOR SHARE',
+        [userId],
+      );
+      assertNotSuspended({ suspendedUntil: driver?.suspended_until });
       const ride = await this.lockOwnSharedRide(manager, rideId, userId);
       const rider = await this.findWaitingRider(
         manager,
@@ -133,6 +140,7 @@ export class RideInvitesService {
         ride.vehicleType as VehicleType,
         rider.distanceM,
         true,
+        { pickup: { lat: Number(rider.pickupLat), lng: Number(rider.pickupLng) } },
       );
       const { quotedFarePaisa, ceilingPaisa, ...row } = await this.insertInvite(
         manager,

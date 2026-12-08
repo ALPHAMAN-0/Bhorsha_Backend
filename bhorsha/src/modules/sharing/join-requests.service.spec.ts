@@ -44,6 +44,7 @@ function setup(rideStatus: string | null) {
     { query } as unknown as DataSource,
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     { assertOffered: vi.fn() } as never,
+    { rideChanged: vi.fn() } as never,
   );
   return { service, findLiveSeat };
 }
