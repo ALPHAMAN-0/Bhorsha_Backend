@@ -8,6 +8,7 @@ import {
 import { DataSource } from 'typeorm';
 import type { Page } from '../../common/dto/page.js';
 import { type AuthUser, isStaff } from '../../common/guards/auth-user.js';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { SEAT_CAPACITY, VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
@@ -142,6 +143,7 @@ export class RidesService {
     if (user.role !== Role.RIDER) {
       throw new ForbiddenException('Only riders can book a ride');
     }
+    assertNotSuspended(user);
     const vehicleType = dto.vehicle_type ?? VehicleType.CAR;
     const isShared = dto.is_shared ?? false;
     const pickup = { lat: dto.origin_lat, lng: dto.origin_lng };

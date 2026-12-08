@@ -12,6 +12,7 @@ import {
   QueryRunner,
 } from 'typeorm';
 import { paisaToTk, tkToPaisa } from '../../common/money.js';
+import { assertNotSuspended, suspendedUntilOf } from '../../common/suspension.js';
 import { runInTransaction, Tx } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
@@ -326,6 +327,9 @@ export class DriverRidesService {
     if (profile.lastLat === null || profile.lastLng === null) {
       throw new ConflictException('Send your location first');
     }
+    if (suspendedUntilOf(profile.user)) {
+      return [];
+    }
 
     const types = await this.vehiclesService.typesOf(userId);
     if (types.length === 0) {
@@ -353,6 +357,7 @@ export class DriverRidesService {
     if (profile.status !== DriverAvailability.ONLINE) {
       throw new ForbiddenException('Go online to accept rides');
     }
+    assertNotSuspended(profile.user);
 
     return runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRide(runner, rideId);

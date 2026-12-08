@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, QueryResult, QueryRunner } from 'typeorm';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { runInTransaction } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { ACTIVE_RIDE_STATUSES } from '../trips/trip-views.js';
@@ -20,10 +21,11 @@ const OFFER_COLUMNS = `
   expires_at AS "expiresAt", created_at AS "createdAt"`;
 
 const LOCK_DRIVER_SQL = `
-SELECT status
-  FROM driver_profiles
- WHERE user_id = $1
-   FOR NO KEY UPDATE`;
+SELECT d.status, u.suspended_until AS "suspendedUntil"
+  FROM driver_profiles d
+  JOIN users u ON u.id = d.user_id
+ WHERE d.user_id = $1
+   FOR NO KEY UPDATE OF d`;
 
 const FIND_VEHICLE_SQL = `
 SELECT id, driver_id AS "driverId", type, seats
@@ -176,7 +178,7 @@ export class RouteOffersService {
     runner: QueryRunner,
     userId: number,
   ): Promise<void> {
-    const rows: { status: string }[] = await runner.query(LOCK_DRIVER_SQL, [
+    const rows: { status: string; suspendedUntil?: Date | null }[] = await runner.query(LOCK_DRIVER_SQL, [
       userId,
     ]);
     if (rows.length === 0) {
@@ -185,6 +187,7 @@ export class RouteOffersService {
     if (rows[0].status !== 'ONLINE') {
       throw new ForbiddenException('Go online to offer a route');
     }
+    assertNotSuspended(rows[0]);
   }
 
   private async findOwnVehicle(

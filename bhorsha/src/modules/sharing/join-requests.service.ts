@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
@@ -129,6 +130,7 @@ export class JoinRequestsService {
     if (user.role !== Role.RIDER) {
       throw new ForbiddenException('Only riders can ask to join a ride');
     }
+    assertNotSuspended(user);
     if ((dto.ride_id === undefined) === (dto.route_offer_id === undefined)) {
       throw new BadRequestException('Send exactly one of ride_id or route_offer_id');
     }
