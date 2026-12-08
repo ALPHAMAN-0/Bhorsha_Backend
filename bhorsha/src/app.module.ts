@@ -10,6 +10,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor.js';
 import { LoggerMiddleware } from './common/middleware/logger.middleware.js';
 import { validateEnv } from './config/env.validation.js';
 import { AuditModule } from './modules/audit/audit.module.js';
+import { FloodModule } from './modules/flood/flood.module.js';
 import { FleetModule } from './modules/fleet/fleet.module.js';
 import { IdentityModule } from './modules/identity/identity.module.js';
 import { LedgerModule } from './modules/ledger/ledger.module.js';
@@ -53,6 +54,7 @@ import { TrustModule } from './modules/trust/trust.module.js';
     FleetModule,
     IdentityModule,
     PricingModule,
+    FloodModule,
     TripsModule,
     SharingModule,
     SafetyModule,

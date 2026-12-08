@@ -17,6 +17,7 @@ import { LedgerService } from '../ledger/ledger.service.js';
 import { PaymentPurpose } from '../ledger/entities/payment-intent.entity.js';
 import type { PaymentView } from '../ledger/payment-views.js';
 import { PaymentsService } from '../ledger/payments.service.js';
+import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { CancellationFeeService } from './cancellation-fee.service.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
@@ -143,6 +144,7 @@ export class RidesService {
     private readonly ledger: LedgerService,
     private readonly cancellationFees: CancellationFeeService,
     private readonly realtime: RealtimeService,
+    private readonly floodCheck: FloodRouteCheck,
   ) {}
 
   private readonly logger = new Logger(RidesService.name);
@@ -152,8 +154,17 @@ export class RidesService {
     distanceKm: number = 5.0,
     isShared: boolean = false,
     pickup?: { lat: number; lng: number },
+    drop?: { lat: number; lng: number },
   ) {
-    return this.pricingService.calculateQuote(vehicleType, distanceKm, isShared, { pickup });
+    const quote = await this.pricingService.calculateQuote(vehicleType, distanceKm, isShared, { pickup });
+    // Flood check (S12): only when both ends are known; otherwise every vehicle type is offered.
+    const route = pickup && drop ? await this.floodCheck.availability(pickup, drop) : undefined;
+    return {
+      ...quote,
+      route_checked: route !== undefined,
+      vehicle_types_offered: route?.offered ?? Object.values(VehicleType),
+      blocked: route?.blocked ?? {},
+    };
   }
 
   // ---------------------------------------------------------------- rides
@@ -178,6 +189,7 @@ export class RidesService {
       throw new BadRequestException('Pickup and drop-off are the same place');
     }
 
+    await this.floodCheck.assertOffered(vehicleType, pickup, drop); // 422 on deep water or a zone ban (S12)
     const price = await this.pricingService.priceTrip(vehicleType, distanceM, isShared, { pickup });
     const seats = 1;
     const seatsTotal = SEAT_CAPACITY[vehicleType];

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { FloodModule } from '../flood/flood.module.js';
 import { FleetModule } from '../fleet/fleet.module.js';
 import { PricingModule } from '../pricing/pricing.module.js';
 import { TripsModule } from '../trips/trips.module.js';
@@ -21,6 +22,7 @@ import { RouteOffersService } from './route-offers.service.js';
     TypeOrmModule.forFeature([JoinRequest]),
     FleetModule, // only an online driver offers a route or invites a rider
     PricingModule, // the shared fare quoted on a join request or an invite
+    FloodModule, // a join request is refused when its vehicle type is banned on the route (S12)
     TripsModule, // the seat transaction writes rides and ride_passengers through RidesService
   ],
   controllers: [RouteOffersController, RideInvitesController, JoinRequestsController],

@@ -43,6 +43,7 @@ function setup(rideStatus: string | null) {
     {} as PricingService,
     { query } as unknown as DataSource,
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
+    { assertOffered: vi.fn() } as never,
   );
   return { service, findLiveSeat };
 }

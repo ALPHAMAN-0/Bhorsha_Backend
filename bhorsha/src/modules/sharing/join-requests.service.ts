@@ -12,6 +12,7 @@ import { assertNotSuspended } from '../../common/suspension.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
+import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from '../trips/rides.service.js';
 import {
@@ -87,6 +88,7 @@ export class JoinRequestsService {
     private readonly pricingService: PricingService,
     private readonly dataSource: DataSource,
     config: ConfigService,
+    private readonly floodCheck: FloodRouteCheck,
   ) {
     const ttl = Number(config.get('RIDER_REQUEST_TTL_SECONDS', DEFAULT_REQUEST_TTL_SECONDS));
     this.requestTtlSeconds = Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_REQUEST_TTL_SECONDS;
@@ -166,6 +168,7 @@ export class JoinRequestsService {
       throw new ConflictException(`You already asked to join this (request ${open.id})`);
     }
 
+    await this.floodCheck.assertOffered(target.vehicleType as VehicleType, pickup, drop); // S12
     const price = await this.pricingService.priceTrip(
       target.vehicleType as VehicleType,
       distanceM,

@@ -106,6 +106,7 @@ function setup(scene: Scene = {}) {
     { postCancellationFee } as unknown as LedgerService,
     new CancellationFeeService(policy, { findMe: vi.fn().mockResolvedValue(driverAt) } as unknown as DriversService),
     { rideChanged: vi.fn() } as never,
+    { assertOffered: vi.fn(), availability: vi.fn() } as never,
   );
   const ranWith = (part: string) =>
     query.mock.calls.find(([sql]) => sql.includes(part))?.[1] as unknown[] | undefined;

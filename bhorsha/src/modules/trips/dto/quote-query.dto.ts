@@ -46,4 +46,22 @@ export class QuoteQueryDto {
   @Type(() => Number)
   @IsLongitude()
   origin_lng?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    example: 23.7782,
+    description:
+      'Drop-off latitude. With the pickup, the flood check runs and the quote says which vehicle types are offered. ' +
+      'Send both dest_lat and dest_lng, or neither',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLatitude()
+  dest_lat?: number;
+
+  @ApiPropertyOptional({ type: Number, example: 90.4182, description: 'Drop-off longitude (see dest_lat)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  dest_lng?: number;
 }

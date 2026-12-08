@@ -39,14 +39,23 @@ export class RidesController {
     description:
       'Fare = base + per km + per minute (predicted trip time with traffic), times surge (1.0 to 1.5, labelled), ' +
       'never above the legal ceiling; a shared ride is the solo fare less the share discount. ' +
-      'Send origin_lat and origin_lng so surge is measured around your pickup.' })
+      'Send origin_lat and origin_lng so surge is measured around your pickup. Add dest_lat and dest_lng and the ' +
+      'flood check runs on the route: vehicleTypesOffered lists the vehicle types you can book, and blocked gives the ' +
+      'reason for each one that is not (deep water on the route, or a zone rule such as a holiday motorcycle ban).' })
   getQuote(@Query() query: QuoteQueryDto) {
     if ((query.origin_lat === undefined) !== (query.origin_lng === undefined)) {
       throw new BadRequestException('Send both origin_lat and origin_lng, or neither');
     }
     const pickup =
       query.origin_lat === undefined ? undefined : { lat: query.origin_lat, lng: query.origin_lng! };
-    return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared, pickup);
+    if ((query.dest_lat === undefined) !== (query.dest_lng === undefined)) {
+      throw new BadRequestException('Send both dest_lat and dest_lng, or neither');
+    }
+    if (query.dest_lat !== undefined && pickup === undefined) {
+      throw new BadRequestException('Send origin_lat and origin_lng with the drop-off, so the route can be checked');
+    }
+    const drop = query.dest_lat === undefined ? undefined : { lat: query.dest_lat, lng: query.dest_lng! };
+    return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared, pickup, drop);
   }
 
   @Idempotent()

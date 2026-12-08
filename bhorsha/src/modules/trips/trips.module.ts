@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { FloodModule } from '../flood/flood.module.js';
 import { FleetModule } from '../fleet/fleet.module.js';
 import { LedgerModule } from '../ledger/ledger.module.js';
 import { NotifyModule } from '../notify/notify.module.js';
@@ -28,6 +29,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
     TypeOrmModule.forFeature([Ride, RidePassenger, Rating]),
     FleetModule, // the driver's profile and vehicle types
     PricingModule, // fares for quotes and bookings
+    FloodModule, // the flood corridor check (S12)
     NotifyModule, // the receipt email
     LedgerModule, // each fare is settled in the drop-off's transaction
   ],

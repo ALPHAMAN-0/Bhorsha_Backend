@@ -46,6 +46,7 @@ function setup() {
     {} as never,
     {} as never,
     { rideChanged: vi.fn() } as never,
+    { assertOffered: vi.fn(), availability: vi.fn() } as never,
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();
