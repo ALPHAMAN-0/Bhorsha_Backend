@@ -94,10 +94,18 @@ export function validateEnv(config: Record<string, unknown>) {
   if (production && provider === 'fake' && !(set('PUBLIC_API_URL') && String(config.PUBLIC_API_URL).startsWith('https://'))) {
     errors.push('PUBLIC_API_URL must be set to an https URL in production when PAYMENT_PROVIDER=fake');
   }
+  const wholeIn = (key: string, min: number, max: number, what: string) => {
+    const value = config[key];
+    if (set(key) && !(typeof value === 'string' && /^\d{1,6}$/.test(value) && Number(value) >= min && Number(value) <= max)) {
+      errors.push(`${key} must be ${what} from ${min} to ${max}`);
+    }
+  };
   const expire = config.PAYMENT_EXPIRE_MINUTES;
   if (set('PAYMENT_EXPIRE_MINUTES') && !(typeof expire === 'string' && /^\d{1,3}$/.test(expire) && Number(expire) >= 5 && Number(expire) <= 120)) {
     errors.push('PAYMENT_EXPIRE_MINUTES must be a whole number of minutes from 5 to 120');
   }
+  wholeIn('RECONCILE_CATCHUP_DAYS', 1, 60, 'a whole number of days');
+  wholeIn('REFUND_STUCK_AFTER_HOURS', 1, 720, 'a whole number of hours');
   if (provider === 'bkash') {
     for (const key of ['BKASH_APP_KEY', 'BKASH_APP_SECRET', 'BKASH_USERNAME', 'BKASH_PASSWORD']) {
       if (!set(key)) {
@@ -133,12 +141,6 @@ export function validateEnv(config: Record<string, unknown>) {
   }
 
   // --- Logins and phone codes (S5, README §18) ---
-  const wholeIn = (key: string, min: number, max: number, what: string) => {
-    const value = config[key];
-    if (set(key) && !(typeof value === 'string' && /^\d{1,6}$/.test(value) && Number(value) >= min && Number(value) <= max)) {
-      errors.push(`${key} must be ${what} from ${min} to ${max}`);
-    }
-  };
   wholeIn('JWT_REFRESH_TTL_DAYS', 1, 365, 'a whole number of days');
   wholeIn('LOGIN_FAILURES_PER_PHONE', 3, 20, 'a whole number');
   wholeIn('LOGIN_FAILURES_PER_IP', 5, 100_000, 'a whole number');

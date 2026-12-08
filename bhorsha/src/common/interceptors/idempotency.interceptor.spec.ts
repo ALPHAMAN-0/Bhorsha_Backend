@@ -14,6 +14,7 @@ import {
   type IdempotencyService,
   requestHash,
 } from '../idempotency/idempotency.service.js';
+import { PaymentsController } from '../../modules/ledger/payments.controller.js';
 import { IdempotencyInterceptor } from './idempotency.interceptor.js';
 
 class DemoController {
@@ -137,6 +138,19 @@ describe('IdempotencyInterceptor', () => {
     ).rejects.toBeInstanceOf(ConflictException);
     expect(service.release).toHaveBeenCalledTimes(1);
     expect(rows.size).toBe(0);
+  });
+});
+
+describe('money-moving payment routes need an Idempotency-Key', () => {
+  it.each(['refund', 'resolveRefund'] as const)('POST %s without the header is 400 and runs nothing', async (name) => {
+    const { service } = fakeKeys();
+    const interceptor = new IdempotencyInterceptor(new Reflector(), service as unknown as IdempotencyService);
+    const next = handler({ id: 1 });
+    await expect(
+      interceptor.intercept(context(PaymentsController.prototype[name] as unknown as () => void, {}).ctx, next),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(next.handle).not.toHaveBeenCalled();
+    expect(service.claim).not.toHaveBeenCalled();
   });
 });
 

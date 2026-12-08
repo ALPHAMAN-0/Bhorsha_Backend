@@ -131,6 +131,10 @@ describe('validateEnv: payments', () => {
     ['PUBLIC_API_URL', 'localhost:3000', 'PUBLIC_API_URL must be an http(s) URL'],
     ['PAYMENT_EXPIRE_MINUTES', '2', 'PAYMENT_EXPIRE_MINUTES must be a whole number'],
     ['PAYMENT_EXPIRE_MINUTES', '30.5', 'PAYMENT_EXPIRE_MINUTES must be a whole number'],
+    ['RECONCILE_CATCHUP_DAYS', '0', 'RECONCILE_CATCHUP_DAYS must be a whole number of days from 1 to 60'],
+    ['RECONCILE_CATCHUP_DAYS', '61', 'RECONCILE_CATCHUP_DAYS must be a whole number of days from 1 to 60'],
+    ['REFUND_STUCK_AFTER_HOURS', '0', 'REFUND_STUCK_AFTER_HOURS must be a whole number of hours from 1 to 720'],
+    ['REFUND_STUCK_AFTER_HOURS', 'two days', 'REFUND_STUCK_AFTER_HOURS must be a whole number of hours from 1 to 720'],
   ])('refuses %s=%j', (key, value, message) => {
     expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
   });

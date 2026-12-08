@@ -6,6 +6,7 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { IntervalJob } from '../../common/jobs/interval-job.js';
 import { paisaToTk } from '../../common/money.js';
@@ -18,6 +19,10 @@ const DAY_MS = 24 * HOUR_MS;
 const DHAKA_OFFSET_MS = 6 * HOUR_MS;
 /** The nightly check runs from 02:00 Dhaka time, for the day before. */
 const RUN_AT_DHAKA_HOUR = 2;
+/** How many days back the nightly check catches up when the API slept through some (RECONCILE_CATCHUP_DAYS). */
+export const DEFAULT_CATCHUP_DAYS = 14;
+/** A refund still PENDING after this long is an ops ticket: the sweep retries for 2 days (REFUND_STUCK_AFTER_HOURS). */
+export const DEFAULT_REFUND_STUCK_HOURS = 48;
 
 export type MismatchType =
   | 'PAID_HERE_NOT_AT_PROVIDER'
@@ -83,25 +88,68 @@ export function toReconciliationView(row: RunRow) {
  * The job looks every hour: from 02:00 Dhaka time it checks the day before, once (a run that
  * failed is tried again the next hour), so a day is not skipped when the API was down at 02:00.
  * One run per day: the row's unique date decides between two API instances.
+ *
+ * On a host that sleeps (Render's free plan) whole days can pass with no job running, so the
+ * nightly check also takes every earlier day that has no DONE run, oldest first, up to
+ * RECONCILE_CATCHUP_DAYS back (14 by default). It stops at the first run that fails, so the next
+ * hour tries that day again before any later one.
  */
 @Injectable()
 export class PaymentReconciliationService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('PaymentReconciliation');
   private readonly job = new IntervalJob('PaymentReconciliation', HOUR_MS, () => this.nightly());
 
+  private readonly catchUpDays: number;
+  private readonly refundStuckMs: number;
+
   constructor(
     private readonly dataSource: DataSource,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.catchUpDays = Number(config.get('RECONCILE_CATCHUP_DAYS', DEFAULT_CATCHUP_DAYS));
+    this.refundStuckMs = Number(config.get('REFUND_STUCK_AFTER_HOURS', DEFAULT_REFUND_STUCK_HOURS)) * HOUR_MS;
+  }
 
   onApplicationBootstrap(): void {
     this.job.start(5 * 60_000);
   }
 
-  /** Checks yesterday (Dhaka) once it is past 02:00, unless that is done. */
+  /**
+   * Checks the Dhaka days without a DONE run, from the oldest within the catch-up window up to
+   * yesterday, once it is past 02:00. Returns the runs this call made (none when all is done).
+   */
   async nightly() {
     const now = Date.now();
-    return dhakaHour(now) < RUN_AT_DHAKA_HOUR ? null : this.run(dhakaDate(now - DAY_MS), false);
+    if (dhakaHour(now) < RUN_AT_DHAKA_HOUR) {
+      return null;
+    }
+    const yesterday = dhakaDate(now - DAY_MS);
+    const first = dhakaDate(now - this.catchUpDays * DAY_MS);
+    const done: { day: string }[] = await this.dataSource.query(
+      `SELECT to_char(run_date, 'YYYY-MM-DD') AS day FROM payment_reconciliations
+        WHERE status = 'DONE' AND run_date >= $1::date AND run_date <= $2::date`,
+      [first, yesterday],
+    );
+    const isDone = new Set(done.map((row) => row.day));
+    const runs: NonNullable<Awaited<ReturnType<PaymentReconciliationService['run']>>>[] = [];
+    for (let at = Date.parse(`${first}T00:00:00Z`); ; at += DAY_MS) {
+      const day = new Date(at).toISOString().slice(0, 10);
+      if (day > yesterday) {
+        break;
+      }
+      if (isDone.has(day)) {
+        continue;
+      }
+      const result = await this.run(day, false);
+      if (result) {
+        runs.push(result);
+        if (result.status === 'FAILED') {
+          break;
+        }
+      }
+    }
+    return runs;
   }
 
   onModuleDestroy(): void {
@@ -219,12 +267,12 @@ export class PaymentReconciliationService implements OnApplicationBootstrap, OnM
           detail: `Refund of Tk ${paisaToTk(refund.amount_paisa)} paid, but not recorded as paid in the ledger`,
         });
       }
-      if (refund.status === 'PENDING' && Date.now() - new Date(refund.created_at).getTime() > 60 * 60_000) {
+      if (refund.status === 'PENDING' && Date.now() - new Date(refund.created_at).getTime() > this.refundStuckMs) {
         mismatches.push({
           type: 'STUCK_REFUND',
           paymentId: refund.payment_intent_id,
           refundId: refund.id,
-          detail: 'Refund still waiting for the provider after an hour',
+          detail: `Refund still waiting for the provider after ${Math.round(this.refundStuckMs / HOUR_MS)} hours`,
         });
       }
     }
