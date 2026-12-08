@@ -157,6 +157,17 @@ describe('FareRulesService', () => {
       expect(manager.save).not.toHaveBeenCalled();
     });
 
+    it('takes the change time from the clock, never earlier than the version it closes', async () => {
+      const { service, manager, runner } = setup();
+      manager.findOne.mockResolvedValue(carRule());
+
+      await service.update(admin, 2, { baseTk: 85 });
+
+      const [sql, params] = runner.query.mock.calls[0];
+      expect(sql).toContain('GREATEST(clock_timestamp(), $1::timestamptz)');
+      expect(params).toEqual([carRule().effectiveFrom]);
+    });
+
     it('closes the current row and inserts the new version in one transaction', async () => {
       const { service, manager, runner } = setup();
       manager.findOne.mockResolvedValue(carRule());
