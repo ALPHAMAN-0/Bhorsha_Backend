@@ -62,7 +62,7 @@ export class EarningsController {
       'more than duesLimitTk you cannot go online until you settle. rideEarnings (for the from/to period, ' +
       'default everything): cancellationFeesEarnedTk, the fees riders paid you for late cancels; ' +
       'cashFaresCollectedTk, the cash part of fares you took, cashCommissionTk the commission on it and ' +
-      'netCashEarningsTk what you keep. Counted from your rides, not the ledger: cash you hold is not ' +
+      'netCashEarningsTk what you keep, jamProtectionTk the jam protection the platform paid you in the period (also in earningsTk). Counted from your rides, not the ledger: cash you hold is not ' +
       'posted. Entries are newest first; send the last id as cursor for the next page.',
   })
   async earnings(

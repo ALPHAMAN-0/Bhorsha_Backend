@@ -13,6 +13,7 @@ function setup() {
     cashFaresPaisa: 50_000,
     cashRideCount: 4,
     cashCommissionPaisa: 7500,
+    jamProtectionPaisa: 800,
   });
   const ledger = {
     driverPosition: vi.fn().mockResolvedValue(position),
@@ -36,6 +37,7 @@ describe('GET /drivers/me/earnings: ride earnings (S13)', () => {
       cashFaresCollectedTk: 500,
       cashRideCount: 4,
       cashCommissionTk: 75,
+      jamProtectionTk: 8,
       netCashEarningsTk: 425,
     });
     expect(data).toMatchObject({ duesTk: 15, earningsTk: 30, entries: [] });
@@ -57,7 +59,7 @@ describe('GET /drivers/me/earnings: ride earnings (S13)', () => {
 describe('toRideEarningsView', () => {
   it('shows zeros for a driver with no rides', () => {
     const view = toRideEarningsView(
-      { cancellationFeesPaisa: 0, cancellationFeeCount: 0, cashFaresPaisa: 0, cashRideCount: 0, cashCommissionPaisa: 0 },
+      { cancellationFeesPaisa: 0, cancellationFeeCount: 0, cashFaresPaisa: 0, cashRideCount: 0, cashCommissionPaisa: 0, jamProtectionPaisa: 0 },
       { from: null, to: null },
     );
 
