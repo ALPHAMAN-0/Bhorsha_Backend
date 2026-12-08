@@ -88,9 +88,9 @@ Two kinds of test exist. Unit tests use Vitest and need no database. End-to-end 
 | Area | Files |
 |---|---|
 | Unit tests (Vitest, no database) | `bhorsha/src/modules/identity/auth.service.spec.ts`, `bhorsha/src/modules/identity/users.service.spec.ts`, `bhorsha/src/modules/identity/driver-verification.service.spec.ts`, `bhorsha/src/modules/pricing/pricing.service.spec.ts`, `bhorsha/src/modules/pricing/fare-rules.service.spec.ts`, `bhorsha/src/common/guards/jwt-auth.guard.spec.ts`, `bhorsha/src/common/guards/roles.guard.spec.ts`, `bhorsha/src/common/filters/all-exceptions.filter.spec.ts` |
-| End-to-end (needs the database) | `bhorsha/test/all-endpoints.e2e-spec.ts`, `bhorsha/test/seat-concurrency-50.e2e-spec.ts`, `bhorsha/test/rider-lifecycle.e2e-spec.ts`, `bhorsha/test/app.e2e-spec.ts` |
+| End-to-end (needs the database) | `bhorsha/test/all-endpoints.e2e-spec.ts`, `bhorsha/test/seat-concurrency-50.e2e-spec.ts`, `bhorsha/test/app.e2e-spec.ts` |
 | Placeholders (no real checks yet) | `bhorsha/test/payments.e2e-spec.ts`, `bhorsha/test/payment-concurrency-50.e2e-spec.ts`, `bhorsha/src/modules/ledger/payments.service.spec.ts`, `bhorsha/src/modules/ledger/ledger.service.spec.ts` |
 
-`bhorsha/test/rider-lifecycle.e2e-spec.ts` is out of date. `bhorsha/README.md` says that its tests fail (see [R18](11-risks-and-technical-debt.md)). This review did not run any test. The results above are read from the test files, not from a test run.
+`bhorsha/test/rider-lifecycle.e2e-spec.ts` was out of date and has been removed (S2); the risk is closed ([R18](11-risks-and-technical-debt.md)). This review did not run any test. The results above are read from the test files, not from a test run.
 
 **Evidence:** `bhorsha/src/modules/identity/`, `bhorsha/src/common/`, `bhorsha/src/modules/trust/`, `bhorsha/src/modules/audit/`, `bhorsha/src/config/env.validation.ts`, `bhorsha/src/app.module.ts`, `bhorsha/test/`
