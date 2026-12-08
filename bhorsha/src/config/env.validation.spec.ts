@@ -2,7 +2,10 @@ import { validateEnv } from './env.validation.js';
 
 const base = { DB_HOST: 'localhost', DB_USER: 'bhorsha', DB_NAME: 'bhorsha' };
 /** What every production configuration needs besides payments and SMS. */
-const productionBasics = { NODE_ENV: 'production', JWT_ACCESS_SECRET: 'p'.repeat(40), TRUST_PROXY: '1' };
+const productionBasics = {
+  NODE_ENV: 'production', JWT_ACCESS_SECRET: 'p'.repeat(40), TRUST_PROXY: '1',
+  CORS_ORIGINS: 'https://app.bhorsha.com',
+};
 
 describe('validateEnv: DRIVER_OFFLINE_AFTER_SECONDS', () => {
   it('is optional', () => {
@@ -271,6 +274,64 @@ describe('validateEnv: live tracking (S9)', () => {
     expect(() => validateEnv({ ...base, REALTIME_STALE_SECONDS: '600' })).not.toThrow();
     for (const value of ['4', '601', '15.5', 'soon']) {
       expect(() => validateEnv({ ...base, REALTIME_STALE_SECONDS: value })).toThrow('REALTIME_STALE_SECONDS');
+    }
+  });
+});
+
+describe('validateEnv: Redis over TLS and CORS in production', () => {
+  const production = {
+    ...base,
+    ...productionBasics,
+    ALLOW_CONSOLE_SMS: 'true',
+    PAYMENT_PROVIDER: 'fake',
+    ALLOW_FAKE_PAYMENTS: 'true',
+    PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
+    PUBLIC_API_URL: 'https://api.bhorsha.com',
+  };
+
+  it('refuses a plain redis:// URL in production, with a clear message', () => {
+    expect(() => validateEnv({ ...production, REDIS_URL: 'redis://default:secret@cache.example.com:6379' })).toThrow(
+      'REDIS_URL must be a rediss:// (TLS) URL in production',
+    );
+  });
+
+  it('accepts rediss:// in production, and no Redis at all', () => {
+    expect(() => validateEnv({ ...production, REDIS_URL: 'rediss://default:secret@cache.example.com:6379' })).not.toThrow();
+    expect(() => validateEnv({ ...production, REDIS_URL: '' })).not.toThrow();
+    expect(() => validateEnv(production)).not.toThrow();
+  });
+
+  it('does not put the Redis password in the error', () => {
+    try {
+      validateEnv({ ...production, REDIS_URL: 'redis://default:hunter2@cache.example.com:6379' });
+      expect.unreachable();
+    } catch (error) {
+      expect((error as Error).message).not.toContain('hunter2');
+    }
+  });
+
+  it('keeps redis:// for development and tests', () => {
+    expect(() => validateEnv({ ...base, REDIS_URL: 'redis://localhost:6379' })).not.toThrow();
+    expect(() => validateEnv({ ...base, NODE_ENV: 'test', REDIS_URL: 'redis://localhost:6379' })).not.toThrow();
+  });
+
+  it('needs CORS_ORIGINS in production (no localhost fallback), as http(s) origins', () => {
+    const { CORS_ORIGINS: _unset, ...without } = production;
+    expect(() => validateEnv(without)).toThrow('CORS_ORIGINS must be set in production');
+    expect(() => validateEnv({ ...production, CORS_ORIGINS: '' })).toThrow('CORS_ORIGINS must be set in production');
+    expect(() => validateEnv({ ...production, CORS_ORIGINS: ' , ' })).toThrow('CORS_ORIGINS must be set in production');
+    expect(() => validateEnv({ ...production, CORS_ORIGINS: 'https://a.example.com, https://b.example.com' })).not.toThrow();
+    expect(() => validateEnv({ ...production, CORS_ORIGINS: 'https://a.example.com,capacitor://localhost,http://localhost' })).not.toThrow();
+    expect(() => validateEnv({ ...production, CORS_ORIGINS: 'app.bhorsha.com' })).toThrow('CORS_ORIGINS');
+    expect(() => validateEnv(base)).not.toThrow(); // development still falls back to the local driver app
+  });
+
+  it('accepts a breadcrumb retention of 1 to 3650 whole days', () => {
+    for (const value of ['1', '90', '3650']) {
+      expect(() => validateEnv({ ...base, BREADCRUMB_RETENTION_DAYS: value })).not.toThrow();
+    }
+    for (const value of ['0', '3651', '-1', '90.5', 'forever']) {
+      expect(() => validateEnv({ ...base, BREADCRUMB_RETENTION_DAYS: value })).toThrow('BREADCRUMB_RETENTION_DAYS');
     }
   });
 });
