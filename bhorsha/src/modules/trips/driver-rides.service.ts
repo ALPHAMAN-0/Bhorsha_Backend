@@ -17,7 +17,10 @@ import { runInTransaction, Tx } from '../../common/transaction.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
+import { TransferKind } from '../ledger/accounts.js';
 import { LedgerService } from '../ledger/ledger.service.js';
+import { commissionOf, jamProtection } from '../ledger/postings.js';
+import { jamProtectionPaisa } from '../pricing/jam-protection.js';
 import { toSettlementView } from '../ledger/payment-views.js';
 import { CancellationPolicy } from './cancellation-policy.js';
 import { SeatRefundService } from './seat-refund.service.js';
@@ -127,7 +130,7 @@ UPDATE ride_passengers
  WHERE id = $1 AND status = 'PICKED_UP'
 RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
           locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
-          dropped_at AS "droppedAt"`;
+          picked_up_at AS "pickedUpAt", dropped_at AS "droppedAt"`;
 
 /** A seat this driver dropped off recently: change can be recorded only soon after the fare. */
 const LOCK_DROPPED_SEAT_SQL = `
@@ -248,6 +251,7 @@ interface DroppedPassenger {
   riderId: number;
   farePaisa: string;
   pricingSnapshot: Record<string, unknown>;
+  pickedUpAt: Date;
   droppedAt: Date;
 }
 
@@ -282,6 +286,8 @@ export interface DropOff {
   passengerStatus: string;
   fareTk: number;
   droppedAt: Date;
+  /** What the platform paid the driver for a jam on this trip (FR-PR-5); 0 when there was none. */
+  jamProtectionTk: number;
   /** How the fare was settled in the ledger, and how much cash to take from the rider. */
   payment: ReturnType<typeof toSettlementView>;
 }
@@ -440,16 +446,24 @@ export class DriverRidesService {
       const dropped = await this.dropPassenger(runner, passengerId);
       const rideAfter = await this.finishDropOff(runner, ride, dropped.seats);
       // The fare is settled in the same transaction as the drop-off (README §14).
+      const commissionBps = commissionBpsOf(
+        dropped.pricingSnapshot,
+        this.ledger.defaultCommissionBps,
+      );
       const settlement = await this.ledger.settleFare(new Tx(runner), {
         passengerId: dropped.passengerId,
         riderId: dropped.riderId,
         farePaisa: Number(dropped.farePaisa),
-        commissionBps: commissionBpsOf(
-          dropped.pricingSnapshot,
-          this.ledger.defaultCommissionBps,
-        ),
+        commissionBps,
         legs: [{ driverId: userId, weight: 1 }],
       });
+      // Jam protection (FR-PR-5): the platform pays the driver for a trip far slower than predicted.
+      const jamPaisa = await this.payJamProtection(
+        new Tx(runner),
+        userId,
+        dropped,
+        commissionBps,
+      );
       return {
         rideId,
         ...rideAfter,
@@ -457,6 +471,7 @@ export class DriverRidesService {
         passengerStatus: dropped.passengerStatus,
         fareTk: paisaToTk(dropped.farePaisa),
         droppedAt: dropped.droppedAt,
+        jamProtectionTk: paisaToTk(jamPaisa),
         payment: toSettlementView(settlement),
       };
     });
@@ -836,6 +851,41 @@ export class DriverRidesService {
       throw new ConflictException('This passenger is not on board');
     }
     return result.records[0];
+  }
+
+  /**
+   * Pays the driver for a jam in the drop-off transaction: per_min x the minutes beyond 1.5x the
+   * predicted trip time, at most half of this passenger's commission. Posted once per passenger
+   * (business key jam:<passengerId>), so a retry can't pay twice. Returns the paisa paid.
+   */
+  private async payJamProtection(
+    tx: Tx,
+    driverId: number,
+    dropped: DroppedPassenger,
+    commissionBps: number,
+  ): Promise<number> {
+    const actualMinutes =
+      (new Date(dropped.droppedAt).getTime() -
+        new Date(dropped.pickedUpAt).getTime()) /
+      60_000;
+    const amountPaisa = jamProtectionPaisa({
+      predictedMinutes: dropped.pricingSnapshot?.predictedMinutes,
+      perMinPaisa: dropped.pricingSnapshot?.perMinPaisa,
+      actualMinutes,
+      commissionPaisa: commissionOf(Number(dropped.farePaisa), commissionBps),
+    });
+    if (amountPaisa <= 0) {
+      return 0;
+    }
+    const posted = await this.ledger.post(tx, {
+      kind: TransferKind.JAM_PROTECTION,
+      businessKey: `jam:${dropped.passengerId}`,
+      ridePassengerId: dropped.passengerId,
+      createdBy: driverId,
+      memo: `Jam protection: trip took ${actualMinutes.toFixed(1)} min, predicted ${String(dropped.pricingSnapshot?.predictedMinutes)}`,
+      lines: jamProtection(driverId, amountPaisa),
+    });
+    return posted.created ? amountPaisa : 0;
   }
 
   private async finishDropOff(

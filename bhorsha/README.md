@@ -107,6 +107,9 @@ docker compose down -v
 | `CANCELLATION_FEE_TK` | `30` | Fee in Tk a rider pays the driver for cancelling after the free window (`0` = no fee). `CANCELLATION_FEE_TK_BIKE`, `_CAR`, `_CNG` override it per vehicle type |
 | `CANCEL_FREE_WINDOW_SECONDS`, `CANCEL_ETA_GROWTH_SECONDS` | `120`, `300` | Free cancel for this long after a driver accepted, or when the driver's pickup ETA grew by this much |
 | `PICKUP_ETA_SPEED_KMH` | `20` | Average speed behind the straight-line pickup ETA stored when a driver accepts |
+| `TRAVEL_SPEED_KMH_BIKE`, `_CAR`, `_CNG` | `30`, `30`, `22` | Free-flow speed of each vehicle type, for the predicted trip minutes of a quote ([fare formula](#the-fare-formula)) |
+| `TRAFFIC_PEAK_HOURS`, `TRAFFIC_PEAK_FACTOR` | `7-10,17-21`, `1.6` | Dhaka rush hours (UTC+6) and how much slower trips are then |
+| `SURGE_ENABLED`, `SURGE_STEP` | `false`, `0.25` | Surge from open requests vs online drivers near the pickup; off means always 1.0. `SURGE_STEP` is added per extra request per driver; the surge never goes above 1.5 |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code yet |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
@@ -278,8 +281,9 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | DELETE | `/users/:id` | Admin | Deactivate (never deletes); a driver is also set OFFLINE |
 | GET | `/drivers` | Admin | List drivers; filter `verification`. The PENDING queue is oldest first |
 | PATCH | `/drivers/:id/verify` | Admin | `VERIFIED`, or `REJECTED` with a `rejectionReason`. Rejecting also sets the driver OFFLINE |
-| GET | `/fare-rules` | Admin | The fare rule for each vehicle type |
-| PATCH | `/fare-rules/:id` | Admin | Change `baseTk`, `perKmTk` or `shareDiscountPercent` (amounts in Tk). Above the legal ceiling → 409; the ceiling itself can't be changed → 400 |
+| GET | `/fare-rules` | Admin | The current fare rule for each vehicle type |
+| GET | `/fare-rules/history` | Admin | Every version of the fare rules, newest first (`?vehicleType=` for one type) |
+| PATCH | `/fare-rules/:id` | Admin | Change `baseTk`, `perKmTk`, `perMinTk` or `shareDiscountPercent` (amounts in Tk). The change closes the current rule and starts a new version (new `id`); an older id → 409. Above the legal ceiling → 409; the ceiling itself can't be changed → 400 |
 
 ### Driver: Sumaiya Akter Roshni (`src/modules/fleet`, `trips`, `sharing`)
 
@@ -297,7 +301,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/accept` | Driver | Accept; the first accept wins (row lock), the others get 409 |
 | POST | `/rides/:id/arrive` | Assigned driver | Arrived at the next pickup |
 | POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN |
-| POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one |
+| POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one. A trip over 1.5 times its predicted time also pays the driver jam protection (`jamProtectionTk`) |
 | POST | `/rides/:id/passengers/:pid/no-show` | Assigned driver | After 5 minutes at the pickup, close a missing rider's seat as NO_SHOW and free it |
 | POST | `/rides/:id/passengers/:pid/change` | Assigned driver | Within 30 minutes of a cash drop-off, record change the driver couldn't give: it becomes the rider's ride credit and the driver's dues |
 | POST | `/route-offers` | Driver | Publish a going-this-way route with free seats |
@@ -308,7 +312,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
-| GET | `/rides/quote` | Rider | Fare for a trip before booking; nothing is stored |
+| GET | `/rides/quote` | Rider | Fare for a trip before booking, with `predicted_minutes`, `per_min_bdt`, `surge_multiplier` and `surge_label`; nothing is stored. Send `origin_lat` and `origin_lng` to measure surge around the pickup |
 | POST | `/rides` | Rider | Book a solo or shared ride with a locked fare |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
@@ -371,6 +375,23 @@ Every taka moves through a double-entry ledger (README §14): each money event i
 | GET | `/ledger/check` | Support+ | Transfers whose lines don't sum to zero; an empty list means the books balance (NFR-04) |
 
 Support+ means Support Officer or Admin. The admin routes enforce their access with `@Roles()`. The other modules check access inside their services.
+
+### The fare formula
+
+The quote, the booking and every join request price a trip the same way (README §13), in paisa, from the fare rule in force now:
+
+```
+raw    = base + per_km x km beyond the base distance + per_min x predicted minutes
+surged = raw x min(surge, 1.5)
+solo   = min(surged, legal ceiling)
+shared = min(solo x (1 - share discount), legal ceiling)
+```
+
+- **Fare rule versions.** `fare_rules` keeps history: an admin change closes the current row (`effective_to`) and inserts a new one (`PATCH /fare-rules/:id` answers with the new row and id; `GET /fare-rules/history` lists them all). The booking's `pricing_snapshot.fareRuleId` says which version priced it.
+- **Predicted minutes.** `TravelTimeEstimator` (`pricing/travel-time.ts`) is a port. The default is route km / the vehicle type's speed x the peak factor in Dhaka rush hours; Barikoi or OSRM can replace it by changing one provider in `PricingModule`. The seeded per-minute rates are CAR Tk 1, CNG Tk 0.80 and BIKE Tk 0.50, so a 10 km car trip is Tk 260 plus about Tk 20 to 32 for its 20 to 32 minutes. The legal ceiling has no per-minute part.
+- **Surge.** Open requests per ONLINE driver of the type within 3 km of the pickup: 1.0 up to one request per driver, then `SURGE_STEP` more for each extra one, never above 1.5, and still under the ceiling. Off by default (`SURGE_ENABLED=false`).
+- **Jam protection.** At drop-off, if pickup to drop-off took more than 1.5 x the predicted minutes, the platform pays the driver `per_min x` the minutes beyond that line, at most half of that passenger's commission (ledger transfer `jam:<passengerId>`, once). The rider's price never changes.
+- **Commission rate.** The rate in force when a ride is booked or a seat joined (`COMMISSION_BPS`) is written into `pricing_snapshot.commissionBps` and used at drop-off, so a later change of the setting doesn't touch an existing booking.
 
 ## Project structure
 

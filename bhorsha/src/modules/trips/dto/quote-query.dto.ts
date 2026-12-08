@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsNumber, IsOptional, IsPositive } from 'class-validator';
+import { IsBoolean, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsPositive } from 'class-validator';
 import { VehicleType } from '../../fleet/vehicle-type.js';
 
 /** Query of GET /rides/quote. Every field is optional: by default a 5 km solo CAR trip. */
@@ -30,4 +30,20 @@ export class QuoteQueryDto {
   )
   @IsBoolean({ message: 'is_shared must be true or false' })
   is_shared: boolean = false;
+
+  @ApiPropertyOptional({
+    type: Number,
+    example: 23.7465,
+    description: 'Pickup latitude: surge is measured around the pickup. Send both origin_lat and origin_lng, or neither (then the whole city counts)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLatitude()
+  origin_lat?: number;
+
+  @ApiPropertyOptional({ type: Number, example: 90.376, description: 'Pickup longitude (see origin_lat)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  origin_lng?: number;
 }

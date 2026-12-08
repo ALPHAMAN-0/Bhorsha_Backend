@@ -45,7 +45,7 @@ rows (a ride being accepted, the last seat) are protected by `SELECT … FOR UPD
 | --- | --- | --- |
 | identity | `users` | Accounts for all four roles |
 | fleet | `driver_profiles`, `vehicles` | `driver_profiles` extends `users` 1:1 with a shared primary key |
-| pricing | `fare_rules` | One rule per vehicle type; the legal ceiling is frozen |
+| pricing | `fare_rules` | Versioned: one current rule per vehicle type, older versions kept; the legal ceiling is frozen |
 | trips | `rides`, `ride_passengers`, `ratings` | Ride state machine, passengers, stops and fares |
 | sharing | `route_offers`, `join_requests` | Going-this-way offers, invites, consent |
 | trust | `support_cases`, `strikes`, `appeals` | Enforcement with due process |
@@ -358,27 +358,37 @@ Indexes: `uq_vehicles_reg_no_active (upper(reg_no)) WHERE deleted_at IS NULL`,
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `integer` identity | No | auto | **PK** |
-| `vehicle_type` | `vehicle_type` | No | | **Unique**: one rule per type. Frozen |
+| `vehicle_type` | `vehicle_type` | No | | Frozen. Unique among the current rows (`effective_to IS NULL`) |
 | `base_paisa` | `bigint` | No | | Admin-editable; `<= ceiling_base_paisa` |
 | `per_km_paisa` | `bigint` | No | | Admin-editable; `<= ceiling_per_km_paisa` |
+| `per_min_paisa` | `bigint` | No | `0` | Admin-editable per-minute part of the fare (traffic time), `>= 0`. Added by migration `FareRuleVersions1796630007000`; seeded BIKE 50, CNG 80, CAR 100 |
 | `base_distance_m` | `integer` | No | `2000` | The legal "first 2 km". **Frozen** |
 | `ceiling_base_paisa` | `bigint` | No | | Legal ceiling. **Frozen** |
 | `ceiling_per_km_paisa` | `bigint` | No | | Legal ceiling. **Frozen** |
 | `share_discount_bps` | `integer` | No | `2500` | 1..9999, so a shared fare is always cheaper |
+| `effective_from` | `timestamptz` | No | `now()` | When this version took effect |
+| `effective_to` | `timestamptz` | Yes | | When a change replaced it; **NULL for the current version** |
 | `updated_by` | `integer` | Yes | | **FK** → `users.id` |
 
-Rules: `uq_fare_rules_vehicle_type`, `ck_fare_rules_amounts`, `ck_fare_rules_base_distance`,
-`ck_fare_rules_share_discount`, `ck_fare_rules_within_ceiling`. Trigger: `trg_fare_rules_regulation_frozen`.
+Rules: `ck_fare_rules_amounts`, `ck_fare_rules_base_distance`,
+`ck_fare_rules_share_discount`, `ck_fare_rules_within_ceiling`, `ck_fare_rules_per_min`, `ck_fare_rules_effective`. Indexes: `uq_fare_rules_current (vehicle_type) WHERE effective_to IS NULL` (replaces the one-row-per-type `uq_fare_rules_vehicle_type`), `ix_fare_rules_history (vehicle_type, effective_from DESC)`. Trigger: `trg_fare_rules_regulation_frozen`.
 
-The fare formula, for a passenger's own distance `d`. Both formulas share `base_distance_m`, so the part-by-part
-CHECK proves the tariff never exceeds the ceiling at any distance:
+An admin change never updates a row in place: one transaction sets `effective_to = now()` on the current row and inserts the new version with `effective_from = now()` and the same frozen ceiling. A booking's `pricing_snapshot.fareRuleId` names the version that priced it.
+
+The fare formula, for a passenger's own distance `d` and the predicted trip minutes `m` (README section 13). Both formulas share
+`base_distance_m`, so the part-by-part CHECK proves the tariff's base and per-km parts never exceed the ceiling at any distance; the
+per-minute part and surge are capped by applying the ceiling last:
 ```
-solo    = base_paisa         + round(per_km_paisa         * max(d - base_distance_m, 0) / 1000)
+raw     = base_paisa + round(per_km_paisa * max(d - base_distance_m, 0) / 1000) + round(per_min_paisa * m)
+surged  = round(raw * min(max(surge, 1), 1.5))
 ceiling = ceiling_base_paisa + round(ceiling_per_km_paisa * max(d - base_distance_m, 0) / 1000)
-shared  = round(solo * (10000 - share_discount_bps) / 10000)
-locked  = min(shared or solo, ceiling)
+solo    = min(surged, ceiling)
+shared  = min(round(solo * (10000 - share_discount_bps) / 10000), ceiling)
+locked  = shared or solo
 ```
-Example: a 10 km car trip is 26000 solo, 19500 shared, ceiling 35700 paisa (Tk 260, Tk 195, Tk 357).
+`m` comes from the travel-time estimate (`TravelTimeEstimator`), `surge` from open requests vs online drivers near the pickup
+(1.0 while `SURGE_ENABLED=false`). Example with surge off and no per-minute part (`per_min_paisa = 0`): a 10 km car trip is
+26000 solo, 19500 shared, ceiling 35700 paisa (Tk 260, Tk 195, Tk 357). With the seeded Tk 1 a minute, add Tk 1 for each predicted minute.
 
 ### trips
 
