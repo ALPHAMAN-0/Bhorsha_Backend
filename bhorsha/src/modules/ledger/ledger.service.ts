@@ -14,6 +14,7 @@ import {
 import {
   assertBalanced,
   cashFareAcrossLegs,
+  cancellationFee,
   changeToCredit,
   commissionOf,
   creditUsed,
@@ -27,6 +28,7 @@ import {
   reversal,
   splitByWeights,
 } from './postings.js';
+import { RIDE_EARNINGS_SQL, type RideEarnings } from './ride-earnings.js';
 
 /** Commission when a seat's pricing snapshot has none (seats booked before S11): 15%. */
 export const DEFAULT_COMMISSION_BPS = 1500;
@@ -371,6 +373,57 @@ export class LedgerService {
     };
   }
 
+  /**
+   * A cancellation fee for the driver, in the cancel's transaction (README §11, §14). What the
+   * seat's bKash payment still holds pays first (FARES_HELD -> DRIVER_EARNINGS, business key
+   * cancel-fee:<seat>) and the payment is marked settled, so what is left of it is refunded; any
+   * rest, or the whole fee for a cash seat, is the rider's unpaid dues (RIDER_DUES ->
+   * DRIVER_EARNINGS) that the next cash fare collects. One fee per seat, whatever the retries.
+   */
+  async postCancellationFee(
+    tx: Tx,
+    fee: { passengerId: number; riderId: number; driverId: number; feePaisa: number },
+  ): Promise<{ created: boolean; fromHeldPaisa: number; fromDuesPaisa: number }> {
+    const intent = await tx.one<{ id: number }>(
+      `SELECT id FROM payment_intents
+        WHERE ride_passenger_id = $1 AND purpose = 'RIDE_FARE' AND status = 'SUCCEEDED'
+          FOR UPDATE`,
+      [fee.passengerId],
+    );
+    const held = intent ? Math.max(await this.heldFor(tx, intent.id), 0) : 0;
+    const fromHeldPaisa = Math.min(fee.feePaisa, held);
+    const fromDuesPaisa = fee.feePaisa - fromHeldPaisa;
+    const memo = 'Cancellation fee: the rider cancelled after the free window';
+    let created = false;
+    if (fromHeldPaisa > 0) {
+      const posted = await this.post(tx, {
+        kind: TransferKind.CANCELLATION_FEE,
+        businessKey: `cancel-fee:${fee.passengerId}`,
+        ridePassengerId: fee.passengerId,
+        paymentIntentId: intent!.id,
+        createdBy: fee.riderId,
+        memo,
+        lines: cancellationFee(fee.riderId, fee.driverId, fromHeldPaisa, true),
+      });
+      created = posted.created;
+      // Settled: the check that refunds closed seats leaves it to the sweep and refundSoon.
+      await tx.rows('UPDATE payment_intents SET settled_at = now() WHERE id = $1 AND settled_at IS NULL', [intent!.id]);
+    }
+    if (fromDuesPaisa > 0) {
+      await this.lockAccount(tx, userAccount(AccountKind.RIDER_DUES, fee.riderId));
+      const posted = await this.post(tx, {
+        kind: TransferKind.CANCELLATION_FEE,
+        businessKey: fromHeldPaisa > 0 ? `cancel-fee-rest:${fee.passengerId}` : `cancel-fee:${fee.passengerId}`,
+        ridePassengerId: fee.passengerId,
+        createdBy: fee.riderId,
+        memo,
+        lines: cancellationFee(fee.riderId, fee.driverId, fromDuesPaisa, false),
+      });
+      created = created || posted.created;
+    }
+    return { created, fromHeldPaisa, fromDuesPaisa };
+  }
+
   /** A provider confirmed a payment: the fare is now held, or the driver owes that much less. */
   async recordPayment(
     tx: Tx,
@@ -548,6 +601,26 @@ export class LedgerService {
       netPaisa: net,
       duesLimitPaisa: this.duesLimitPaisa,
       canGoOnline: 0 - net <= this.duesLimitPaisa,
+    };
+  }
+
+  /**
+   * Cancellation fees and cash fares of a driver's rides in a period (from inclusive, to
+   * exclusive; null is unbounded). Read from the ride rows, not from entries (see ride-earnings.ts).
+   */
+  async rideEarnings(driverId: number, from: Date | null, to: Date | null): Promise<RideEarnings> {
+    const [row]: Record<keyof RideEarnings, number | string>[] = await this.dataSource.query(RIDE_EARNINGS_SQL, [
+      driverId,
+      from,
+      to,
+      this.defaultCommissionBps,
+    ]);
+    return {
+      cancellationFeesPaisa: Number(row.cancellationFeesPaisa),
+      cancellationFeeCount: Number(row.cancellationFeeCount),
+      cashFaresPaisa: Number(row.cashFaresPaisa),
+      cashRideCount: Number(row.cashRideCount),
+      cashCommissionPaisa: Number(row.cashCommissionPaisa),
     };
   }
 
