@@ -3,6 +3,7 @@ import type { DataSource } from 'typeorm';
 import type { AuditContext, AuditLogsService } from '../audit/audit-logs.service.js';
 import type { Principal } from '../../common/guards/support-auth.js';
 import { StrikesService } from './strikes.service.js';
+import type { SuspensionsService } from './suspensions.service.js';
 
 const NOW = new Date('2026-12-07T10:00:00Z');
 const officer: Principal = { id: 2, role: 'SUPPORT' };
@@ -31,6 +32,7 @@ function setup(strike: Record<string, unknown> = {}) {
   const service = new StrikesService(
     db as unknown as DataSource,
     { record: vi.fn() } as unknown as AuditLogsService,
+    {} as SuspensionsService,
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
   return { service, ran };

@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { paisaToTk } from '../../common/money.js';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { LedgerService } from '../ledger/ledger.service.js';
 import { Repository } from 'typeorm';
 import { UpdateLocationDto } from './dto/update-location.dto.js';
@@ -40,6 +41,7 @@ export class DriversService {
       throw new ForbiddenException('Only a verified driver can go online');
     }
     if (goingOnline) {
+      assertNotSuspended(profile.user);
       // README §14: above the dues limit, settle through bKash before going online.
       const position = await this.ledger.driverPosition(userId);
       if (!position.canGoOnline) {

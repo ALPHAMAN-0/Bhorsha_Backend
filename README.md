@@ -623,6 +623,8 @@ shared = min(locked × (1 − share_discount),
 | Separation of duties | The officer who issued a strike can't decide its appeal. Enforced in code. |
 | Co-rider misconduct | Rider strikes under the same rules; 3 active strikes also block shared booking for 7 days |
 
+> **In this repo:** 3 counted strikes (ACTIVE, not expired, no PENDING appeal) suspend the user for 7 days: the suspension is saved in `suspensions` (with the strikes behind it in `suspension_strikes`) and `users.suspended_until` is set to the later of its old value and the new end. A strike starts at most one suspension, so a 4th strike during a suspension starts none. An accepted appeal or a revoked strike that leaves fewer than 3 counted strikes lifts it at once and puts `suspended_until` back. Filing an appeal does not lift it. A suspended user can still sign in, read their data, cancel, finish a trip and appeal, but cannot book a ride, ask to join one, go online, accept a ride or offer a route (403 with the end date). The user gets an email when suspended.
+
 **Fraud signals:** mock location, rider and driver on the same device, impossible trip geometry, promo abuse. Each one raises a flag, never an automatic penalty.
 
 ## 17. Data Architecture
