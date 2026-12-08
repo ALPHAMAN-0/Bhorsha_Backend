@@ -244,3 +244,43 @@ describe('SessionsService.logout', () => {
     );
   });
 });
+
+describe('SessionsService.onSessionEnded and liveSessionIds', () => {
+  const OTHER = '2c5ea4c0-4067-11e9-8bad-9b1deb4d3b7d';
+  const user = { id: 7, role: Role.RIDER, suspendedUntil: null, sessionId: SID };
+
+  it('tells the listeners after a logout is committed', async () => {
+    const { service, runner } = setup();
+    const heard: string[] = [];
+    runner.commitTransaction.mockImplementation(() => void heard.push('commit'));
+    service.onSessionEnded((sessionId) => void heard.push(`ended ${sessionId}`));
+    await service.logout(user);
+    expect(heard).toEqual(['commit', `ended ${SID}`]);
+  });
+
+  it('a failing listener does not fail the logout', async () => {
+    const { service } = setup();
+    service.onSessionEnded(() => {
+      throw new Error('socket closed');
+    });
+    await expect(service.logout(user)).resolves.toEqual({ message: 'Logged out' });
+  });
+
+  it('liveSessionIds returns the sessions that are not revoked and whose user is active, in one query', async () => {
+    const { service, dataSource } = setup();
+    dataSource.query.mockResolvedValue([{ id: SID }]);
+    const live = await service.liveSessionIds([SID, OTHER, 'not-a-uuid']);
+    expect([...live]).toEqual([SID]);
+    expect(dataSource.query).toHaveBeenCalledTimes(1);
+    const [sql, params] = dataSource.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('revoked_at IS NULL');
+    expect(sql).toContain('is_active');
+    expect(params).toEqual([[SID, OTHER]]); // a malformed id never reaches the query
+  });
+
+  it('liveSessionIds asks nothing for an empty list', async () => {
+    const { service, dataSource } = setup();
+    expect((await service.liveSessionIds([])).size).toBe(0);
+    expect(dataSource.query).not.toHaveBeenCalled();
+  });
+});

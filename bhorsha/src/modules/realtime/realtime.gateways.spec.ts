@@ -4,6 +4,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { Test } from '@nestjs/testing';
 import { io, type Socket } from 'socket.io-client';
 import { DataSource } from 'typeorm';
+import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { SessionsService } from '../identity/sessions.service.js';
 import { DriverGateway, OpsGateway, RiderGateway } from './realtime.gateways.js';
@@ -35,7 +36,11 @@ const rides: Record<number, { status: string; version: number; driverId: number 
   10: { status: 'COMPLETED', version: 9, driverId: 5, riders: [3] },
 };
 
+const endListeners: ((sessionId: string) => void)[] = [];
 const fakeSessions = {
+  onSessionEnded: (listener: (sessionId: string) => void) => void endListeners.push(listener),
+  liveSessionIds: async (ids: string[]) =>
+    new Set(ids.filter((id) => Object.entries(users).some(([n, u]) => SID(Number(n)) === id && u.active && !u.sessionEnded))),
   authenticate: async (payload: { sub?: number; sid?: string }) => {
     const user = users[Number(payload.sub)];
     if (!user || !user.active) {
@@ -50,6 +55,14 @@ const fakeSessions = {
 
 const fakeDataSource = {
   query: async (sql: string, params: number[]) => {
+    if (sql.startsWith('SELECT status, version FROM rides')) {
+      const ride = rides[params[0]];
+      return ride ? [{ status: ride.status, version: ride.version }] : [];
+    }
+    if (sql.includes('AS riders')) {
+      const ride = rides[params[0]];
+      return ride ? [{ status: ride.status, driverId: ride.driverId, riders: ride.riders }] : [];
+    }
     if (sql.includes('FROM rides r')) {
       const [rideId, userId] = params;
       const ride = rides[rideId];
@@ -76,6 +89,7 @@ describe('Socket.IO gateways (integration)', () => {
   let jwt: JwtService;
   let realtime: RealtimeService;
   let auth: SocketAuthService;
+  let hub: SocketHubService;
   const open: Socket[] = [];
 
   beforeAll(async () => {
@@ -85,6 +99,7 @@ describe('Socket.IO gateways (integration)', () => {
         RideAccessService,
         SocketAuthService,
         SocketHubService,
+        { provide: RateLimiter, useFactory: () => new RateLimiter() },
         DriverGateway,
         RiderGateway,
         OpsGateway,
@@ -101,6 +116,7 @@ describe('Socket.IO gateways (integration)', () => {
     jwt = module.get(JwtService);
     realtime = module.get(RealtimeService);
     auth = module.get(SocketAuthService);
+    hub = module.get(SocketHubService);
   });
 
   afterAll(async () => {
@@ -114,6 +130,9 @@ describe('Socket.IO gateways (integration)', () => {
     for (const user of Object.values(users)) {
       Object.assign(user, { active: true, sessionEnded: false });
     }
+    rides[8].riders = [3, 4];
+    rides[8].driverId = 5;
+    rides[8].status = 'IN_PROGRESS';
   });
 
   const tokenFor = (id: number) => jwt.signAsync({ sub: id, role: users[id].role, sid: SID(id) });
@@ -305,6 +324,89 @@ describe('Socket.IO gateways (integration)', () => {
       const heard = arrives(rider, 'ride:offer');
       realtime.offerToDriver(3, { rideId: 11 });
       expect(await heard).toBe(false);
+    });
+  });
+
+  describe('sockets whose right to a ride room ended', () => {
+    it('a rider whose seat was cancelled is taken out of the room: told ride:left, no more driver:location', async () => {
+      const rider = await asUser('/rider', 3);
+      const coRider = await asUser('/rider', 4);
+      await join(rider, { rideId: 8 });
+      await join(coRider, { rideId: 8 });
+      rides[8].riders = [4]; // rider 3 dropped off / cancelled / no-show, the shared ride goes on
+      const told = nextEvent<Record<string, unknown>>(rider, 'ride:left');
+      await realtime.rideChanged(8);
+      expect(await told).toEqual({ rideId: 8 });
+      const stillHears = nextEvent<Record<string, unknown>>(coRider, 'driver:location');
+      const noMore = arrives(rider, 'driver:location');
+      realtime.driverLocation(5, [8], 23.78, 90.4);
+      expect(await stillHears).toMatchObject({ driverId: 5, rideId: 8 });
+      expect(await noMore).toBe(false);
+    });
+
+    it('a replaced driver leaves the room and the new driver can join', async () => {
+      const oldDriver = await asUser('/driver', 5);
+      await join(oldDriver, { rideId: 8 });
+      rides[8].driverId = 7;
+      const told = nextEvent(oldDriver, 'ride:left');
+      await realtime.rideChanged(8);
+      await told;
+      const heard = arrives(oldDriver, 'ride:updated');
+      realtime.rideUpdated(8, 'IN_PROGRESS', 9);
+      expect(await heard).toBe(false);
+      const newDriver = await asUser('/driver', 7);
+      expect(await join(newDriver, { rideId: 8 })).toMatchObject({ ok: true });
+    });
+
+    it('everyone is taken out once the ride is over, after they heard the final update', async () => {
+      const rider = await asUser('/rider', 3);
+      await join(rider, { rideId: 8 });
+      rides[8].status = 'COMPLETED';
+      const final = nextEvent<Record<string, unknown>>(rider, 'ride:updated');
+      const told = nextEvent(rider, 'ride:left');
+      await realtime.rideChanged(8);
+      expect(await final).toMatchObject({ rideId: 8, status: 'COMPLETED' });
+      await told;
+    });
+
+    it('the periodic check disconnects sockets whose session ended or whose user was deactivated', async () => {
+      const ended = await asUser('/rider', 3);
+      const deactivated = await asUser('/driver', 5);
+      const fine = await asUser('/rider', 4);
+      const ops = await asUser('/ops', 2);
+      users[3].sessionEnded = true;
+      users[5].active = false;
+      const gone = [new Promise((r) => ended.once('disconnect', r)), new Promise((r) => deactivated.once('disconnect', r))];
+      await hub.checkSessions();
+      await Promise.all(gone);
+      expect(ended.connected).toBe(false);
+      expect(deactivated.connected).toBe(false);
+      expect(fine.connected).toBe(true);
+      expect(ops.connected).toBe(true);
+    });
+
+    it('a logout closes that session\'s sockets at once, on every namespace', async () => {
+      const first = await asUser('/rider', 3);
+      const second = await asUser('/rider', 3);
+      const other = await asUser('/rider', 4);
+      const closed = [new Promise((r) => first.once('disconnect', r)), new Promise((r) => second.once('disconnect', r))];
+      endListeners.forEach((listener) => listener(SID(3)));
+      await Promise.all(closed);
+      expect(other.connected).toBe(true);
+    });
+  });
+
+  describe('room request limits', () => {
+    it('refuses ride:join / ride:leave beyond 20 per 10 seconds on one socket, and other sockets are not affected', async () => {
+      const rider = await asUser('/rider', 3);
+      const other = await asUser('/rider', 4);
+      for (let i = 0; i < 20; i++) {
+        expect(await join(rider, { rideId: 8 })).toMatchObject({ ok: true });
+      }
+      expect(await join(rider, { rideId: 8 })).toMatchObject({ ok: false, error: expect.stringContaining('Too many') });
+      const left = await new Promise<Record<string, unknown>>((resolve) => rider.emit('ride:leave', { rideId: 8 }, resolve));
+      expect(left).toMatchObject({ ok: false });
+      expect(await join(other, { rideId: 8 })).toMatchObject({ ok: true });
     });
   });
 });

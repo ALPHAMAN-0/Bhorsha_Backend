@@ -22,7 +22,11 @@ import { RealtimeService } from './realtime.service.js';
   providers: [
     {
       provide: SessionsService,
-      useValue: { authenticate: async () => ({ id: 2, role: Role.SUPPORT, suspendedUntil: null, sessionId: 's' }) },
+      useValue: {
+        authenticate: async () => ({ id: 2, role: Role.SUPPORT, suspendedUntil: null, sessionId: 's' }),
+        onSessionEnded: () => undefined,
+        liveSessionIds: async () => new Set<string>(),
+      },
     },
     { provide: DataSource, useValue: { query: async () => [] } },
   ],
