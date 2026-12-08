@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -32,9 +33,18 @@ export class RidesController {
   constructor(private readonly ridesService: RidesService) {}
 
   @Get('rides/quote')
-  @ApiOperation({ summary: 'Calculate upfront fare quote with BRTA legal ceiling rules' })
+  @ApiOperation({ summary: 'Calculate upfront fare quote with BRTA legal ceiling rules',
+    description:
+      'Fare = base + per km + per minute (predicted trip time with traffic), times surge (1.0 to 1.5, labelled), ' +
+      'never above the legal ceiling; a shared ride is the solo fare less the share discount. ' +
+      'Send origin_lat and origin_lng so surge is measured around your pickup.' })
   getQuote(@Query() query: QuoteQueryDto) {
-    return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared);
+    if ((query.origin_lat === undefined) !== (query.origin_lng === undefined)) {
+      throw new BadRequestException('Send both origin_lat and origin_lng, or neither');
+    }
+    const pickup =
+      query.origin_lat === undefined ? undefined : { lat: query.origin_lat, lng: query.origin_lng! };
+    return this.ridesService.getQuote(query.vehicle_type, query.distance_km, query.is_shared, pickup);
   }
 
   @Idempotent()

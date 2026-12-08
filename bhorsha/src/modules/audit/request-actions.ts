@@ -32,6 +32,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
 
   // pricing
   'GET /fare-rules': 'Looked at the fare rules',
+  'GET /fare-rules/history': 'Looked at the fare rule history',
   'PATCH /fare-rules/:id': 'Changed a fare rule',
 
   // trips

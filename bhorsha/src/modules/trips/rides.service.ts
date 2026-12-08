@@ -126,8 +126,9 @@ export class RidesService {
     vehicleType: VehicleType = VehicleType.CAR,
     distanceKm: number = 5.0,
     isShared: boolean = false,
+    pickup?: { lat: number; lng: number },
   ) {
-    return this.pricingService.calculateQuote(vehicleType, distanceKm, isShared);
+    return this.pricingService.calculateQuote(vehicleType, distanceKm, isShared, { pickup });
   }
 
   // ---------------------------------------------------------------- rides
@@ -151,7 +152,7 @@ export class RidesService {
       throw new BadRequestException('Pickup and drop-off are the same place');
     }
 
-    const price = await this.pricingService.priceTrip(vehicleType, distanceM, isShared);
+    const price = await this.pricingService.priceTrip(vehicleType, distanceM, isShared, { pickup });
     const seats = 1;
     const seatsTotal = SEAT_CAPACITY[vehicleType];
     const seatsFree = isShared ? seatsTotal - seats : 0;

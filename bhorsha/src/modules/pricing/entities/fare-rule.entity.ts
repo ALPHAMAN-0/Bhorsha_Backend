@@ -6,8 +6,20 @@ export class FareRule {
   @PrimaryGeneratedColumn('identity', { generatedIdentity: 'ALWAYS' })
   id: number;
 
-  @Column({ name: 'vehicle_type', type: 'enum', enum: VehicleType, enumName: 'vehicle_type', unique: true })
+  @Column({ name: 'vehicle_type', type: 'enum', enum: VehicleType, enumName: 'vehicle_type' })
   vehicleType: VehicleType;
+
+  /** The per-minute part of the fare (traffic time, FR-PR-1). */
+  @Column({ name: 'per_min_paisa', type: 'bigint', default: 0 })
+  perMinPaisa: number;
+
+  /** When this version took effect. */
+  @Column({ name: 'effective_from', type: 'timestamptz' })
+  effectiveFrom: Date;
+
+  /** When an admin change replaced this version; null for the current one. */
+  @Column({ name: 'effective_to', type: 'timestamptz', nullable: true })
+  effectiveTo: Date | null;
 
   @Column({ name: 'base_paisa', type: 'bigint' })
   basePaisa: number;

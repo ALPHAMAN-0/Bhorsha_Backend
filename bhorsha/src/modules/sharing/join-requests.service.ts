@@ -168,6 +168,7 @@ export class JoinRequestsService {
       target.vehicleType as VehicleType,
       distanceM,
       true,
+      { pickup },
     );
     const [row]: JoinRequestRow[] = await this.dataSource.query(
       `INSERT INTO join_requests (ride_id, route_offer_id, rider_id, driver_id, initiated_by, seats,
@@ -287,7 +288,8 @@ export class JoinRequestsService {
         distanceM: request.distance_m,
         farePaisa: request.quoted_fare_paisa,
         ceilingPaisa: request.ceiling_paisa,
-        pricingSnapshot: request.pricing_snapshot,
+        // The commission rate is locked now, when the seat is taken, like the fare (S3).
+        pricingSnapshot: { ...request.pricing_snapshot, commissionBps: this.pricingService.commissionBps },
       });
 
       // 6. Take the seats (ck_rides_seats_free backstops a race).

@@ -580,7 +580,7 @@ shared = min(locked × (1 − share_discount),
 - **Jam protection.** If the actual trip time exceeds 1.5× the prediction, the platform pays the driver per_min × excess minutes, capped at 50% of the trip's commission. The rider's price never changes.
 - **Shared fares.** Computed per passenger on that passenger's own route and locked when they join ([§12](#12-shared-rides)). Jam protection applies to shared rides too.
 
-> **In this repo:** the course release uses the simplified pricing of §26: one rule per vehicle type that the admin can edit, with no version history, no surge and no per-minute part. A 10 km car trip costs Tk 260 solo and Tk 195 shared (25% off), under the Tk 357 legal ceiling. The exact formula in paisa is in [databaseSQL.md](bhorsha/doc/databaseSQL.md#pricing).
+> **In this repo:** fare rules are versioned (an admin change closes the current row and starts a new one, with a history endpoint), a quote adds a per-minute part from a predicted trip time (a speed-and-time-of-day estimate until Barikoi or OSRM is added), surge is capped at 1.5× and labelled (off by default, from open requests vs online drivers near the pickup; H3 cells are not used yet), and jam protection pays the driver at drop-off. The commission rate is locked into the booking's `pricing_snapshot`. With surge off and no per-minute part, a 10 km car trip costs Tk 260 solo and Tk 195 shared (25% off), under the Tk 357 legal ceiling; the seeded per-minute rates (car Tk 1, CNG Tk 0.80, bike Tk 0.50) add the predicted minutes on top. The exact formula in paisa is in [databaseSQL.md](bhorsha/doc/databaseSQL.md#pricing).
 
 ## 14. Payments and Ledger
 

@@ -1,3 +1,5 @@
+import { isPeakHours } from '../modules/pricing/peak-hours.js';
+
 export function validateEnv(config: Record<string, unknown>) {
   const errors: string[] = [];
 
@@ -59,6 +61,26 @@ export function validateEnv(config: Record<string, unknown>) {
   }
   if (set('CHANGE_AS_CREDIT') && config.CHANGE_AS_CREDIT !== 'true' && config.CHANGE_AS_CREDIT !== 'false') {
     errors.push('CHANGE_AS_CREDIT must be true or false');
+  }
+
+  // --- Pricing (S11, README §13): traffic time and surge ---
+  const decimal = (value: unknown) => typeof value === 'string' && /^\d{1,3}(\.\d{1,2})?$/.test(value);
+  for (const key of ['TRAVEL_SPEED_KMH_BIKE', 'TRAVEL_SPEED_KMH_CAR', 'TRAVEL_SPEED_KMH_CNG']) {
+    if (set(key) && !(decimal(config[key]) && Number(config[key]) >= 5 && Number(config[key]) <= 120)) {
+      errors.push(`${key} must be a speed in km/h from 5 to 120, e.g. 30`);
+    }
+  }
+  if (set('TRAFFIC_PEAK_FACTOR') && !(decimal(config.TRAFFIC_PEAK_FACTOR) && Number(config.TRAFFIC_PEAK_FACTOR) >= 1 && Number(config.TRAFFIC_PEAK_FACTOR) <= 5)) {
+    errors.push('TRAFFIC_PEAK_FACTOR must be a number from 1 to 5, e.g. 1.6 (1 means no peak slowdown)');
+  }
+  if (set('TRAFFIC_PEAK_HOURS') && !isPeakHours(config.TRAFFIC_PEAK_HOURS)) {
+    errors.push('TRAFFIC_PEAK_HOURS must be Dhaka hour ranges like 7-10,17-21 (start 0-23, end 1-24, start before end)');
+  }
+  if (set('SURGE_ENABLED') && config.SURGE_ENABLED !== 'true' && config.SURGE_ENABLED !== 'false') {
+    errors.push('SURGE_ENABLED must be true or false');
+  }
+  if (set('SURGE_STEP') && !(decimal(config.SURGE_STEP) && Number(config.SURGE_STEP) > 0 && Number(config.SURGE_STEP) <= 1)) {
+    errors.push('SURGE_STEP must be above 0 and at most 1, e.g. 0.25 (the surge added for each open request above one per driver)');
   }
 
   // --- Payments (S8, README §14): bKash, or the fake provider for development and tests ---

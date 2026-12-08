@@ -144,14 +144,19 @@ async function pastResendWait(phone: string): Promise<void> {
     .query(`UPDATE otp_codes SET created_at = created_at - interval '2 minutes' WHERE phone = $1`, [phone]);
 }
 
-/** The doc/databaseSQL.md fare formula, in paisa, from a fare rule as GET /fare-rules shows it (Tk). */
-function expectedFare(rule: Body, distanceM: number) {
+/**
+ * The doc/databaseSQL.md fare formula, in paisa, from a fare rule as GET /fare-rules shows it (Tk).
+ * `minutes` is the predicted trip time (a quote's predicted_minutes). Surge is off (the default).
+ */
+function expectedFare(rule: Body, distanceM: number, minutes: number) {
   const paisa = (tk: number) => Math.round(tk * 100);
   const extraM = Math.max(distanceM - rule.baseDistanceM, 0);
-  const solo = paisa(rule.baseTk) + Math.round((paisa(rule.perKmTk) * extraM) / 1000);
+  const solo =
+    paisa(rule.baseTk) + Math.round((paisa(rule.perKmTk) * extraM) / 1000) + Math.round(paisa(rule.perMinTk) * minutes);
   const ceiling = paisa(rule.ceilingBaseTk) + Math.round((paisa(rule.ceilingPerKmTk) * extraM) / 1000);
-  const shared = Math.round((solo * (10000 - Math.round(rule.shareDiscountPercent * 100))) / 10000);
-  return { solo: Math.min(solo, ceiling) / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
+  const locked = Math.min(solo, ceiling);
+  const shared = Math.round((locked * (10000 - Math.round(rule.shareDiscountPercent * 100))) / 10000);
+  return { solo: locked / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
 describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
@@ -570,23 +575,45 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(403, 'get', '/fare-rules', riderA);
     });
 
-    it('PATCH /fare-rules/:id: change a tariff, never above the legal ceiling', async () => {
+    it('PATCH /fare-rules/:id: a change makes a new version, never above the legal ceiling', async () => {
       const car = fareRules.find((r) => r.vehicleType === 'CAR');
+      let currentId = car.id;
       try {
-        const body = await expectCall(200, 'patch', `/fare-rules/${car.id}`, admin, { baseTk: car.ceilingBaseTk });
-        expect(body.data).toMatchObject({ baseTk: car.ceilingBaseTk, updatedBy: admin.id });
-        await expectCall(409, 'patch', `/fare-rules/${car.id}`, admin, { perKmTk: car.ceilingPerKmTk + 1 });
-        await expectCall(400, 'patch', `/fare-rules/${car.id}`, admin, { ceilingBaseTk: 1000 });
-        await expectCall(400, 'patch', `/fare-rules/${car.id}`, admin, {});
-        await expectCall(404, 'patch', '/fare-rules/999', admin, { baseTk: 10 });
-        await expectCall(403, 'patch', `/fare-rules/${car.id}`, riderA, { baseTk: 10 });
+        const body = await expectCall(200, 'patch', `/fare-rules/${car.id}`, admin, { baseTk: car.ceilingBaseTk, perMinTk: 2 });
+        currentId = body.data.id;
+        expect(body.data).toMatchObject({ baseTk: car.ceilingBaseTk, perMinTk: 2, effectiveTo: null, updatedBy: admin.id });
+        expect(currentId).not.toBe(car.id); // a new row, the old one is closed
+        await expectCall(409, 'patch', `/fare-rules/${car.id}`, admin, { baseTk: 10 }); // the old version is replaced
+        const current = await expectCall(200, 'get', '/fare-rules', admin);
+        expect(current.data).toHaveLength(3);
+        expect(current.data.find((r: Body) => r.vehicleType === 'CAR').id).toBe(currentId);
+        await expectCall(409, 'patch', `/fare-rules/${currentId}`, admin, { perKmTk: car.ceilingPerKmTk + 1 });
+        await expectCall(400, 'patch', `/fare-rules/${currentId}`, admin, { ceilingBaseTk: 1000 });
+        await expectCall(400, 'patch', `/fare-rules/${currentId}`, admin, { perMinTk: -1 });
+        await expectCall(400, 'patch', `/fare-rules/${currentId}`, admin, {});
+        await expectCall(404, 'patch', '/fare-rules/999999', admin, { baseTk: 10 });
+        await expectCall(403, 'patch', `/fare-rules/${currentId}`, riderA, { baseTk: 10 });
       } finally {
-        await expectCall(200, 'patch', `/fare-rules/${car.id}`, admin, {
+        await expectCall(200, 'patch', `/fare-rules/${currentId}`, admin, {
           baseTk: car.baseTk,
           perKmTk: car.perKmTk,
+          perMinTk: car.perMinTk,
           shareDiscountPercent: car.shareDiscountPercent,
         });
       }
+    });
+
+    it('GET /fare-rules/history: every version of a vehicle type, newest first', async () => {
+      const body = await expectCall(200, 'get', '/fare-rules/history?vehicleType=CAR', admin);
+      expect(body.data.length).toBeGreaterThanOrEqual(3); // the original, the change and the restore
+      expect(body.data.every((r: Body) => r.vehicleType === 'CAR')).toBe(true);
+      expect(body.data[0].effectiveTo).toBeNull(); // the newest is the current one
+      expect(body.data.slice(1).every((r: Body) => r.effectiveTo !== null)).toBe(true);
+      expect(body.data.filter((r: Body) => r.effectiveTo === null)).toHaveLength(1);
+      const all = await expectCall(200, 'get', '/fare-rules/history', admin);
+      expect(all.meta.total).toBeGreaterThan(body.meta.total);
+      await expectCall(400, 'get', '/fare-rules/history?vehicleType=TRUCK', admin);
+      await expectCall(403, 'get', '/fare-rules/history', riderA);
     });
   });
 
@@ -669,14 +696,23 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
 
     it('GET /rides/quote: the documented fare formula, with the legal ceiling', async () => {
       const car = fareRules.find((r) => r.vehicleType === 'CAR');
-      const expected = expectedFare(car, 10_000);
       const solo = await expectCall(200, 'get', '/rides/quote?vehicle_type=CAR&distance_km=10', riderA);
+      const expected = expectedFare(car, 10_000, solo.data.predicted_minutes);
       expect(solo.data).toMatchObject({
         total_fare_bdt: expected.solo,
         shared_fare_bdt: expected.shared,
         brta_ceiling_bdt: expected.ceiling,
+        surge_multiplier: 1, // SURGE_ENABLED is off by default
+        surge_label: null,
+        fare_rule_id: car.id,
         currency: 'BDT',
       });
+      expect(solo.data.predicted_minutes).toBeGreaterThanOrEqual(20); // 10 km at 30 km/h, more in rush hour
+      expect(solo.data.time_fare_bdt).toBe(car.perMinTk * solo.data.predicted_minutes);
+      // Surge is measured around the pickup when it is sent, and both coordinates are needed.
+      await expectCall(200, 'get', `/rides/quote?vehicle_type=CAR&distance_km=10&origin_lat=${spot.lat}&origin_lng=${spot.lng}`, riderA);
+      await expectCall(400, 'get', `/rides/quote?vehicle_type=CAR&origin_lat=${spot.lat}`, riderA);
+      await expectCall(400, 'get', '/rides/quote?vehicle_type=CAR&origin_lat=95&origin_lng=90', riderA);
       const shared = await expectCall(200, 'get', '/rides/quote?vehicle_type=CAR&distance_km=10&is_shared=true', riderA);
       expect(shared.data.fare_share_bdt).toBe(expected.shared);
       await expectCall(400, 'get', '/rides/quote?vehicle_type=BIKE&is_shared=true', riderA);
@@ -701,9 +737,14 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       const key = { 'Idempotency-Key': randomUUID() };
       const body = await expectCall(201, 'post', '/rides', riderA, booking, key);
       const car = fareRules.find((r) => r.vehicleType === 'CAR');
+      const quote = await expectCall(200, 'get', '/rides/quote?vehicle_type=CAR&distance_km=6.5', riderA);
       expect(body.data).toMatchObject({ status: 'REQUESTED', is_shared: false, driver_id: null });
       soloSeat = body.data.passengers[0];
-      expect(soloSeat).toMatchObject({ rider_id: riderA.id, status: 'CONFIRMED', fare_bdt: expectedFare(car, 6500).solo });
+      expect(soloSeat).toMatchObject({
+        rider_id: riderA.id,
+        status: 'CONFIRMED',
+        fare_bdt: expectedFare(car, 6500, quote.data.predicted_minutes).solo,
+      });
       expect(soloSeat.pickup_pin).toMatch(/^\d{4}$/);
       soloRideId = body.data.id;
 
