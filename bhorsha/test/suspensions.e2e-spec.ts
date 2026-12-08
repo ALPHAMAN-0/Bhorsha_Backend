@@ -138,7 +138,7 @@ describe('Suspensions (S7)', () => {
 
     const refused = await expectCall(403, 'post', '/rides', subject, booking);
     expect(refused.error.message).toContain('suspended until');
-    await expectCall(200, 'get', '/rides', subject);
+    await expectCall(200, 'get', '/rides/my', subject);
     await expectCall(200, 'get', `/strikes/${strikeIds[0]}`, subject);
     await login(subject.phone!);
   });
