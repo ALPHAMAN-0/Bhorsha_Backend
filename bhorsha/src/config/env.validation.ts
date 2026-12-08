@@ -25,6 +25,13 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('DB_NAME is required');
   }
 
+  const dbTimeout = config.DB_CONNECTION_TIMEOUT_MS;
+  if (dbTimeout !== undefined) {
+    if (!(typeof dbTimeout === 'string' && /^\d{1,6}$/.test(dbTimeout) && Number(dbTimeout) >= 1000 && Number(dbTimeout) <= 120000)) {
+      errors.push('DB_CONNECTION_TIMEOUT_MS must be a whole number of milliseconds from 1000 to 120000');
+    }
+  }
+
   if (config.DB_SSL && config.DB_SSL !== 'true' && config.DB_SSL !== 'false') {
     errors.push('DB_SSL must be true or false');
   }

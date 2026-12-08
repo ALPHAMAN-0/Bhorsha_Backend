@@ -372,3 +372,16 @@ describe('validateEnv: Redis over TLS and CORS in production', () => {
     }
   });
 });
+
+describe('validateEnv: DB_CONNECTION_TIMEOUT_MS', () => {
+  it('is optional and accepts 1000 to 120000 milliseconds', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+    expect(() => validateEnv({ ...base, DB_CONNECTION_TIMEOUT_MS: '10000' })).not.toThrow();
+  });
+
+  it.each(['0', '500', '999999', '10s', '1.5'])('refuses %j', (value) => {
+    expect(() => validateEnv({ ...base, DB_CONNECTION_TIMEOUT_MS: value })).toThrow(
+      'DB_CONNECTION_TIMEOUT_MS must be a whole number of milliseconds from 1000 to 120000',
+    );
+  });
+});

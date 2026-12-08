@@ -44,7 +44,11 @@ import { TrustModule } from './modules/trust/trust.module.js';
         logging: config.get('DB_LOGGING') === 'true',
         // Hosted Postgres (Neon) only accepts SSL; the local Docker database has none.
         ssl: config.get('DB_SSL') === 'true',
-        extra: { max: Number(config.get('DB_POOL_MAX', 10)) },
+        extra: {
+          max: Number(config.get('DB_POOL_MAX', 10)),
+          // A request waiting for a pool connection fails after this long instead of hanging.
+          connectionTimeoutMillis: Number(config.get('DB_CONNECTION_TIMEOUT_MS', 10_000)),
+        },
       }),
     }),
     RateLimitModule, // in-memory sliding-window limits (tickets, location pings, socket joins)

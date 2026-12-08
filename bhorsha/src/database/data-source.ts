@@ -37,6 +37,7 @@ export default new DataSource({
   database: required('DB_NAME'),
   ssl: process.env.DB_SSL === 'true',
   synchronize: false,
+  extra: { connectionTimeoutMillis: Number(process.env.DB_CONNECTION_TIMEOUT_MS || 10_000) },
   // Forward slashes, so the glob also works on Windows.
   migrations: [`${import.meta.dirname.replaceAll('\\', '/')}/migrations/*.js`],
   migrationsTableName: 'typeorm_migrations',
