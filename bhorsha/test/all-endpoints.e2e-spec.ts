@@ -905,12 +905,16 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       const booked = await expectCall(201, 'post', '/rides', riderB, route);
       await expectCall(200, 'post', `/rides/${booked.data.id}/accept`, driver);
       const byDriver = await expectCall(201, 'post', `/rides/${booked.data.id}/cancel`, driver);
-      expect(byDriver.data).toMatchObject({ status: 'CANCELLED', cancel_reason: 'DRIVER_CANCELLED' });
-      expect(byDriver.data.passengers.every((p: Body) => p.status === 'CANCELLED')).toBe(true);
+      // S10: the rider keeps the booking and it goes back to dispatch (never to this driver again); with
+      // no other driver nearby it ends as "no drivers", and the rider can retry.
+      expect(byDriver.data).toMatchObject({ status: 'REQUESTED', driver_id: null, cancel_reason: null, dispatch_status: 'SEARCHING' });
+      expect((await expectCall(200, 'get', `/rides/${booked.data.id}`, riderB)).data.dispatch_status).toBe('NO_DRIVERS');
+      expect(byDriver.data.passengers.every((p: Body) => p.status === 'CONFIRMED')).toBe(true);
       // S13: the rider pays nothing when the driver cancels, and it is counted as the driver's metric.
       expect(byDriver.data.cancellation).toMatchObject({ fee_charged: false, fee_bdt: 0, reason: 'DRIVER_CANCELLED' });
       const [metric] = await app.get(DataSource).query('SELECT cancelled_by_driver_id FROM rides WHERE id = $1', [booked.data.id]);
       expect(metric.cancelled_by_driver_id).not.toBeNull();
+      await expectCall(409, 'post', `/rides/${booked.data.id}/accept`, driver); // never to that driver again
       expect(cancelled.data.cancellation).toMatchObject({ fee_charged: false, reason: 'NO_DRIVER_YET' });
     });
 

@@ -91,6 +91,14 @@ export class RealtimeService {
     this.emit('driver', driverRoom(driverId), 'ride:offer', payload);
   }
 
+  /**
+   * `ride:offer:withdrawn` to the driver's own room: an offer closed without their answer (it ran
+   * out, another driver took the ride, the rider cancelled, or nobody was found). A hint only.
+   */
+  offerWithdrawn(driverId: number, payload: Record<string, unknown>): void {
+    this.emit('driver', driverRoom(driverId), 'ride:offer:withdrawn', payload);
+  }
+
   private emit(kind: SocketKind, room: string, event: string, payload: unknown): void {
     try {
       this.namespaces[kind]?.to(room).emit(event, payload);

@@ -21,6 +21,8 @@ export interface RideRow {
   cancel_reason: string | null;
   /** The driver who cancelled after accepting (S13 metric, not a strike); set only by a driver cancel. */
   cancelled_by_driver_id?: number | null;
+  /** Where the search for a driver stands (S10): NONE, SEARCHING, ASSIGNED, NO_DRIVERS or CANCELLED. */
+  dispatch_status?: string;
   created_at: Date;
   accepted_at: Date | null;
   started_at: Date | null;
@@ -102,6 +104,8 @@ export interface RideView {
   started_at: Date | null;
   completed_at: Date | null;
   cancelled_at: Date | null;
+  /** NONE (pull model), SEARCHING, ASSIGNED, NO_DRIVERS (the rider can retry) or CANCELLED. */
+  dispatch_status: string;
   passengers: PassengerView[];
 }
 
@@ -205,6 +209,7 @@ export function toRideView(
     started_at: ride.started_at,
     completed_at: ride.completed_at,
     cancelled_at: ride.cancelled_at,
+    dispatch_status: ride.dispatch_status ?? 'NONE',
     passengers: passengers
       .filter((p) => p.ride_id === ride.id)
       .map((p) => toPassengerView(p, ride, viewer)),

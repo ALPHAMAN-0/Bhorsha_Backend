@@ -86,6 +86,7 @@ function setup(scene: Scene = {}) {
     { refundSoon: vi.fn() } as unknown as SeatRefundService,
     {} as never,
     { rideChanged: vi.fn() } as never,
+    { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
   );
   return { service, ledger, runner };
 }

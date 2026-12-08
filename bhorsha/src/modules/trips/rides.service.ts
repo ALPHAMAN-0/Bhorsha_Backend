@@ -18,6 +18,7 @@ import { PaymentPurpose } from '../ledger/entities/payment-intent.entity.js';
 import type { PaymentView } from '../ledger/payment-views.js';
 import { PaymentsService } from '../ledger/payments.service.js';
 import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
+import { DispatchService, type Withdrawn } from '../dispatch/dispatch.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { CancellationFeeService } from './cancellation-fee.service.js';
 import { CreateRideDto } from './dto/create-ride.dto.js';
@@ -93,6 +94,19 @@ UPDATE ride_passengers
 /** The driver who cancelled after accepting: a metric, not a strike (README §11). */
 const RECORD_DRIVER_CANCEL_SQL = `UPDATE rides SET cancelled_by_driver_id = $2 WHERE id = $1`;
 
+/**
+ * A driver cancelled after accepting and the ride goes back to the search (S10): the ride is
+ * REQUESTED again with no driver, and the waiting seats forget the driver's arrival and ETA.
+ */
+const RESET_FOR_REDISPATCH_SQL = `
+UPDATE rides
+   SET status = 'REQUESTED', driver_id = NULL, vehicle_id = NULL, accepted_at = NULL,
+       cancelled_by_driver_id = $2
+ WHERE id = $1 AND status IN ('ACCEPTED', 'ARRIVED')`;
+const RESET_SEATS_FOR_REDISPATCH_SQL = `
+UPDATE ride_passengers SET arrived_at = NULL, accepted_eta_seconds = NULL
+ WHERE ride_id = $1 AND status = 'CONFIRMED'`;
+
 /** Ends a shared ride whose last waiting seat closed after someone was already dropped off. */
 const COMPLETE_RIDE_SQL = `
 UPDATE rides SET status = 'COMPLETED', completed_at = now() WHERE id = $1`;
@@ -145,6 +159,7 @@ export class RidesService {
     private readonly cancellationFees: CancellationFeeService,
     private readonly realtime: RealtimeService,
     private readonly floodCheck: FloodRouteCheck,
+    private readonly dispatch: DispatchService,
   ) {}
 
   private readonly logger = new Logger(RidesService.name);
@@ -200,7 +215,7 @@ export class RidesService {
       destinationLabel: dto.destination ?? null,
     };
 
-    return inTransaction(this.dataSource, async (tx) => {
+    const view = await inTransaction(this.dataSource, async (tx) => {
       await this.releaseWaitingBooking(tx, user.id, 'NO_DRIVER_FOUND', true);
       const ride = (await tx.one<RideRow>(INSERT_RIDE_SQL, [
         vehicleType,
@@ -222,8 +237,15 @@ export class RidesService {
         ceilingPaisa: price.ceilingPaisa,
         pricingSnapshot: snapshot,
       });
+      if (this.dispatch.enabled) {
+        await this.dispatch.startRun(tx, ride.id);
+      }
       return this.loadRide(tx, ride.id, user);
     });
+    if (this.dispatch.enabled) {
+      await this.dispatch.advanceSoon(view.id); // the first offer goes out at once, after the commit
+    }
+    return view;
   }
 
   /** Rides the user booked, joined or drives, newest first. */
@@ -284,6 +306,8 @@ export class RidesService {
   async cancelRide(user: AuthUser, id: number): Promise<RideView & { cancellation: CancellationView }> {
     let closedSeats: number[] = [];
     let cancellation!: CancellationView;
+    let withdrawn: Withdrawn[] = [];
+    let redispatched = false;
     const view = await inTransaction(this.dataSource, async (tx) => {
       const ride = await tx.one<RideRow>('SELECT * FROM rides WHERE id = $1 FOR UPDATE', [id]);
       if (!ride) {
@@ -306,36 +330,63 @@ export class RidesService {
         if (passengers.some((p) => p.status === 'PICKED_UP')) {
           throw new ConflictException('Drop off every passenger before cancelling the ride');
         }
-        const cancelled = await tx.rows<{ id: number }>(
-          `UPDATE ride_passengers SET status = 'CANCELLED', cancelled_at = now()
-            WHERE ride_id = $1 AND status = 'CONFIRMED'
-          RETURNING id`,
-          [id],
-        );
-        // Someone already dropped off rode and paid: the ride happened, so it ends as
-        // COMPLETED (as when its last rider cancels), not as a ride the driver cancelled.
-        if (ride.status === 'IN_PROGRESS' && passengers.some((p) => p.status === 'DROPPED')) {
-          await tx.rows(COMPLETE_RIDE_SQL, [id]);
+        if (this.canRedispatch(ride, passengers)) {
+          // S10 (README §11): the rider keeps the booking and the search starts again at once, with
+          // priority, never offering the ride to this driver again (their ACCEPTED offer stays on record).
+          await tx.rows(RESET_SEATS_FOR_REDISPATCH_SQL, [id]);
+          await tx.rows(RESET_FOR_REDISPATCH_SQL, [id, user.id]);
+          await this.dispatch.startRun(tx, id, { priority: true });
+          redispatched = true;
+          closedSeats = [];
         } else {
-          await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
+          const cancelled = await tx.rows<{ id: number }>(
+            `UPDATE ride_passengers SET status = 'CANCELLED', cancelled_at = now()
+              WHERE ride_id = $1 AND status = 'CONFIRMED'
+            RETURNING id`,
+            [id],
+          );
+          // Someone already dropped off rode and paid: the ride happened, so it ends as
+          // COMPLETED (as when its last rider cancels), not as a ride the driver cancelled.
+          if (ride.status === 'IN_PROGRESS' && passengers.some((p) => p.status === 'DROPPED')) {
+            await tx.rows(COMPLETE_RIDE_SQL, [id]);
+          } else {
+            await tx.rows(CANCEL_RIDE_SQL, [id, 'DRIVER_CANCELLED']);
+          }
+          closedSeats = cancelled.map((seat) => seat.id);
+          // The rider pays nothing when the driver cancels; it is counted as the driver's metric.
+          await tx.rows(RECORD_DRIVER_CANCEL_SQL, [id, user.id]);
         }
-        closedSeats = cancelled.map((seat) => seat.id);
-        // The rider pays nothing when the driver cancels; it is counted as the driver's metric.
-        // TODO(S10): re-dispatch the ride with priority (README §11); until then it ends cancelled.
-        await tx.rows(RECORD_DRIVER_CANCEL_SQL, [id, user.id]);
-        this.logger.log(`Driver ${user.id} cancelled ride ${id} after accepting`);
+        this.logger.log(`Driver ${user.id} cancelled ride ${id} after accepting${redispatched ? ' (re-dispatched)' : ''}`);
         cancellation = driverCancelledView();
       } else {
         const seat = await this.cancelOwnSeat(tx, ride, passengers, user.id);
         closedSeats = [seat.id];
         cancellation = await this.chargeCancellationFee(tx, ride, seat);
+        withdrawn = await this.dispatch.closeRun(tx, id); // a ride still searching stops offering
       }
       return this.loadRide(tx, id, user);
     });
     void this.realtime.rideChanged(id);
+    this.dispatch.notifyWithdrawn(withdrawn);
+    if (redispatched) {
+      await this.dispatch.advanceSoon(id);
+    }
     // After the commit: give back what the cancelled seats paid by bKash (FR-PA-4).
     this.seatRefunds.refundSoon(closedSeats, 'CANCELLED');
     return { ...view, cancellation };
+  }
+
+  /**
+   * A driver's cancel sends the ride back to dispatch only when dispatch is on, the driver has not
+   * reached the rider yet (ACCEPTED or ARRIVED, nobody on board) and the ride carries just the
+   * booking rider: co-riders who joined, and routes a driver offered, still end as cancelled.
+   */
+  private canRedispatch(ride: RideRow, passengers: PassengerRow[]): boolean {
+    if (!this.dispatch.enabled || (ride.status !== 'ACCEPTED' && ride.status !== 'ARRIVED')) {
+      return false;
+    }
+    const live = passengers.filter((p) => p.status === 'CONFIRMED');
+    return live.length > 0 && live.every((p) => p.join_request_id === null);
   }
 
   /**
@@ -527,6 +578,8 @@ export class RidesService {
     }
     await tx.rows(CANCEL_SEAT_SQL, [seat.id]);
     await tx.rows(CANCEL_RIDE_SQL, [ride.id, reason]);
+    // The ride is not searched any more: its open offers close (a hint to those drivers).
+    this.dispatch.notifyWithdrawn(await this.dispatch.closeRun(tx, ride.id));
   }
 
   /**

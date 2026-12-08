@@ -17,7 +17,7 @@ const booking = {
 };
 
 /** A fake database and pricing for createRide(): every insert answers with ride 8. */
-function setup() {
+function setup(dispatchOn = false) {
   const price = {
     farePaisa: 19_500,
     ceilingPaisa: 30_000,
@@ -38,6 +38,13 @@ function setup() {
     release: vi.fn(),
     query,
   };
+  const dispatch = {
+    enabled: dispatchOn, // off: the pull model
+    startRun: vi.fn().mockResolvedValue(1),
+    advanceSoon: vi.fn().mockResolvedValue(undefined),
+    closeRun: vi.fn().mockResolvedValue([]),
+    notifyWithdrawn: vi.fn(),
+  };
   const service = new RidesService(
     pricingService as unknown as PricingService,
     { createQueryRunner: () => runner } as unknown as DataSource,
@@ -47,11 +54,12 @@ function setup() {
     {} as never,
     { rideChanged: vi.fn() } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
+    dispatch as never,
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();
   internals.loadRide = vi.fn().mockResolvedValue({ id: 8 });
-  return { service, pricingService, query };
+  return { service, pricingService, query, dispatch };
 }
 
 describe('RidesService.createRide: the locked price (S3, S11)', () => {
@@ -77,5 +85,22 @@ describe('RidesService.createRide: the locked price (S3, S11)', () => {
       destinationLabel: 'Gulshan',
     });
     expect(seatInsert[1]).toContain(19_500);
+  });
+});
+
+describe('RidesService.createRide: dispatch (S10)', () => {
+  it('opens a dispatch run in the booking transaction, then offers the ride after the commit', async () => {
+    const { service, dispatch } = setup(true);
+    await service.createRide(rider, booking as never);
+    expect(dispatch.startRun).toHaveBeenCalledWith(expect.anything(), 8);
+    expect(dispatch.advanceSoon).toHaveBeenCalledWith(8);
+    expect(dispatch.startRun.mock.invocationCallOrder[0]).toBeLessThan(dispatch.advanceSoon.mock.invocationCallOrder[0]);
+  });
+
+  it('starts nothing with dispatch off: drivers pull the open rides', async () => {
+    const { service, dispatch } = setup(false);
+    await service.createRide(rider, booking as never);
+    expect(dispatch.startRun).not.toHaveBeenCalled();
+    expect(dispatch.advanceSoon).not.toHaveBeenCalled();
   });
 });

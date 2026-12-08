@@ -113,6 +113,10 @@ docker compose down -v
 | `FLOOD_CORRIDOR_METERS`, `DEEP_WATER_DEFAULT_HOURS` | `50`, `3` | A route within this many metres of confirmed deep water is not offered to a BIKE; a DEEP_WATER zone rule lasts this many hours when no `ends_at` is sent ([flood check](#flood-route-check-and-zone-rules)) |
 | `REDIS_URL` | empty | Optional. `redis://` or `rediss://` URL (e.g. a free Upstash database). Set: live driver locations and socket tickets live in Redis and several API instances share them. Empty: they stay in memory (local development, tests, one free Render instance) |
 | `REALTIME_STALE_SECONDS` | `15` | A driver silent this long leaves the available-drivers sets (swept every 5 s) |
+| `DISPATCH_ENABLED` | `true` | `true`: a booked ride is offered to nearby drivers one by one, then to a wave ([Dispatch](#dispatch-siam-srcmodulesdispatch)). `false`: the old pull model, every driver sees the open rides within 3 km and any of them can accept |
+| `DISPATCH_OFFER_SECONDS` | `12` | How long one offer stays open before it expires and the next driver is asked (3 to 120) |
+| `DISPATCH_SEQUENTIAL_OFFERS`, `DISPATCH_WAVE_SIZE` | `3`, `3` | Offers made one at a time, then how many drivers the wave asks together |
+| `DISPATCH_RADIUS_KM`, `DISPATCH_WIDE_RADIUS_KM` | `3`, `5` | Drivers are searched within the radius; with fewer than 5 eligible drivers, within the wide radius. The pickup ETA uses `PICKUP_ETA_SPEED_KMH` |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
@@ -300,8 +304,10 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/vehicles/:id` | Owner driver | One vehicle |
 | PATCH | `/vehicles/:id` | Owner driver | Update a vehicle |
 | DELETE | `/vehicles/:id` | Owner driver | Soft delete; 409 if it's on an active ride or open offer |
-| GET | `/rides/open` | Driver | Open requests within 3 km |
-| POST | `/rides/:id/accept` | Driver | Accept; the first accept wins (row lock), the others get 409 |
+| GET | `/rides/open` | Driver | With dispatch on: only the rides offered to you right now (each with an `offer`, see [Dispatch](#dispatch-siam-srcmodulesdispatch)). With `DISPATCH_ENABLED=false`: open requests within 3 km |
+| POST | `/rides/:id/accept` | Driver | Accept. With dispatch on you need an open offer of this ride (409 otherwise); the first accept wins (row lock), the others get 409 |
+| GET | `/dispatch/offers/my` | Driver | The offer you hold now (at most one): fare, trip distance and time, pickup ETA, coarse destination, `expiresAt` |
+| POST | `/dispatch/offers/:id/decline` | Driver | Turn an offer down; the search moves on to the next driver at once (409 when it already ran out or was taken) |
 | POST | `/rides/:id/arrive` | Assigned driver | Arrived at the next pickup |
 | POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN |
 | POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one. A trip over 1.5 times its predicted time also pays the driver jam protection (`jamProtectionTk`) |
@@ -316,7 +322,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | Method | Path | Access | What it does |
 |---|---|---|---|
 | GET | `/rides/quote` | Rider | Fare for a trip before booking, with `predicted_minutes`, `per_min_bdt`, `surge_multiplier` and `surge_label`; nothing is stored. Send `origin_lat` and `origin_lng` to measure surge around the pickup; add `dest_lat` and `dest_lng` to run the flood check (`vehicle_types_offered`, `blocked`) |
-| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare. 422 with the reason when the vehicle type is banned on the route ([flood check](#flood-route-check-and-zone-rules)) |
+| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare. 422 with the reason when the vehicle type is banned on the route ([flood check](#flood-route-check-and-zone-rules)). With dispatch on the search for a driver starts at once (`dispatch_status` `SEARCHING`) |
+| POST | `/rides/:id/dispatch/retry` | Rider who booked | Search again after "no drivers" (`dispatch_status` `NO_DRIVERS`); 403 for anyone else, 409 when the ride is not in that state |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
 | GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
@@ -336,6 +343,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
+| GET | `/dispatch/attempts` | Support+ | The dispatch inspector: offers made to drivers, newest first (`rideId`, `driverId`, `status`, `limit`, `cursor`) |
+| GET | `/dispatch/rides/:rideId` | Support+ | One ride's dispatch: its state and every offer made, oldest first |
 | POST | `/cases` | Any user | Report an overcharge, a safety issue or a co-rider |
 | GET | `/cases` | Support+ | Case queue; filter by status |
 | GET | `/cases/:id` | Reporter or Support+ | One case |
@@ -416,6 +425,49 @@ README §15, FR-FL-2 and FR-FL-4. A **zone rule** bans some vehicle types in an 
 
 **Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules, the only source today) and `ReportedFloodHazardSource`, an empty stub. **R11's user flood reports and voting plug in there**: R11 only has to implement `ReportedFloodHazardSource.confirmedHazards()` (reports confirmed by 3 votes in 60 minutes or one trusted reporter, not older than 3 hours) and the quote and booking checks pick them up. Nothing notifies riders or drivers yet.
 
+### Dispatch: Siam (`src/modules/dispatch`)
+
+README §11 (FR-MA-1, FR-MA-2). A booked ride is offered to nearby drivers one by one; if the first 3 do not take it, the next 3 are asked together. `DISPATCH_ENABLED=false` switches all of this off and brings back the pull model.
+
+**Flow.**
+
+1. `POST /rides` commits the booking (the ride stays `REQUESTED`, `dispatch_status` `SEARCHING`), then the first offer goes out at once.
+2. **Candidates.** The 15 nearest available drivers within 3 km (from the live location store, `LocationService.nearbyDrivers`); with fewer than 5 eligible ones, the same within 5 km. A driver must be verified, `ONLINE`, not suspended, within the dues limit, own a vehicle of the ride's type, have no active ride and no open offer (a driver is reserved while an offer is open: a unique index allows one `OFFERED` row per driver). A driver carries one ride at a time, so a shared booking needs no extra seat check. Ranking: shortest pickup ETA (straight-line distance at `PICKUP_ETA_SPEED_KMH`, until a road-routing provider exists), then the driver idle the longest (since their last finished ride), then the better average rating (unrated last), then the lower id.
+3. **Offers.** Offer 1 goes to the best driver and is open `DISPATCH_OFFER_SECONDS` (12). A decline, or the end of the time, moves on to the next best driver at once. After 3 sequential offers without an accept, the next 3 drivers are asked together (a wave, same expiry). The first to accept wins; the other wave offers are `WITHDRAWN` and those drivers get `ride:offer:withdrawn`. When the wave ends too, or no candidate is left, the search ends: `dispatch_status` is `NO_DRIVERS`, the ride stays `REQUESTED` and the rider can call `POST /rides/:id/dispatch/retry` (a new round, from the nearest driver). The rider's own cancel, or booking again, stops the search and withdraws open offers. Safety net: a run never lasts longer than `(DISPATCH_SEQUENTIAL_OFFERS + 1) x DISPATCH_OFFER_SECONDS x 2 + 60` seconds.
+4. **Accept.** `POST /rides/:id/accept` succeeds only for a driver with an open (unexpired) offer of that ride, 409 otherwise. The ride row is locked, so of several drivers accepting at the same moment exactly one wins (`test/dispatch-concurrency-50.e2e-spec.ts` runs 50 at once). Dispatch lifts the old "booked within 10 minutes" window: the offer's expiry guards the accept.
+5. **Re-dispatch.** When the driver cancels after accepting (ride `ACCEPTED` or `ARRIVED`, only the booking rider on it), the ride goes back to `REQUESTED` with no driver, its seat forgets the arrival and ETA, and a new round starts at once with priority (served first; offers carry `priority: true`). That driver is never offered the ride again (their `ACCEPTED` attempt stays on record) and `cancelled_by_driver_id` is set as before: the rider pays nothing. A ride with co-riders who joined, or a route a driver offered, is still cancelled as before. With dispatch off the ride ends `CANCELLED` as before.
+
+**State** is in Postgres only, so a restart or a second API instance is safe: table `dispatch_attempts` (`ride_id`, `driver_id`, `round`, `sequence`, `mode` `SEQUENTIAL|WAVE`, `status` `OFFERED|ACCEPTED|DECLINED|EXPIRED|WITHDRAWN`, `distance_m`, `eta_seconds`, `offered_at`, `expires_at`, `responded_at`) and `rides.dispatch_status` (`NONE` when dispatch is off, `SEARCHING`, `ASSIGNED`, `NO_DRIVERS`, `CANCELLED`), `dispatch_round`, `dispatch_priority`, `dispatch_started_at`, `dispatch_finished_at`. `round` counts the runs of a ride (1, then 2 after a retry or a re-dispatch); `sequence` is the place of the offer in the run (1 to 3 one by one, 4 to 6 the wave). A job (`DispatchAdvance`, every second) claims rides whose offer ended with `FOR UPDATE SKIP LOCKED` and takes the next step; every transaction locks the ride row first, then its attempts. `GET /rides/:id` shows `dispatch_status`.
+
+**What the driver sees before accepting (FR-MA-2).** The offer, from `GET /dispatch/offers/my`, `GET /rides/open` (as `offer`) and the `ride:offer` socket event:
+
+```json
+{ "offerId": 22, "rideId": 41, "round": 1, "sequence": 1, "mode": "SEQUENTIAL", "priority": false,
+  "expiresAt": "2026-12-08T10:00:12.000Z", "expiresInSeconds": 12,
+  "vehicleType": "CAR", "isShared": false, "seatsFree": 0,
+  "destinationArea": { "lat": 23.79, "lng": 90.42, "approximate": true },
+  "tripDistanceKm": 6.5, "predictedMinutes": 17, "fareTk": 185.5,
+  "pickupDistanceKm": 1.23, "pickupEtaSeconds": 222 }
+```
+
+The destination is rounded to 2 decimals of a degree (about 1 km); the pickup, the drop-off coordinates, the address labels and the rider's name are not in it. The exact addresses come with the ride after accepting (`GET /rides/:id`). `GET /rides/open` keeps its old fields (`rideId`, `vehicleType`, `isShared`, `seatsFree`, `fareTk`, `distanceKm` = distance to the pickup) and adds `offer`.
+
+**Socket events** (to `driver:{id}` in `/driver`; hints, the REST calls are the truth):
+
+| Event | Payload |
+|---|---|
+| `ride:offer` | The offer above |
+| `ride:offer:withdrawn` | `{ offerId, driverId, rideId, reason }`, `reason` is `EXPIRED` (ran out), `TAKEN` (another driver accepted), `CANCELLED` (the rider left) or `NO_DRIVERS` |
+
+The rider's app gets the usual `ride:updated` when the search ends or the ride is accepted.
+
+**Dispatch inspector (ops console).** Both for Support and Admin, in the usual `{ success, data, meta }` envelope.
+
+- `GET /dispatch/attempts?rideId=&driverId=&status=&limit=&cursor=`: newest first; `limit` 1 to 100 (default 20); `cursor` is the id of the last row you have, and `meta.nextCursor` is the next one (`null` on the last page). Items: `{ id, rideId, driverId, driverName, round, sequence, mode, status, distanceM, etaSeconds, offeredAt, expiresAt, respondedAt }` (`respondedAt` is `null` while `OFFERED` and for `EXPIRED`).
+- `GET /dispatch/rides/:rideId`: `{ rideId, rideStatus, dispatchStatus, startedAt, finishedAt, attempts: [...] }`, the attempts oldest first (the timeline), the same items. 404 for an unknown ride.
+
+**Tests.** `src/modules/dispatch/*.spec.ts` (ranking and tie-breaks, radius widening, the 3 + wave sequence, expiry, decline, accept and withdraw, retry, the offer hiding addresses, the inspector's roles and query checks); `test/dispatch.e2e-spec.ts` (the whole flow through the API, re-dispatch, filters, inspector) and `test/dispatch-concurrency-50.e2e-spec.ts` (50 offered drivers accept one ride at once: exactly one wins). The offers run out by editing `expires_at` in the e2e tests, not by waiting 12 s.
+
 ### Live tracking and sockets: Siam (`src/modules/realtime`)
 
 README §10. A rider follows the driver live over Socket.IO. **Commands never go through the socket** (accept, arrive, cancel stay on REST); socket events are hints that carry the ride `version`. A client drops an event whose version is not newer than the one it holds, and calls `GET /rides/:id` after a reconnect.
@@ -456,9 +508,10 @@ The handshake runs the same check as the HTTP guard (signature, expiry, then the
 |---|---|---|
 | `ride:updated` | `ride:{id}` in `/rider` and `/driver`, and `ops:dhaka` | `{ rideId, status, version, at }` after accept, arrive, pickup, drop-off, no-show and cancel |
 | `driver:location` | `ride:{id}` of each active ride of the driver in `/rider`; `ops:dhaka` | `{ driverId, rideId, lat, lng, at }`. Only the driver's position: co-riders never get another rider's data. The ops copy carries the first active ride, or `null` |
-| `ride:offer` | `driver:{id}` in `/driver` | The offer payload (used by dispatch, S10) |
+| `ride:offer` | `driver:{id}` in `/driver` | The offer (fare, trip, pickup ETA, coarse destination), see [Dispatch](#dispatch-siam-srcmodulesdispatch) |
+| `ride:offer:withdrawn` | `driver:{id}` in `/driver` | `{ offerId, driverId, rideId, reason }`: an offer closed without your answer |
 
-**Server side.** `RealtimeService` (global) has `rideUpdated(rideId, status, version)`, `rideChanged(rideId)` (reads the status and version, never throws; the ride services call it after their commit), `driverLocation(...)` and `offerToDriver(driverId, payload)`. `LocationService` has `nearbyDrivers(vehicleType, lat, lng, radiusKm, limit)` for dispatch.
+**Server side.** `RealtimeService` (global) has `rideUpdated(rideId, status, version)`, `rideChanged(rideId)` (reads the status and version, never throws; the ride services call it after their commit), `driverLocation(...)`, `offerToDriver(driverId, payload)` and `offerWithdrawn(driverId, payload)`. `LocationService` has `nearbyDrivers(vehicleType, lat, lng, radiusKm, limit)` for dispatch.
 
 **Redis keys** (or the in-memory twin, behind the `LocationStore` interface): `drivers:geo:{bike|car|cng}` (GEO set of available drivers: ONLINE with no active ride), `driver:{id}:state` (15 s TTL), `drivers:lastseen` (sorted set; every 5 s a sweep removes drivers not seen for `REALTIME_STALE_SECONDS` from the GEO sets), `socket:ticket:{hash}` (60 s). With `REDIS_URL`, `main.ts` also sets the Socket.IO Redis adapter, so a room event reaches sockets on every API instance. Postgres keeps `driver_profiles.last_lat/last_lng/last_location_at` as before.
 
@@ -497,7 +550,8 @@ bhorsha/
 │       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
 │       ├── notify/              no table: email through SMTP (Numman)
 │       ├── flood/               zone_rules: zone rules, flood corridor check, hazard source port (Siam, S12)
-│       └── realtime/            ride_breadcrumbs: live locations, Socket.IO gateways, /ops/live (Siam, S9)
+│       ├── realtime/            ride_breadcrumbs: live locations, Socket.IO gateways, /ops/live (Siam, S9)
+│       └── dispatch/            dispatch_attempts: offers to nearby drivers, one by one then a wave (Siam, S10)
 ├── test/                        end-to-end tests (Vitest + Supertest)
 ├── doc/                         databaseSQL.md, draw.io diagrams, setup photos
 ├── docker-compose.yml           PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit
@@ -543,7 +597,7 @@ The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](do
 | `pnpm test:cov` | Unit tests with coverage |
 | `pnpm test:e2e` | End-to-end tests (`test/*.e2e-spec.ts`); need the database running |
 | `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 58 endpoints, end to end. Needs the database (after `pnpm migration:run`) and Mailpit |
-| `pnpm test:concurrency` | Only the load test: 50 parallel requests for the last seat |
+| `pnpm test:concurrency` | Only the load test: 50 parallel requests for the last seat (the 50-driver dispatch race is `test/dispatch-concurrency-50.e2e-spec.ts`, run with `pnpm test:e2e`) |
 
 The unit tests cover the guards (including the `x-user-id` fallback), the error filter and its PostgreSQL map, register and login, user management, driver verification and fare rules. `test/all-endpoints.e2e-spec.ts` logs in with real tokens and creates its own accounts; only the seed admin must exist. The concurrency test sends `x-user-id`, so run it with `ALLOW_X_USER_ID=true` in `.env`. The end-to-end tests add rows to the database on every run; [doc/API-TESTING.md](doc/API-TESTING.md) shows how to run them on a throwaway database.
 
@@ -588,7 +642,7 @@ Built from the old "not built yet" list:
 
 Each seat pays its own fee, so on a shared ride only the rider who cancels is charged. The fee is posted in the cancel's transaction (`cancel-fee:<seat id>`, `cancellationFee()` in `postings.ts`). A seat paid by bKash pays it from the held fare and the rest is refunded; a cash seat (or what the payment doesn't hold) becomes the rider's unpaid dues, collected with their next cash fare. The seat keeps the fee, the part taken from the payment and, when free, the reason (`cancel_fee_paisa`, `cancel_fee_from_held_paisa`, `cancel_fee_waived_reason`). `GET /rides/:id/cancel-fee` answers the same question without cancelling.
 
-When a driver cancels after accepting, the rider pays nothing and the ride gets `cancelled_by_driver_id`: a metric, not a strike. TODO(S10): re-dispatch with priority; until then the ride ends CANCELLED. A no-show fee is not built.
+When a driver cancels after accepting, the rider pays nothing and the ride gets `cancelled_by_driver_id`: a metric, not a strike. With dispatch on, the ride goes back to the search with priority (see [Dispatch](#dispatch-siam-srcmodulesdispatch)); with `DISPATCH_ENABLED=false` it ends CANCELLED. A no-show fee is not built.
 
 Logins and phone codes are limited per phone and per network ([limits](#limits-on-logins-and-codes-readme-18)). Not built yet: a general rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 

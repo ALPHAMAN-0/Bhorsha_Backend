@@ -81,6 +81,7 @@ function setup(scene: Scene = {}) {
     { refundSoon: vi.fn() } as unknown as SeatRefundService,
     new CancellationPolicy({ get: () => undefined } as unknown as ConfigService),
     { rideChanged } as unknown as RealtimeService,
+    { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
   );
   const ran = (part: string) =>
     query.mock.calls.some(([sql]) => sql.includes(part));
@@ -197,6 +198,7 @@ describe('DriverRidesService.accept', () => {
       {} as SeatRefundService,
       new CancellationPolicy({ get: () => undefined } as unknown as ConfigService),
       { rideChanged } as unknown as RealtimeService,
+      { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
     );
     return { service, query, rideChanged };
   }

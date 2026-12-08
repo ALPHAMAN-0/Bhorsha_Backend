@@ -223,6 +223,23 @@ export function validateEnv(config: Record<string, unknown>) {
   }
   wholeIn('REALTIME_STALE_SECONDS', 5, 600, 'a whole number of seconds');
 
+  // --- Dispatch (S10, README §11): offers to nearby drivers, one by one and then a wave ---
+  if (set('DISPATCH_ENABLED') && config.DISPATCH_ENABLED !== 'true' && config.DISPATCH_ENABLED !== 'false') {
+    errors.push('DISPATCH_ENABLED must be true or false (false: drivers pick up open rides themselves)');
+  }
+  wholeIn('DISPATCH_OFFER_SECONDS', 3, 120, 'a whole number of seconds');
+  wholeIn('DISPATCH_SEQUENTIAL_OFFERS', 1, 10, 'a whole number');
+  wholeIn('DISPATCH_WAVE_SIZE', 1, 10, 'a whole number');
+  wholeIn('DISPATCH_RADIUS_KM', 1, 30, 'a whole number of kilometres');
+  wholeIn('DISPATCH_WIDE_RADIUS_KM', 1, 50, 'a whole number of kilometres');
+  if (
+    set('DISPATCH_RADIUS_KM') &&
+    set('DISPATCH_WIDE_RADIUS_KM') &&
+    Number(config.DISPATCH_WIDE_RADIUS_KM) < Number(config.DISPATCH_RADIUS_KM)
+  ) {
+    errors.push('DISPATCH_WIDE_RADIUS_KM must not be smaller than DISPATCH_RADIUS_KM');
+  }
+
   if (errors.length > 0) {
     throw new Error(`[EnvValidationError] Environment boot validation failed:\n  - ${errors.join('\n  - ')}`);
   }

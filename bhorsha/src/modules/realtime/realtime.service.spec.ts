@@ -97,6 +97,17 @@ describe('RealtimeService.offerToDriver', () => {
   });
 });
 
+describe('RealtimeService.offerWithdrawn', () => {
+  it('goes to the driver room as ride:offer:withdrawn', () => {
+    const { service, driver, rider } = setup();
+    service.offerWithdrawn(5, { offerId: 7, rideId: 8, reason: 'TAKEN' });
+    expect(driver).toEqual([
+      { room: 'driver:5', event: 'ride:offer:withdrawn', payload: { offerId: 7, rideId: 8, reason: 'TAKEN' } },
+    ]);
+    expect(rider).toEqual([]);
+  });
+});
+
 describe('RealtimeService without sockets', () => {
   it('does nothing before a gateway registered, and survives a namespace that throws', () => {
     const service = new RealtimeService({ query: vi.fn() } as unknown as DataSource);
