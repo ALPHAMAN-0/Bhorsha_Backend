@@ -35,6 +35,14 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /fare-rules/history': 'Looked at the fare rule history',
   'PATCH /fare-rules/:id': 'Changed a fare rule',
 
+  // flood
+  'GET /zone-rules/active': 'Looked at the zones in force now',
+  'POST /zone-rules': 'Created a zone rule',
+  'GET /zone-rules': 'Looked at the zone rules',
+  'GET /zone-rules/:id': 'Looked at a zone rule',
+  'PATCH /zone-rules/:id': 'Changed a zone rule',
+  'DELETE /zone-rules/:id': 'Removed a zone rule',
+
   // trips
   'GET /rides/quote': 'Checked a fare',
   'POST /rides': 'Booked a ride',

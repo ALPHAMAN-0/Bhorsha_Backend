@@ -63,6 +63,16 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('CHANGE_AS_CREDIT must be true or false');
   }
 
+  // --- Flood (S12, README §15): the corridor around confirmed deep water and the default report lifetime ---
+  const numberIn = (key: string, min: number, max: number) => {
+    const value = config[key];
+    if (set(key) && !(typeof value === 'string' && /^\d{1,5}(\.\d{1,2})?$/.test(value) && Number(value) >= min && Number(value) <= max)) {
+      errors.push(`${key} must be a number from ${min} to ${max}`);
+    }
+  };
+  numberIn('FLOOD_CORRIDOR_METERS', 0, 5000);
+  numberIn('DEEP_WATER_DEFAULT_HOURS', 0.25, 48);
+
   // --- Cancellation fee (S13, README §11): the free window, the ETA rule and the fee ---
   const whole = (key: string, min: number, max: number) => {
     const value = config[key];

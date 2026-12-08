@@ -37,3 +37,20 @@ describe('validateEnv: pricing settings (S11)', () => {
     expect(() => validateEnv({ ...base, [key]: value })).toThrow(message);
   });
 });
+
+describe('validateEnv: flood settings (S12)', () => {
+  it('accepts the documented values and leaving them out', () => {
+    expect(() => validateEnv({ ...base, FLOOD_CORRIDOR_METERS: '50', DEEP_WATER_DEFAULT_HOURS: '3' })).not.toThrow();
+    expect(() => validateEnv({ ...base, DEEP_WATER_DEFAULT_HOURS: '1.5' })).not.toThrow();
+  });
+
+  it.each([
+    ['FLOOD_CORRIDOR_METERS', '-1'],
+    ['FLOOD_CORRIDOR_METERS', 'wide'],
+    ['FLOOD_CORRIDOR_METERS', '9000'],
+    ['DEEP_WATER_DEFAULT_HOURS', '0'],
+    ['DEEP_WATER_DEFAULT_HOURS', '100'],
+  ])('refuses %s=%s', (key, value) => {
+    expect(() => validateEnv({ ...base, [key]: value })).toThrow(key);
+  });
+});
