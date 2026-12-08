@@ -1,8 +1,10 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { paisaToTk } from '../../common/money.js';
 import { assertNotSuspended } from '../../common/suspension.js';
 import { LedgerService } from '../ledger/ledger.service.js';
+import { gpsRejection } from '../realtime/gps-filter.js';
+import { LocationService } from '../realtime/location.service.js';
 import { Repository } from 'typeorm';
 import { UpdateLocationDto } from './dto/update-location.dto.js';
 import { UpdateStatusDto } from './dto/update-status.dto.js';
@@ -18,6 +20,7 @@ export class DriversService {
     @InjectRepository(DriverProfile)
     private readonly drivers: Repository<DriverProfile>,
     private readonly ledger: LedgerService,
+    private readonly locations: LocationService,
   ) {}
 
   async findMe(userId: number): Promise<DriverProfile> {
@@ -52,6 +55,9 @@ export class DriversService {
       }
     }
     await this.drivers.update({ userId }, { status: dto.status });
+    if (!goingOnline) {
+      void this.locations.driverOffline(userId); // out of the live GEO sets at once
+    }
     return { ...profile, status: dto.status };
   }
 
@@ -60,12 +66,31 @@ export class DriversService {
     dto: UpdateLocationDto,
   ): Promise<DriverProfile> {
     const profile = await this.findMe(userId);
+    // README §10: bad accuracy, mock locations and impossible speeds are refused, nothing is saved.
+    const rejection = gpsRejection(
+      dto,
+      profile.lastLat !== null && profile.lastLng !== null && profile.lastLocationAt
+        ? { lat: profile.lastLat, lng: profile.lastLng, at: profile.lastLocationAt }
+        : null,
+    );
+    if (rejection) {
+      throw new UnprocessableEntityException(rejection);
+    }
     const location = {
       lastLat: dto.lat,
       lastLng: dto.lng,
       lastLocationAt: new Date(),
     };
     await this.drivers.update({ userId }, location);
+    // After the write: the live store, the ride rooms and ops. Never throws.
+    void this.locations.record({
+      driverId: userId,
+      status: profile.status,
+      lat: dto.lat,
+      lng: dto.lng,
+      accuracyM: dto.accuracyM,
+      at: location.lastLocationAt,
+    });
     return { ...profile, ...location };
   }
 }

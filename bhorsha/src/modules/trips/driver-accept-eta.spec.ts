@@ -42,6 +42,7 @@ function setup(profile: { lastLat: number | null; lastLng: number | null }) {
     {} as LedgerService,
     {} as SeatRefundService,
     new CancellationPolicy({ get: (key: string) => (key === 'PICKUP_ETA_SPEED_KMH' ? '36' : undefined) } as unknown as ConfigService),
+    { rideChanged: vi.fn() } as never,
   );
   const etaUpdates = () =>
     query.mock.calls.filter(([sql]) => sql.includes('SET accepted_eta_seconds')).map(([, params]) => params);

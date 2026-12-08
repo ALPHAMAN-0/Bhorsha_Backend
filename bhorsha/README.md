@@ -110,7 +110,9 @@ docker compose down -v
 | `TRAVEL_SPEED_KMH_BIKE`, `_CAR`, `_CNG` | `30`, `30`, `22` | Free-flow speed of each vehicle type, for the predicted trip minutes of a quote ([fare formula](#the-fare-formula)) |
 | `TRAFFIC_PEAK_HOURS`, `TRAFFIC_PEAK_FACTOR` | `7-10,17-21`, `1.6` | Dhaka rush hours (UTC+6) and how much slower trips are then |
 | `SURGE_ENABLED`, `SURGE_STEP` | `false`, `0.25` | Surge from open requests vs online drivers near the pickup; off means always 1.0. `SURGE_STEP` is added per extra request per driver; the surge never goes above 1.5 |
-| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code yet |
+| `REDIS_URL` | empty | Optional. `redis://` or `rediss://` URL (e.g. a free Upstash database). Set: live driver locations and socket tickets live in Redis and several API instances share them. Empty: they stay in memory (local development, tests, one free Render instance) |
+| `REALTIME_STALE_SECONDS` | `15` | A driver silent this long leaves the available-drivers sets (swept every 5 s) |
+| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code |
 
 The API checks the required values at start-up (`src/config/env.validation.ts`) and refuses to start if one is missing. Values set in the shell win over `.env`, so `PORT=3100 pnpm start:dev` works for a one-off change.
 
@@ -393,6 +395,54 @@ shared = min(solo x (1 - share discount), legal ceiling)
 - **Jam protection.** At drop-off, if pickup to drop-off took more than 1.5 x the predicted minutes, the platform pays the driver `per_min x` the minutes beyond that line, at most half of that passenger's commission (ledger transfer `jam:<passengerId>`, once). The rider's price never changes.
 - **Commission rate.** The rate in force when a ride is booked or a seat joined (`COMMISSION_BPS`) is written into `pricing_snapshot.commissionBps` and used at drop-off, so a later change of the setting doesn't touch an existing booking.
 
+### Live tracking and sockets: Siam (`src/modules/realtime`)
+
+README §10. A rider follows the driver live over Socket.IO. **Commands never go through the socket** (accept, arrive, cancel stay on REST); socket events are hints that carry the ride `version`. A client drops an event whose version is not newer than the one it holds, and calls `GET /rides/:id` after a reconnect.
+
+| Method | Path | Access | What it does |
+|---|---|---|---|
+| POST | `/realtime/ticket` | Logged in (with a token) | A one-time socket ticket, valid 60 s, bound to your user and login session: `{ ticket, expiresInSeconds }` |
+| GET | `/ops/live` | Support+ | Snapshot for the ops map: online drivers (last location, vehicle types, current ride) and active rides (status, version) |
+| GET | `/rides/:id/driver-location` | The ride's passengers, its driver, Support+ | The driver's last known position and its age: `{ rideId, rideStatus, rideVersion, driverId, lat, lng, at, ageSeconds }`. Anyone else gets 404, like a ride that does not exist |
+| PUT | `/drivers/me/location` | Driver | Unchanged, plus optional `accuracyM` and `isMock`. 422 for accuracy worse than 50 m, a mock location, or a jump above 150 km/h from the last point (older than 60 s counts as no earlier point) |
+
+**Connecting.** Namespaces on the API's own port (no `/api/v1` prefix; the path is the default `/socket.io`):
+
+| Namespace | Who may connect | Joined on connect |
+|---|---|---|
+| `/driver` | Drivers | `driver:{userId}` (offers for dispatch, S10) |
+| `/rider` | Riders | nothing |
+| `/ops` | Support, Admin | `ops:dhaka` (the one default city) |
+
+```js
+import { io } from 'socket.io-client';
+const socket = io('https://api.example.com/rider', { auth: { token: accessToken } });   // or { ticket }
+socket.on('connect_error', (e) => console.log(e.message, e.data?.status));               // 401 or 403
+```
+
+The handshake runs the same check as the HTTP guard (signature, expiry, then the user and the login session are read fresh: a revoked session or a deactivated user is refused), then checks the role of the namespace. Send the access token as `auth.token` (or an `Authorization: Bearer` header from a non-browser client), never in the URL. A web app that keeps its JWT in an httpOnly cookie calls `POST /realtime/ticket` from its server-side proxy and gives the ticket to the browser, which connects with `auth: { ticket }`. A ticket works once and then for nothing; an unknown, used or expired one is refused, and the session is checked again when it is used. Access tokens are checked at the handshake and again at every `ride:join`: a socket whose session ended is told so and closed at its next join, but is not closed by itself.
+
+**Messages from the client** (with an acknowledgement callback; `/driver` and `/rider` only):
+
+| Event | Payload | Answer |
+|---|---|---|
+| `ride:join` | `{ rideId: 8 }` | `{ ok: true, rideId, status, version }` or `{ ok: false, error }`. Only the ride's driver and its own live passengers (seat CONFIRMED or PICKED_UP) may join, only while the ride is not COMPLETED or CANCELLED. Not your ride, no such ride and a bad payload give the same refusal, so nothing leaks |
+| `ride:leave` | `{ rideId: 8 }` | `{ ok: true, rideId }` |
+
+**Events from the server:**
+
+| Event | Sent to | Payload |
+|---|---|---|
+| `ride:updated` | `ride:{id}` in `/rider` and `/driver`, and `ops:dhaka` | `{ rideId, status, version, at }` after accept, arrive, pickup, drop-off, no-show and cancel |
+| `driver:location` | `ride:{id}` of each active ride of the driver in `/rider`; `ops:dhaka` | `{ driverId, rideId, lat, lng, at }`. Only the driver's position: co-riders never get another rider's data. The ops copy carries the first active ride, or `null` |
+| `ride:offer` | `driver:{id}` in `/driver` | The offer payload (used by dispatch, S10) |
+
+**Server side.** `RealtimeService` (global) has `rideUpdated(rideId, status, version)`, `rideChanged(rideId)` (reads the status and version, never throws; the ride services call it after their commit), `driverLocation(...)` and `offerToDriver(driverId, payload)`. `LocationService` has `nearbyDrivers(vehicleType, lat, lng, radiusKm, limit)` for dispatch.
+
+**Redis keys** (or the in-memory twin, behind the `LocationStore` interface): `drivers:geo:{bike|car|cng}` (GEO set of available drivers: ONLINE with no active ride), `driver:{id}:state` (15 s TTL), `drivers:lastseen` (sorted set; every 5 s a sweep removes drivers not seen for `REALTIME_STALE_SECONDS` from the GEO sets), `socket:ticket:{hash}` (60 s). With `REDIS_URL`, `main.ts` also sets the Socket.IO Redis adapter, so a room event reaches sockets on every API instance. Postgres keeps `driver_profiles.last_lat/last_lng/last_location_at` as before.
+
+**Breadcrumbs.** While a ride is IN_PROGRESS the driver's position is saved to `ride_breadcrumbs (ride_id, driver_id, lat, lng, recorded_at)` at most every 15 s. Plain lat/lng, no PostGIS; the 90-day purge is not built yet.
+
 ## Project structure
 
 ```text
@@ -424,7 +474,8 @@ bhorsha/
 │       ├── safety/              no table yet: SOS, emailed to the safety inbox (Numman)
 │       ├── trust/               support_cases, strikes, appeals (Anyka)
 │       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
-│       └── notify/              no table: email through SMTP (Numman)
+│       ├── notify/              no table: email through SMTP (Numman)
+│       └── realtime/            ride_breadcrumbs: live locations, Socket.IO gateways, /ops/live (Siam, S9)
 ├── test/                        end-to-end tests (Vitest + Supertest)
 ├── doc/                         databaseSQL.md, draw.io diagrams, setup photos
 ├── docker-compose.yml           PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit

@@ -26,6 +26,7 @@ import {
   toCancellationView,
 } from './dto/cancellation-view.dto.js';
 import { RideStatus } from './entities/ride.entity.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import {
   type PassengerRow,
@@ -141,6 +142,7 @@ export class RidesService {
     private readonly seatRefunds: SeatRefundService,
     private readonly ledger: LedgerService,
     private readonly cancellationFees: CancellationFeeService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   private readonly logger = new Logger(RidesService.name);
@@ -318,6 +320,7 @@ export class RidesService {
       }
       return this.loadRide(tx, id, user);
     });
+    void this.realtime.rideChanged(id);
     // After the commit: give back what the cancelled seats paid by bKash (FR-PA-4).
     this.seatRefunds.refundSoon(closedSeats, 'CANCELLED');
     return { ...view, cancellation };

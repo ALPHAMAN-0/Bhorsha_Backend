@@ -14,6 +14,7 @@ import { FleetModule } from './modules/fleet/fleet.module.js';
 import { IdentityModule } from './modules/identity/identity.module.js';
 import { LedgerModule } from './modules/ledger/ledger.module.js';
 import { NotifyModule } from './modules/notify/notify.module.js';
+import { RealtimeModule } from './modules/realtime/realtime.module.js';
 import { PricingModule } from './modules/pricing/pricing.module.js';
 import { SafetyModule } from './modules/safety/safety.module.js';
 import { SharingModule } from './modules/sharing/sharing.module.js';
@@ -59,6 +60,7 @@ import { TrustModule } from './modules/trust/trust.module.js';
     AuditModule,
     NotifyModule,
     LedgerModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
   providers: [

@@ -41,6 +41,7 @@ describe('a suspended user is refused the actions that need good standing', () =
     const service = new DriversService(
       { findOne: vi.fn().mockResolvedValue(profile), update } as never,
       ledger as unknown as LedgerService,
+      { driverOffline: vi.fn(), record: vi.fn() } as never,
     );
 
     await expect(service.updateStatus(7, { status: DriverAvailability.ONLINE })).rejects.toThrow(SUSPENDED);
@@ -68,6 +69,7 @@ describe('a suspended user is refused the actions that need good standing', () =
       {} as never,
       {} as never,
       {} as never,
+      { rideChanged: vi.fn() } as never,
     );
     return { service, query, createQueryRunner };
   }

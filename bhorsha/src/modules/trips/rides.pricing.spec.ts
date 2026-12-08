@@ -45,6 +45,7 @@ function setup() {
     {} as SeatRefundService,
     {} as never,
     {} as never,
+    { rideChanged: vi.fn() } as never,
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();

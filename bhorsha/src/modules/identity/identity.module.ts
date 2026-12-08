@@ -57,5 +57,7 @@ import { UsersService } from './users.service.js';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
+  // The real-time module checks socket handshakes with the same session and token rules.
+  exports: [SessionsService, JwtModule],
 })
 export class IdentityModule {}

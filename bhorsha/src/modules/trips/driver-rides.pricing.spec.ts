@@ -85,6 +85,7 @@ function setup(scene: Scene = {}) {
     ledger as unknown as LedgerService,
     { refundSoon: vi.fn() } as unknown as SeatRefundService,
     {} as never,
+    { rideChanged: vi.fn() } as never,
   );
   return { service, ledger, runner };
 }
