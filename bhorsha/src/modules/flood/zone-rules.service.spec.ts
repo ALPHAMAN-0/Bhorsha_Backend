@@ -218,3 +218,18 @@ describe('ZoneRulesController permissions', () => {
     expect(roles('active')).toBeUndefined();
   });
 });
+
+describe('ZoneRulesService.update: the window is checked only when it changes', () => {
+  it('lets an expired rule get a new reason', async () => {
+    const expired = row({ starts_at: new Date(Date.now() - 3 * HOUR), ends_at: new Date(Date.now() - HOUR) });
+    const { service } = setup([[expired], [[expired], 1]] as never);
+    await expect(service.update(5, { reason: 'Corrected note' })).resolves.toBeDefined();
+  });
+
+  it('still refuses a new ends_at in the past', async () => {
+    const { service } = setup([[row({ starts_at: new Date(Date.now() - 3 * HOUR) })]]);
+    await expect(service.update(5, { ends_at: new Date(Date.now() - HOUR).toISOString() })).rejects.toThrow(
+      'ends_at must be in the future',
+    );
+  });
+});

@@ -5,7 +5,6 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
-  IsDateString,
   IsEnum,
   IsInt,
   IsLatitude,
@@ -20,6 +19,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsOffsetDateTime } from './offset-date-time.js';
 import { VehicleType } from '../../fleet/vehicle-type.js';
 import { ZoneRuleKind } from '../zone-rule.js';
 
@@ -91,9 +91,9 @@ export class CreateZoneRuleDto {
   @Type(() => PolygonPointDto)
   polygon?: PolygonPointDto[];
 
-  @ApiPropertyOptional({ example: '2026-12-08T04:00:00Z', description: 'When the rule starts (default: now)' })
+  @ApiPropertyOptional({ example: '2026-12-08T04:00:00Z', description: 'When the rule starts (default: now). Needs an offset: Z or +hh:mm' })
   @IsOptional()
-  @IsDateString()
+  @IsOffsetDateTime()
   starts_at?: string;
 
   @ApiPropertyOptional({
@@ -101,7 +101,7 @@ export class CreateZoneRuleDto {
     description: 'When the rule ends. Required for DIRECTIVE; DEEP_WATER lasts 3 hours from the start by default',
   })
   @IsOptional()
-  @IsDateString()
+  @IsOffsetDateTime()
   ends_at?: string;
 
   @ApiProperty({ example: 'Waterlogged near Moghbazar crossing', description: 'Shown to riders (3 to 300 characters)' })

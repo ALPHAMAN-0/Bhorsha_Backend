@@ -102,7 +102,9 @@ export class ZoneRulesService {
     }
     const startsAt = dto.starts_at ? new Date(dto.starts_at) : current.starts_at;
     const endsAt = dto.ends_at ? new Date(dto.ends_at) : current.ends_at;
-    this.assertWindow(startsAt, endsAt);
+    if (dto.starts_at !== undefined || dto.ends_at !== undefined) {
+      this.assertWindow(startsAt, endsAt); // a rule that already ended may still get a new reason
+    }
     const [[row]]: [ZoneRuleRow[], number] = await this.dataSource.query(
       `UPDATE zone_rules
           SET banned_vehicle_types = $2::varchar[], starts_at = $3, ends_at = $4, reason = $5, updated_at = now()
