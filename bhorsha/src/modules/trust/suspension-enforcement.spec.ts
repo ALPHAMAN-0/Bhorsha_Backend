@@ -70,6 +70,7 @@ describe('a suspended user is refused the actions that need good standing', () =
       {} as never,
       {} as never,
       { rideChanged: vi.fn() } as never,
+      { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
     );
     return { service, query, createQueryRunner };
   }

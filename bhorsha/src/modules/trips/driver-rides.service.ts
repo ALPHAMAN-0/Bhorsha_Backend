@@ -14,6 +14,8 @@ import {
 import { paisaToTk, tkToPaisa } from '../../common/money.js';
 import { assertNotSuspended, suspendedUntilOf } from '../../common/suspension.js';
 import { runInTransaction, Tx } from '../../common/transaction.js';
+import { DispatchService, type Withdrawn } from '../dispatch/dispatch.service.js';
+import type { OfferView } from '../dispatch/offer-view.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
@@ -38,6 +40,12 @@ const MAX_RESULTS = 20;
 const ACTIVE_RIDE_INDEX = 'uq_rides_one_active_per_driver';
 /** How long the driver waits at a pickup before a missing rider is a no-show (README §12). */
 const NO_SHOW_WAIT = '5 minutes';
+
+/**
+ * With dispatch on (S10) the offer's own expiry guards the accept, so a retried or re-dispatched
+ * ride is not refused for being booked long ago: the window is lifted.
+ */
+const NO_OPEN_WINDOW = '36500 days';
 
 const OPEN_RIDES_SQL = `
 SELECT r.id AS "rideId",
@@ -200,7 +208,10 @@ export interface OpenRide {
   isShared: boolean;
   seatsFree: number;
   fareTk: number;
+  /** Straight-line distance from the driver to the pickup. */
   distanceKm: number;
+  /** Only with dispatch on: the offer behind this ride (FR-MA-2). */
+  offer?: OfferView;
 }
 
 interface LockedRide {
@@ -302,6 +313,19 @@ export interface ChangeRecorded {
   recorded: boolean;
 }
 
+/** An offer in the shape of GET /rides/open (the driver app's list), with the offer's details. */
+function openRideOf(offer: OfferView): OpenRide {
+  return {
+    rideId: offer.rideId,
+    vehicleType: offer.vehicleType,
+    isShared: offer.isShared,
+    seatsFree: offer.seatsFree,
+    fareTk: offer.fareTk,
+    distanceKm: offer.pickupDistanceKm,
+    offer,
+  };
+}
+
 /** The commission rate locked in a seat's pricing snapshot, or the default for older seats. */
 export function commissionBpsOf(
   snapshot: Record<string, unknown> | null,
@@ -327,6 +351,7 @@ export class DriverRidesService {
     private readonly seatRefunds: SeatRefundService,
     private readonly cancellationPolicy: CancellationPolicy,
     private readonly realtime: RealtimeService,
+    private readonly dispatch: DispatchService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -334,11 +359,15 @@ export class DriverRidesService {
     if (profile.status !== DriverAvailability.ONLINE) {
       throw new ForbiddenException('Go online to see open rides');
     }
-    if (profile.lastLat === null || profile.lastLng === null) {
-      throw new ConflictException('Send your location first');
-    }
     if (suspendedUntilOf(profile.user)) {
       return [];
+    }
+    if (this.dispatch.enabled) {
+      // S10: a driver sees only the rides offered to them, not every open request.
+      return (await this.dispatch.myOffers(userId)).map(openRideOf);
+    }
+    if (profile.lastLat === null || profile.lastLng === null) {
+      throw new ConflictException('Send your location first');
     }
 
     const types = await this.vehiclesService.typesOf(userId);
@@ -369,11 +398,17 @@ export class DriverRidesService {
     }
     assertNotSuspended(profile.user);
 
+    let withdrawn: Withdrawn[] = [];
     const accepted = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRide(runner, rideId);
       if (ride.status !== 'REQUESTED') {
         throw new ConflictException('Ride is no longer available');
       }
+      // S10: only a driver holding an open offer may accept. The ride row is locked, so of
+      // several drivers offered at once (a wave) exactly one gets here first.
+      const offerId = this.dispatch.enabled
+        ? await this.dispatch.claimOffer(new Tx(runner), rideId, userId)
+        : null;
       const vehicleId = await this.findVehicleFor(
         runner,
         userId,
@@ -381,9 +416,13 @@ export class DriverRidesService {
       );
       const accepted = await this.markAccepted(runner, ride, userId, vehicleId);
       await this.storeAcceptedEta(runner, rideId, profile);
+      if (offerId !== null) {
+        withdrawn = await this.dispatch.markAccepted(new Tx(runner), rideId, userId, offerId);
+      }
       return accepted;
     });
     void this.realtime.rideChanged(rideId); // hint to the ride's room, after the commit
+    this.dispatch.notifyWithdrawn(withdrawn); // the other drivers offered this ride are told
     return accepted;
   }
 
@@ -782,7 +821,13 @@ export class DriverRidesService {
     try {
       const result: QueryResult<AcceptedRide> = await runner.query(
         ACCEPT_RIDE_SQL,
-        [ride.id, userId, vehicleId, ride.version, OPEN_REQUEST_WINDOW],
+        [
+          ride.id,
+          userId,
+          vehicleId,
+          ride.version,
+          this.dispatch.enabled ? NO_OPEN_WINDOW : OPEN_REQUEST_WINDOW,
+        ],
         true,
       );
       if (result.records.length === 0) {

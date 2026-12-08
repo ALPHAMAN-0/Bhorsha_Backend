@@ -68,6 +68,7 @@ function setup(rideStatus: string, seats: Seat[]) {
     {} as LedgerService,
     {} as CancellationFeeService,
     { rideChanged } as unknown as RealtimeService,
+    { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
   return { service, ran, refundSoon, rideChanged };

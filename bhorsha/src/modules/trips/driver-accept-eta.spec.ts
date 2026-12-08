@@ -43,6 +43,7 @@ function setup(profile: { lastLat: number | null; lastLng: number | null }) {
     {} as SeatRefundService,
     new CancellationPolicy({ get: (key: string) => (key === 'PICKUP_ETA_SPEED_KMH' ? '36' : undefined) } as unknown as ConfigService),
     { rideChanged: vi.fn() } as never,
+    { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
   );
   const etaUpdates = () =>
     query.mock.calls.filter(([sql]) => sql.includes('SET accepted_eta_seconds')).map(([, params]) => params);
