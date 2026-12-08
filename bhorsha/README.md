@@ -110,6 +110,7 @@ docker compose down -v
 | `TRAVEL_SPEED_KMH_BIKE`, `_CAR`, `_CNG` | `30`, `30`, `22` | Free-flow speed of each vehicle type, for the predicted trip minutes of a quote ([fare formula](#the-fare-formula)) |
 | `TRAFFIC_PEAK_HOURS`, `TRAFFIC_PEAK_FACTOR` | `7-10,17-21`, `1.6` | Dhaka rush hours (UTC+6) and how much slower trips are then |
 | `SURGE_ENABLED`, `SURGE_STEP` | `false`, `0.25` | Surge from open requests vs online drivers near the pickup; off means always 1.0. `SURGE_STEP` is added per extra request per driver; the surge never goes above 1.5 |
+| `FLOOD_CORRIDOR_METERS`, `DEEP_WATER_DEFAULT_HOURS` | `50`, `3` | A route within this many metres of confirmed deep water is not offered to a BIKE; a DEEP_WATER zone rule lasts this many hours when no `ends_at` is sent ([flood check](#flood-route-check-and-zone-rules)) |
 | `REDIS_URL` | empty | Optional. `redis://` or `rediss://` URL (e.g. a free Upstash database). Set: live driver locations and socket tickets live in Redis and several API instances share them. Empty: they stay in memory (local development, tests, one free Render instance) |
 | `REALTIME_STALE_SECONDS` | `15` | A driver silent this long leaves the available-drivers sets (swept every 5 s) |
 | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` | Not used by the code |
@@ -314,8 +315,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
-| GET | `/rides/quote` | Rider | Fare for a trip before booking, with `predicted_minutes`, `per_min_bdt`, `surge_multiplier` and `surge_label`; nothing is stored. Send `origin_lat` and `origin_lng` to measure surge around the pickup |
-| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare |
+| GET | `/rides/quote` | Rider | Fare for a trip before booking, with `predicted_minutes`, `per_min_bdt`, `surge_multiplier` and `surge_label`; nothing is stored. Send `origin_lat` and `origin_lng` to measure surge around the pickup; add `dest_lat` and `dest_lng` to run the flood check (`vehicle_types_offered`, `blocked`) |
+| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare. 422 with the reason when the vehicle type is banned on the route ([flood check](#flood-route-check-and-zone-rules)) |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
 | GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
@@ -323,7 +324,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
 | GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip |
-| POST | `/join-requests` | Rider | Ask to join a shared ride or route offer |
+| POST | `/join-requests` | Rider | Ask to join a shared ride or route offer (422 when the ride's vehicle type is banned on your route) |
 | GET | `/join-requests/my` | Rider or driver | Requests sent or received |
 | POST | `/join-requests/:id/accept` | Other party | Accept; runs the seat transaction |
 | POST | `/join-requests/:id/decline` | Other party | Decline |
@@ -394,6 +395,26 @@ shared = min(solo x (1 - share discount), legal ceiling)
 - **Surge.** Open requests per ONLINE driver of the type within 3 km of the pickup: 1.0 up to one request per driver, then `SURGE_STEP` more for each extra one, never above 1.5, and still under the ceiling. Off by default (`SURGE_ENABLED=false`).
 - **Jam protection.** At drop-off, if pickup to drop-off took more than 1.5 x the predicted minutes, the platform pays the driver `per_min x` the minutes beyond that line, at most half of that passenger's commission (ledger transfer `jam:<passengerId>`, once). The rider's price never changes.
 - **Commission rate.** The rate in force when a ride is booked or a seat joined (`COMMISSION_BPS`) is written into `pricing_snapshot.commissionBps` and used at drop-off, so a later change of the setting doesn't touch an existing booking.
+
+### Flood route check and zone rules: Siam (`src/modules/flood`)
+
+README §15, FR-FL-2 and FR-FL-4. A **zone rule** bans some vehicle types in an area for a time window. `DEEP_WATER` is a confirmed flooded spot (bans BIKE, lasts 3 hours unless told otherwise); `DIRECTIVE` is a regulatory rule such as a holiday motorcycle ban (`vehicle_types` and `ends_at` required). The area is a circle (`center_lat`, `center_lng`, `radius_m`) or a simple polygon (`polygon`: 3 to 50 `{lat, lng}` corners whose edges do not cross). A rule applies from `starts_at` to `ends_at`; expiry is checked in the query, so a lapsed or removed rule stops counting at once. `DELETE` is a soft removal (`removed_at`, `removed_by`): the row stays.
+
+| Method | Path | Access | What it does |
+|---|---|---|---|
+| POST | `/zone-rules` | Admin, Support | Create a zone rule |
+| GET | `/zone-rules?active=&kind=` | Admin, Support | List newest first. `active=true`: in force now; `active=false`: expired, removed or not started; `kind` filters |
+| GET | `/zone-rules/active` | Public | Zones in force now, for the rider app map: kind, banned vehicle types, `area`, `ends_at`, `reason`; no staff ids |
+| GET | `/zone-rules/:id` | Admin, Support | One rule, removed ones too |
+| PATCH | `/zone-rules/:id` | Admin, Support | Change `vehicle_types`, `starts_at`, `ends_at` or `reason` (kind and area are fixed; 409 once removed) |
+| DELETE | `/zone-rules/:id` | Admin, Support | Remove (soft); 409 when already removed |
+
+**The corridor check.** The planned route is the straight segment from pickup to drop-off (`RoutePlanner` port: a Barikoi or OSRM polyline replaces `StraightLineRoutePlanner` in `FloodModule`). A vehicle type is blocked when the route comes within `FLOOD_CORRIDOR_METERS` (50 m) of the edge of confirmed deep water that bans it, or crosses an active `DIRECTIVE` zone that bans it (distances are flat-map metres, accurate at Dhaka's scale). Other vehicle types stay available.
+
+- `GET /rides/quote` with `origin_*` and `dest_*` returns `route_checked`, `vehicle_types_offered` and `blocked` (for example `{ "BIKE": "Deep water reported on the route near Moghbazar crossing" }`). Without a drop-off nothing is checked and every type is offered.
+- `POST /rides` and `POST /join-requests` refuse a blocked vehicle type with 422 and the same reason (logged at info). Route offers and invites are not checked: they are the driver's own choice of vehicle, with no rider route.
+
+**Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules, the only source today) and `ReportedFloodHazardSource`, an empty stub. **R11's user flood reports and voting plug in there**: R11 only has to implement `ReportedFloodHazardSource.confirmedHazards()` (reports confirmed by 3 votes in 60 minutes or one trusted reporter, not older than 3 hours) and the quote and booking checks pick them up. Nothing notifies riders or drivers yet.
 
 ### Live tracking and sockets: Siam (`src/modules/realtime`)
 
@@ -475,6 +496,7 @@ bhorsha/
 │       ├── trust/               support_cases, strikes, appeals (Anyka)
 │       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
 │       ├── notify/              no table: email through SMTP (Numman)
+│       ├── flood/               zone_rules: zone rules, flood corridor check, hazard source port (Siam, S12)
 │       └── realtime/            ride_breadcrumbs: live locations, Socket.IO gateways, /ops/live (Siam, S9)
 ├── test/                        end-to-end tests (Vitest + Supertest)
 ├── doc/                         databaseSQL.md, draw.io diagrams, setup photos
