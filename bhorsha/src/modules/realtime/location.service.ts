@@ -102,6 +102,8 @@ export class LocationService implements OnModuleInit, OnModuleDestroy {
       const riding = rides.find((ride) => ride.status === 'IN_PROGRESS');
       if (riding) {
         await this.breadcrumb(input.driverId, riding.id, input.lat, input.lng, at);
+      } else {
+        this.lastCrumb.delete(input.driverId); // no ride in progress: nothing to rate-limit, nothing to keep
       }
     } catch (error) {
       this.logger.warn(`Location of driver ${input.driverId} not published: ${(error as Error).message}`);
@@ -110,6 +112,7 @@ export class LocationService implements OnModuleInit, OnModuleDestroy {
 
   /** A driver went offline: out of the GEO sets at once. Never throws. */
   async driverOffline(driverId: number): Promise<void> {
+    this.lastCrumb.delete(driverId);
     try {
       await this.store.remove(driverId);
     } catch (error) {
