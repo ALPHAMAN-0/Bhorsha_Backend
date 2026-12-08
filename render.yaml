@@ -14,7 +14,8 @@ services:
     # Nest CLI and TypeScript that `build` needs are devDependencies.
     # pnpm is pinned through npx so the build doesn't depend on Render's own pnpm.
     buildCommand: npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build
-    startCommand: node dist/main
+    # Apply new migrations from the build in dist/ (no rebuild), then start. See bhorsha/doc/DEPLOY.md.
+    startCommand: npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main
     healthCheckPath: /api/v1
     envVars:
       - key: NODE_VERSION

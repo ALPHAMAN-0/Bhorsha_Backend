@@ -23,6 +23,7 @@
     "test:endpoints": "vitest run test/all-endpoints.e2e-spec.ts --config ./vitest.config.e2e.ts",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "migration:run": "nest build && typeorm migration:run -d dist/database/data-source.js",
+    "migration:run:prod": "typeorm migration:run -d dist/database/data-source.js",
     "migration:revert": "nest build && typeorm migration:revert -d dist/database/data-source.js",
     "migration:show": "nest build && typeorm migration:show -d dist/database/data-source.js"
   },

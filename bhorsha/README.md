@@ -48,13 +48,13 @@ JWT_ACCESS_SECRET=the-value-you-just-made
 docker compose up -d
 ```
 
-Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)`. Then add the tables that are newer than the image. Today that is only `request_logs`, the [request log](#the-request-log):
+Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)`. Then run the migrations. The image holds only the base schema; the files in `src/database/migrations/` add everything newer (today: `request_logs`, the idempotency keys, the ledger, payments, phone codes and sessions, and suspensions, plus columns the `users` table needs):
 
 ```bash
 pnpm migration:run
 ```
 
-Run it again whenever a pull adds a file to `src/database/migrations/`. Without it the API still works, but it warns that it can't save request logs.
+Run it again after every pull that adds a file to `src/database/migrations/`. Do not skip it: the API expects those tables and columns, so on a database that has only the image, login and most other routes fail.
 
 **5. Start the API.**
 
@@ -438,7 +438,7 @@ The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](do
 | `pnpm build`, then `pnpm start:prod` | Compile to `dist/` and run it |
 | `pnpm lint` | oxlint (type-aware) on `src/` and `test/` |
 | `pnpm format` | Prettier on `src/` and `test/` |
-| `pnpm migration:run` | Build, then create the tables that are newer than the image (`request_logs`). `migration:show` lists the migrations; `migration:revert` undoes the last one |
+| `pnpm migration:run` | Build, then apply the migrations the image does not have (see step 4). `migration:show` lists them; `migration:revert` undoes the last one. `pnpm migration:run:prod` does the same on the already-built `dist/` without building (used on Render) |
 | `pnpm test` | Unit tests (`src/**/*.spec.ts`, Vitest); no database needed |
 | `pnpm test:cov` | Unit tests with coverage |
 | `pnpm test:e2e` | End-to-end tests (`test/*.e2e-spec.ts`); need the database running |
@@ -459,7 +459,7 @@ The unit tests cover the guards (including the `x-user-id` fallback), the error 
 | 401 `Missing or invalid access token` in Swagger | Click **Authorize** and paste a fresh token. Tokens expire after 15 minutes and don't survive a change of `JWT_ACCESS_SECRET` |
 | 401 when sending `x-user-id` | Set `ALLOW_X_USER_ID=true` in `.env` and restart, and don't send an `Authorization` header with it |
 | 500 with `requestId` | Find the request with `GET /request-logs?requestId=` and its first 8 characters. The stack trace is in the API's terminal output, under the same `requestId` |
-| `The request_logs table is missing: run pnpm migration:run` | Run `pnpm migration:run` with the database up. Requests work in the meantime; they just aren't saved |
+| `The request_logs table is missing: run pnpm migration:run`, or login fails with a missing-column error | The migrations have not run on this database: run `pnpm migration:run` with the database up |
 
 ## Status and known issues
 

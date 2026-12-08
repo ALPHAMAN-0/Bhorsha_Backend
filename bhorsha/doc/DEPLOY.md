@@ -43,13 +43,13 @@ The last line should say `ALL CHECKS PASSED`.
 - **Running it again does nothing.** If the tables are already there, the script stops without changing anything.
 - **Fresh demo data:** the demo join requests and route offers expire 2 hours after loading, the same as locally. Add `--reset` to delete everything and load a fresh seed. It asks you to type `RESET` first.
 
-**Then the newer tables.** The image is older than the request log, so create `request_logs` with the migrations. Run this from the `bhorsha/` folder, with the same Neon values (the direct host, not `-pooler`):
+**Then the migrations.** The image holds only the base schema, and the API needs what the files in `src/database/migrations/` add (today: the request log, idempotency keys, the ledger, payments, phone codes and sessions, suspensions, and new `users` columns). Without them login fails. Run this from the `bhorsha/` folder, with the same Neon values (the direct host, not `-pooler`):
 
 ```bash
 DB_HOST=ep-xxxx.ap-southeast-1.aws.neon.tech DB_PORT=5432 DB_USER=neondb_owner DB_PASSWORD='PASSWORD' DB_NAME=neondb DB_SSL=true pnpm migration:run
 ```
 
-Values in the shell win over your local `.env`, so this goes to Neon, not to Docker. Run it again when a pull adds a file to `src/database/migrations/`. Until it has run, the API works but warns `The request_logs table is missing`.
+Values in the shell win over your local `.env`, so this goes to Neon, not to Docker. This first run is only needed once by hand. After that Render applies new migrations itself on every deploy (see "Migrations on every deploy" below).
 
 ## 3. Create the API on Render
 
@@ -82,11 +82,19 @@ If you'd rather create the service by hand (**New → Web Service**), use the sa
 
 - **Root Directory:** `bhorsha`
 - **Build Command:** `npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build`
-- **Start Command:** `node dist/main`
+- **Start Command:** `npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main`
 - **Health Check Path:** `/api/v1`
 - **Environment:** every variable listed under `envVars` in `render.yaml`. For `JWT_ACCESS_SECRET`, use a long random value, such as the output of `openssl rand -base64 32`.
 
 Don't set `PORT`. Render sets it, and `main.ts` reads it.
+
+## Migrations on every deploy
+
+`render.yaml` starts the API with `pnpm run migration:run:prod && node dist/main`. `migration:run:prod` runs the TypeORM CLI on the already-built `dist/database/data-source.js` (no second build), so every deploy applies the migrations a pull added before the new code takes traffic. It needs no paid pre-deploy command. Migrations that are already applied are skipped, so a restart is harmless; if one fails, the start fails and Render keeps the previous version running. For a hand-made service, use the same Start Command: `npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main`.
+
+## Which branch, and CI
+
+Render should deploy from `main`. The live service currently runs an old build that lacks the OTP, payment, ledger and no-show routes: point it at `main` (Render dashboard, Settings, Branch) and redeploy. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build and the end-to-end tests against the database image on every pull request and push; it must be green before a pull request is merged into `main`, so Render never deploys a red build.
 
 ## Client IP addresses
 

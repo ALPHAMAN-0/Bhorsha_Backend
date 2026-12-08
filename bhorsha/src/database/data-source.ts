@@ -5,9 +5,11 @@
  * runs the compiled copy in dist/.
  *
  * The database image (2.0.0) creates the 13 tables of doc/databaseSQL.md and records its
- * baseline migration in typeorm_migrations. Only the tables added after it live in
- * src/database/migrations: request_logs now, the ledger tables later (payments step 1 in
- * modules/ledger/ledger.module.ts; doc/databaseSQL.md section 1).
+ * baseline migration in typeorm_migrations. Everything added after it lives in
+ * src/database/migrations (tables, and columns the users entity needs). The API does NOT work on
+ * an image-only database: run `pnpm migration:run` after the database starts and after every pull
+ * that adds a migration. Render does it on each deploy with `pnpm migration:run:prod`, which uses
+ * the already-built dist/ (doc/DEPLOY.md).
  */
 import { existsSync } from 'node:fs';
 import { DataSource } from 'typeorm';
