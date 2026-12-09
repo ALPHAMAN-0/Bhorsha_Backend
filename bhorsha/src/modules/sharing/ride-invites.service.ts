@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { paisaToTk } from '../../common/money.js';
+import { assertNotSuspended } from '../../common/suspension.js';
+import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import { PricingService, type TripPrice } from '../pricing/pricing.service.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { CreateInviteDto } from './dto/create-invite.dto.js';
@@ -20,6 +22,17 @@ SELECT id, driver_id AS "driverId", status, vehicle_type AS "vehicleType",
   FROM rides
  WHERE id = $1
    FOR NO KEY UPDATE`;
+
+/** The invited ride's vehicle type and the waiting rider's own pickup and drop-off. */
+const ROUTE_OF_INVITE_SQL = `
+SELECT r.vehicle_type AS "vehicleType",
+       p.pickup_lat AS "pickupLat", p.pickup_lng AS "pickupLng",
+       p.drop_lat AS "dropLat", p.drop_lng AS "dropLng"
+  FROM rides r
+  JOIN ride_passengers p ON p.ride_id = $2 AND p.join_request_id IS NULL
+ WHERE r.id = $1
+ ORDER BY p.id
+ LIMIT 1`;
 
 const FIND_WAITING_RIDER_SQL = `
 SELECT r.status, r.vehicle_type AS "vehicleType", p.rider_id AS "riderId", p.seats,
@@ -110,6 +123,7 @@ export class RideInvitesService {
     private readonly driversService: DriversService,
     private readonly pricingService: PricingService,
     private readonly dataSource: DataSource,
+    private readonly floodCheck: FloodRouteCheck,
   ) {}
 
   async invite(
@@ -118,8 +132,15 @@ export class RideInvitesService {
     dto: CreateInviteDto,
   ): Promise<Invite> {
     await this.driversService.findMe(userId);
+    await this.assertRouteOffered(rideId, dto.waitingRideId);
 
     return this.dataSource.transaction(async (manager) => {
+      // The inviting driver must be in good standing now: read their locked row, not the token.
+      const [driver]: { suspended_until: Date | null }[] = await manager.query(
+        'SELECT suspended_until FROM users WHERE id = $1 FOR SHARE',
+        [userId],
+      );
+      assertNotSuspended({ suspendedUntil: driver?.suspended_until });
       const ride = await this.lockOwnSharedRide(manager, rideId, userId);
       const rider = await this.findWaitingRider(
         manager,
@@ -133,6 +154,7 @@ export class RideInvitesService {
         ride.vehicleType as VehicleType,
         rider.distanceM,
         true,
+        { pickup: { lat: Number(rider.pickupLat), lng: Number(rider.pickupLng) } },
       );
       const { quotedFarePaisa, ceilingPaisa, ...row } = await this.insertInvite(
         manager,
@@ -149,6 +171,29 @@ export class RideInvitesService {
         ceilingTk: paisaToTk(ceilingPaisa),
       };
     });
+  }
+
+  /**
+   * The ride's vehicle type must be offered on the invited rider's route (flood check, S12). Runs
+   * before the transaction, so the check never needs a second pool connection while the
+   * transaction holds one; a missing ride or rider is left to the transaction's own errors.
+   */
+  private async assertRouteOffered(rideId: number, waitingRideId: number): Promise<void> {
+    const [row]: {
+      vehicleType: string;
+      pickupLat: string;
+      pickupLng: string;
+      dropLat: string;
+      dropLng: string;
+    }[] = await this.dataSource.query(ROUTE_OF_INVITE_SQL, [rideId, waitingRideId]);
+    if (!row) {
+      return;
+    }
+    await this.floodCheck.assertOffered(
+      row.vehicleType as VehicleType,
+      { lat: Number(row.pickupLat), lng: Number(row.pickupLng) },
+      { lat: Number(row.dropLat), lng: Number(row.dropLng) },
+    );
   }
 
   private async lockOwnSharedRide(

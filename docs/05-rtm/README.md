@@ -107,6 +107,6 @@ The counts come from reading the rows above. The tests were not run.
 **Tests that do not test anything yet**
 
 - `bhorsha/test/payments.e2e-spec.ts`, `bhorsha/test/payment-concurrency-50.e2e-spec.ts`, `bhorsha/src/modules/ledger/payments.service.spec.ts` and `bhorsha/src/modules/ledger/ledger.service.spec.ts` contain only placeholder cases. They are not counted above.
-- `bhorsha/test/rider-lifecycle.e2e-spec.ts` is out of date. `bhorsha/README.md` says its 14 tests fail. Its rows are not counted as verification for any requirement here.
+- `bhorsha/test/rider-lifecycle.e2e-spec.ts` was out of date (14 failing tests) and has been removed (S2). None of its rows were counted as verification for any requirement here.
 
 **New in this version:** FR-26, FR-27 and NFR-15 were added. They describe behaviour that the earlier matrix did not list. No ID was renumbered or reused.

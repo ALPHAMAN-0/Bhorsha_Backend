@@ -9,6 +9,7 @@ import {
   DriverAvailability,
   DriverProfile,
 } from '../fleet/entities/driver-profile.entity.js';
+import { Tx } from '../../common/transaction.js';
 import { Role, User } from './entities/user.entity.js';
 import { UserStatusFilter } from './dto/list-users-query.dto.js';
 import { UsersService } from './users.service.js';
@@ -25,6 +26,7 @@ function stored(overrides: Partial<User> = {}): User {
     role: Role.RIDER,
     isActive: true,
     suspendedUntil: null,
+    phoneVerifiedAt: NOW,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -48,17 +50,20 @@ function setup() {
     existsBy: vi.fn(),
     insert: vi.fn().mockResolvedValue({ identifiers: [{ id: 30 }] }),
   };
-  const manager = { update: vi.fn() };
+  const queryRunner = {};
+  const manager = { update: vi.fn(), queryRunner };
   const dataSource = {
     transaction: vi.fn(async (work: (m: typeof manager) => Promise<void>) => work(manager)),
   };
   const passwords = { hash: vi.fn().mockResolvedValue('$2b$12$hash') };
+  const sessions = { endAll: vi.fn() };
   const service = new UsersService(
     users as never,
     dataSource as never,
     passwords as never,
+    sessions as never,
   );
-  return { service, users, manager, listQuery, passwords };
+  return { service, users, manager, listQuery, passwords, sessions, queryRunner };
 }
 
 describe('UsersService.list', () => {
@@ -170,14 +175,24 @@ describe('UsersService.update', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('takes a driver offline when an admin deactivates them', async () => {
-    const { service, users, manager } = setup();
+  it('takes a driver offline and ends their sessions when an admin deactivates them', async () => {
+    const { service, users, manager, sessions, queryRunner } = setup();
     users.findOneBy.mockResolvedValue(stored({ role: Role.DRIVER }));
     await service.update(admin, 20, { isActive: false });
     expect(manager.update).toHaveBeenCalledWith(User, { id: 20 }, { isActive: false });
     expect(manager.update).toHaveBeenCalledWith(DriverProfile, { userId: 20 }, {
       status: DriverAvailability.OFFLINE,
     });
+    expect(sessions.endAll).toHaveBeenCalledWith(expect.any(Tx), 20, 'DEACTIVATED');
+    // In the transaction of the change itself.
+    expect(sessions.endAll.mock.calls[0][0]).toEqual(new Tx(queryRunner as never));
+  });
+
+  it('leaves the sessions alone for a change that does not deactivate', async () => {
+    const { service, users, sessions } = setup();
+    users.findOneBy.mockResolvedValue(stored());
+    await service.update(admin, 20, { fullName: 'Karim Uddin', isActive: true });
+    expect(sessions.endAll).not.toHaveBeenCalled();
   });
 });
 
@@ -197,13 +212,14 @@ describe('UsersService.deactivate', () => {
     );
   });
 
-  it('deactivates the user and takes a driver offline in one transaction', async () => {
-    const { service, users, manager } = setup();
+  it('deactivates the user, takes a driver offline and ends their sessions in one transaction', async () => {
+    const { service, users, manager, sessions } = setup();
     users.existsBy.mockResolvedValue(true);
     await service.deactivate(admin, 20);
     expect(manager.update).toHaveBeenCalledWith(User, { id: 20 }, { isActive: false });
     expect(manager.update).toHaveBeenCalledWith(DriverProfile, { userId: 20 }, {
       status: DriverAvailability.OFFLINE,
     });
+    expect(sessions.endAll).toHaveBeenCalledWith(expect.any(Tx), 20, 'DEACTIVATED');
   });
 });

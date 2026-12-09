@@ -67,6 +67,42 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.FORBIDDEN,
     message: 'You issued this strike and cannot decide its appeal',
   },
+  uq_payment_intents_live_fare: {
+    message: 'A payment for this seat is already open or done',
+  },
+  uq_payment_intents_pending_dues: {
+    message: 'A dues payment is already open: finish it, or wait until it expires',
+  },
+  ck_payment_intents_refunded: {
+    message: 'That is more than what is left of the payment to refund',
+  },
+  ck_payment_intents_status_flow: {
+    message: 'The payment is not in a state that allows this',
+  },
+  fk_payment_refunds_case: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Support case not found',
+  },
+  fk_support_cases_subject: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'The reported user does not exist',
+  },
+  fk_support_cases_ride: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Ride not found',
+  },
+  fk_support_cases_assigned_to: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'The assigned officer does not exist',
+  },
+  ck_users_emergency_contact_not_self: {
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Your emergency contact must be someone else: not your own phone',
+  },
+  ck_users_emergency_contact_phone: {
+    status: HttpStatus.BAD_REQUEST,
+    message: 'The emergency contact phone must look like +8801712345678',
+  },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */

@@ -1,18 +1,38 @@
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { showPublicRoutesAsPublic } from './common/decorators/public.decorator.js';
 import { corsOrigins } from './config/cors.js';
+import { RealtimeIoAdapter } from './modules/realtime/realtime-io.adapter.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const logger = new Logger('Bootstrap');
 
   configureApp(app);
-  // The driver app (driver-app/) calls the API from the browser.
-  app.enableCors({ origin: corsOrigins(process.env.CORS_ORIGINS) });
+  // The driver app (driver-app/) calls the API from the browser. It may read X-Request-Id,
+  // the reference code a user quotes to Support.
+  app.enableCors({
+    origin: corsOrigins(process.env.CORS_ORIGINS),
+    exposedHeaders: ['X-Request-Id'],
+  });
+  // Socket.IO (README §10): the same origins as the REST API; Redis fans events out across instances.
+  app.useWebSocketAdapter(
+    new RealtimeIoAdapter(app, corsOrigins(process.env.CORS_ORIGINS), process.env.REDIS_URL || undefined),
+  );
+  // Behind proxies (Render), the client's address is in X-Forwarded-For. Express takes it from
+  // there only for this many proxies: never more, or a client could write its own address.
+  const proxies = Number(app.get(ConfigService).get<string>('TRUST_PROXY') || 0);
+  if (proxies > 0) {
+    app.set('trust proxy', proxies);
+  }
+  // On a stop signal (a new deploy), close cleanly: the request logs still waiting in memory
+  // are saved before the database connection closes.
+  app.enableShutdownHooks();
 
   // Configure Swagger Documentation at /api/docs
   const swaggerConfig = new DocumentBuilder()

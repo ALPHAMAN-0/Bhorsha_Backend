@@ -13,7 +13,7 @@ import { AUDIT_KEY, type AuditTarget } from '../decorators/audit.decorator.js';
 import type { AuthenticatedRequest } from '../guards/auth-user.js';
 
 /** Keys that must never reach the audit log (the table also refuses them). */
-const SECRET_KEY = /password|token|secret|pin$/i;
+const SECRET_KEY = /password|token|secret|pin$|^otp$/i;
 
 /**
  * After a route marked with @Audit() succeeds, writes one row to audit_logs:

@@ -13,7 +13,9 @@ import { ApiDriverDomain } from '../../common/decorators/api-driver-domain.decor
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
 import { DriverRidesService } from './driver-rides.service.js';
 import { PickupDto } from './dto/pickup.dto.js';
+import { RecordChangeDto } from './dto/record-change.dto.js';
 import { Audit } from '../../common/decorators/audit.decorator.js';
+import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
 
 @ApiDriverDomain()
 @Controller('rides')
@@ -27,6 +29,7 @@ export class DriverRidesController {
   }
 
   @ApiOperation({ summary: 'Accept a ride request' })
+  @Idempotent()
   @Audit('RIDE_ACCEPTED', 'rides')
   @Post(':id/accept')
   @HttpCode(HttpStatus.OK)
@@ -61,7 +64,12 @@ export class DriverRidesController {
     return this.driverRidesService.pickup(userId, rideId, passengerId, dto.pin);
   }
 
-  @ApiOperation({ summary: 'Drop off a passenger' })
+  @ApiOperation({
+    summary: 'Drop off a passenger',
+    description:
+      'Settles the fare in the ledger in the same transaction. payment.cashToCollectTk is what to take ' +
+      'from the rider in cash: the fare, minus their ride credit, plus any unpaid cancellation fees.',
+  })
   @Audit('PASSENGER_DROPPED_OFF', 'ride_passengers')
   @Post(':id/passengers/:pid/dropoff')
   @HttpCode(HttpStatus.OK)
@@ -71,6 +79,31 @@ export class DriverRidesController {
     @Param('pid', ParseIntPipe) passengerId: number,
   ) {
     return this.driverRidesService.dropoff(userId, rideId, passengerId);
+  }
+
+  @ApiOperation({
+    summary:
+      "Record change I could not give after a cash fare (it becomes the rider's ride credit)",
+    description:
+      'Within 30 minutes of the drop-off, once per seat. The change is added to your dues and to the ' +
+      "rider's ride credit, which pays part of their next cash fare (README §14, FR-PA-2).",
+  })
+  @Idempotent()
+  @Audit('CHANGE_RECORDED', 'ride_passengers')
+  @Post(':id/passengers/:pid/change')
+  @HttpCode(HttpStatus.OK)
+  recordChange(
+    @CurrentUserId() userId: number,
+    @Param('id', ParseIntPipe) rideId: number,
+    @Param('pid', ParseIntPipe) passengerId: number,
+    @Body() dto: RecordChangeDto,
+  ) {
+    return this.driverRidesService.recordChange(
+      userId,
+      rideId,
+      passengerId,
+      dto.changeTk,
+    );
   }
 
   @ApiOperation({

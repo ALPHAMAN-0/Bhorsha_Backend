@@ -112,7 +112,7 @@ These are architecture drivers, not paperwork:
 | Observability | OpenTelemetry → Grafana (Prometheus, Loki, Tempo) · Sentry |
 | Monorepo | Turborepo + pnpm |
 
-> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the schema and demo data. Locations are plain latitude and longitude, so there is no PostGIS. The code is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, not a Turborepo. Redis, Socket.IO, Next.js, Barikoi, OSRM, bKash, AWS and the observability stack are out of scope.
+> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the schema and demo data. Locations are plain latitude and longitude, so there is no PostGIS. The code is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, not a Turborepo. Redis (optional: `REDIS_URL`, with an in-memory twin), Socket.IO (live driver location and ride hints, S9), the ledger with bKash tokenized checkout (and a fake provider for tests) and the nightly payment reconciliation are built. Next.js, Barikoi, OSRM, AWS and the observability stack are out of scope.
 
 ## 5. Architecture Decision Records
 
@@ -407,7 +407,7 @@ Bhorsha_Backend/
 
 All the code uses the document's layout (`src/modules/<module>`), with the modules from [§8](#8-system-architecture) that the course release needs, and follows the boundary rules there. A module writes only its own tables. Other modules call it through the services it exports. The seat transaction is the one place where two modules, `sharing` and `trips`, write in the same transaction.
 
-Only the course-release modules exist. Location, dispatch, ledger and geo are out of scope: driver location is two columns on `driver_profiles`, drivers pull open requests instead of receiving dispatch offers, and SOS is an email.
+The course-release modules exist, plus `ledger`, `realtime` (location and sockets, S9), `pricing`, `flood` and `trust`. Dispatch and geo are not built yet: drivers pull open requests instead of receiving dispatch offers (S10 adds them), distances are straight-line, and SOS is an email.
 
 Each module keeps its own entities, DTOs, controllers and services and registers its entities with `TypeOrmModule.forFeature()`.
 
@@ -580,7 +580,7 @@ shared = min(locked × (1 − share_discount),
 - **Jam protection.** If the actual trip time exceeds 1.5× the prediction, the platform pays the driver per_min × excess minutes, capped at 50% of the trip's commission. The rider's price never changes.
 - **Shared fares.** Computed per passenger on that passenger's own route and locked when they join ([§12](#12-shared-rides)). Jam protection applies to shared rides too.
 
-> **In this repo:** the course release uses the simplified pricing of §26: one rule per vehicle type that the admin can edit, with no version history, no surge and no per-minute part. A 10 km car trip costs Tk 260 solo and Tk 195 shared (25% off), under the Tk 357 legal ceiling. The exact formula in paisa is in [databaseSQL.md](bhorsha/doc/databaseSQL.md#pricing).
+> **In this repo:** fare rules are versioned (an admin change closes the current row and starts a new one, with a history endpoint), a quote adds a per-minute part from a predicted trip time (a speed-and-time-of-day estimate until Barikoi or OSRM is added), surge is capped at 1.5× and labelled (off by default, from open requests vs online drivers near the pickup; H3 cells are not used yet), and jam protection pays the driver at drop-off. The commission rate is locked into the booking's `pricing_snapshot`. With surge off and no per-minute part, a 10 km car trip costs Tk 260 solo and Tk 195 shared (25% off), under the Tk 357 legal ceiling; the seeded per-minute rates (car Tk 1, CNG Tk 0.80, bike Tk 0.50) add the predicted minutes on top. The exact formula in paisa is in [databaseSQL.md](bhorsha/doc/databaseSQL.md#pricing).
 
 ## 14. Payments and Ledger
 
@@ -622,6 +622,8 @@ shared = min(locked × (1 − share_discount),
 | Appeal SLA | Decision within 72 h |
 | Separation of duties | The officer who issued a strike can't decide its appeal. Enforced in code. |
 | Co-rider misconduct | Rider strikes under the same rules; 3 active strikes also block shared booking for 7 days |
+
+> **In this repo:** 3 counted strikes (ACTIVE, not expired, no PENDING appeal) suspend the user for 7 days: the suspension is saved in `suspensions` (with the strikes behind it in `suspension_strikes`) and `users.suspended_until` is set to the later of its old value and the new end. A strike starts at most one suspension, so a 4th strike during a suspension starts none. An accepted appeal or a revoked strike that leaves fewer than 3 counted strikes lifts it at once and puts `suspended_until` back. Filing an appeal does not lift it. A suspended user can still sign in, read their data, cancel, finish a trip and appeal, but cannot book a ride, ask to join one, go online, accept a ride or offer a route (403 with the end date). The user gets an email when suspended.
 
 **Fraud signals:** mock location, rider and driver on the same device, impossible trip geometry, promo abuse. Each one raises a flag, never an automatic penalty.
 
@@ -909,9 +911,11 @@ The course deliverable is a backend-only subset of this architecture, demonstrat
 
 **In scope:** password login with JWT and roles, users, driver profiles and verification, vehicles, driver status and location, fare rules that the admin can edit and a fare quote before booking, ride booking with a locked fare, the ride state machine and accept, route offers, driver invites and join requests with the seat transaction, ratings, SOS by email, cases, strikes and appeals, the audit log, and a load test of 50 parallel requests for the last seat.
 
-**Simplified:** dispatch uses a pull model (drivers within 3 km list open requests and the first accept wins); locations are stored as latitude and longitude and distances are straight-line, instead of PostGIS; each vehicle type has one fare rule that the admin can edit, with no version history; the fare is capped at the legal ceiling and stored at booking, and a quote is computed on request and not stored; clients poll `GET /rides/:id` instead of using sockets.
+**Simplified:** dispatch uses a pull model (drivers within 3 km list open requests and the first accept wins); locations are stored as latitude and longitude and distances are straight-line, instead of PostGIS; each vehicle type has one fare rule that the admin can edit, with no version history; the fare is capped at the legal ceiling and stored at booking, and a quote is computed on request and not stored; clients can follow a ride with Socket.IO hints and still call `GET /rides/:id` after a reconnect.
 
-**Out of scope:** the three Next.js apps and Capacitor, Socket.IO, FCM push, bKash and Nagad, Barikoi and OSRM, H3 surge, the waterlogging layer, evidence PDFs, nightly reconciliation, AWS and Terraform, and the observability stack.
+**Built since:** Socket.IO and Redis (optional) for live location and ride hints, bKash tokenized checkout with the ledger and the nightly payment reconciliation, versioned fare rules with surge, jam protection and the flood-zone check.
+
+**Out of scope:** the three Next.js apps and Capacitor, FCM push, Nagad, Barikoi and OSRM, H3 surge, evidence PDFs, AWS and Terraform, and the observability stack.
 
 **Future work (only after the report's requirements are done):** OTP phone verification, document upload, automatic matching into active shared rides, share request and share consent on solo rides, the ledger with cash change and driver dues, fare rule history and stored quotes, idempotency keys, the first-name-only co-rider view, and breakdown handover.
 

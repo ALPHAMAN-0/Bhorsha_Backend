@@ -25,12 +25,17 @@ import {
 } from '../../common/input.js';
 import { StrikeStatus } from './entities/strike.entity.js';
 import { lockCase, lockStrike } from './locks.js';
+import { SuspensionsService } from './suspensions.service.js';
+
+/** ADR-018: a strike expires 90 days after it is issued, and never lasts longer. */
+const STRIKE_LIFETIME_MS = 90 * 24 * 60 * 60_000;
 
 @Injectable()
 export class StrikesService {
   constructor(
     private readonly db: DataSource,
     private readonly audit: AuditLogsService,
+    private readonly suspensions: SuspensionsService,
   ) {}
 
   async create(
@@ -51,7 +56,7 @@ export class StrikesService {
       );
     }
 
-    return this.db.transaction(async (m) => {
+    const made = await this.db.transaction(async (m) => {
       const c = await lockCase(m, caseId);
 
       if (c.status !== 'UPHELD') {
@@ -65,6 +70,9 @@ export class StrikesService {
           'Strike must name the case subject',
         );
       }
+
+      // Lock the user first, so two strikes at once cannot both miss the threshold.
+      const locked = await this.suspensions.lockUser(m, userId);
 
       const [row] = await m.query(
         `INSERT INTO strikes
@@ -84,8 +92,16 @@ export class StrikesService {
         row,
       );
 
-      return row;
+      const suspension = await this.suspensions.suspendIfDue(m, locked);
+
+      return { row, locked, suspension };
     });
+
+    // After the commit: a failed email must not undo the strike or the suspension.
+    if (made.suspension) {
+      await this.suspensions.notifySuspended(made.locked, made.suspension);
+    }
+    return made.row;
   }
 
   async list(q: Record<string, unknown>) {
@@ -154,6 +170,13 @@ export class StrikesService {
         );
       }
 
+      // An expired strike no longer counts; a new expiry would bring it back.
+      if (new Date(old.expires_at).getTime() <= Date.now()) {
+        throw new ConflictException(
+          'This strike has expired and can no longer be edited',
+        );
+      }
+
       const reason =
         body.reason === undefined
           ? old.reason
@@ -170,6 +193,17 @@ export class StrikesService {
       ) {
         throw new BadRequestException(
           'Expiry must be after issue',
+        );
+      }
+
+      // Only a new expiry: the stored one came from now() + interval '90 days' in SQL.
+      if (
+        body.expiresAt !== undefined &&
+        new Date(expires).getTime() >
+          new Date(old.issued_at).getTime() + STRIKE_LIFETIME_MS
+      ) {
+        throw new BadRequestException(
+          'A strike lasts at most 90 days from its issue: expiresAt can be at most that',
         );
       }
 
@@ -234,6 +268,8 @@ export class StrikesService {
         old,
         row,
       );
+
+      await this.suspensions.reconsider(m, old.user_id, id, 'STRIKE_REVOKED');
 
       return row;
     });

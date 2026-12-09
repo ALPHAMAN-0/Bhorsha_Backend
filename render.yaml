@@ -14,7 +14,8 @@ services:
     # Nest CLI and TypeScript that `build` needs are devDependencies.
     # pnpm is pinned through npx so the build doesn't depend on Render's own pnpm.
     buildCommand: npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build
-    startCommand: node dist/main
+    # Apply new migrations from the build in dist/ (no rebuild), then start. See bhorsha/doc/DEPLOY.md.
+    startCommand: npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main
     healthCheckPath: /api/v1
     envVars:
       - key: NODE_VERSION
@@ -50,3 +51,16 @@ services:
       # The design value is 12. Raise it (e.g. 600) for Swagger demos.
       - key: RIDER_REQUEST_TTL_SECONDS
         value: "12"
+      # The request log saves client IPs, but Render's proxies sit in front of the API. Add
+      # TRUST_PROXY in the dashboard once you know their number: bhorsha/doc/DEPLOY.md,
+      # "Client IP addresses". Without it, every row shows a proxy's address.
+      # Live tracking (README §10). Optional: leave it empty and driver locations stay in the API's
+      # memory, which is right for one free instance. For several instances, or locations that
+      # survive a restart, paste the connection URL of a Redis, e.g. a free Upstash database
+      # (rediss://default:<password>@<host>:6379).
+      - key: REDIS_URL
+        sync: false
+      # Browser origins allowed to call the API (CORS), separated by commas, e.g. https://app.bhorsha.com.
+      # Required in production: the API refuses to start without it (there is no localhost fallback).
+      - key: CORS_ORIGINS
+        sync: false

@@ -11,20 +11,42 @@ import {
   QueryResult,
   QueryRunner,
 } from 'typeorm';
-import { paisaToTk } from '../../common/money.js';
-import { runInTransaction } from '../../common/transaction.js';
+import { paisaToTk, tkToPaisa } from '../../common/money.js';
+import { assertNotSuspended, suspendedUntilOf } from '../../common/suspension.js';
+import { runInTransaction, Tx } from '../../common/transaction.js';
+import { DispatchService, type Withdrawn } from '../dispatch/dispatch.service.js';
+import type { OfferView } from '../dispatch/offer-view.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
+import { TransferKind } from '../ledger/accounts.js';
+import { LedgerService } from '../ledger/ledger.service.js';
+import { commissionOf, jamProtection } from '../ledger/postings.js';
+import { jamProtectionPaisa } from '../pricing/jam-protection.js';
+import { type Breadcrumb, reachedDropoffAt } from './jam-arrival.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { toSettlementView } from '../ledger/payment-views.js';
+import { CancellationPolicy } from './cancellation-policy.js';
+import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
 
 const SEARCH_RADIUS_KM = 3;
+/**
+ * A ride request older than this is not shown to drivers and can't be accepted: its rider has
+ * most likely given up, and a driver accepting it would drive to someone who left.
+ */
 const OPEN_REQUEST_WINDOW = '10 minutes';
 const MAX_RESULTS = 20;
 const ACTIVE_RIDE_INDEX = 'uq_rides_one_active_per_driver';
 /** How long the driver waits at a pickup before a missing rider is a no-show (README §12). */
 const NO_SHOW_WAIT = '5 minutes';
+
+/**
+ * With dispatch on (S10) the offer's own expiry guards the accept, so a retried or re-dispatched
+ * ride is not refused for being booked long ago: the window is lifted.
+ */
+const NO_OPEN_WINDOW = '36500 days';
 
 const OPEN_RIDES_SQL = `
 SELECT r.id AS "rideId",
@@ -69,6 +91,7 @@ const ACCEPT_RIDE_SQL = `
 UPDATE rides
    SET status = 'ACCEPTED', driver_id = $2, vehicle_id = $3, accepted_at = now()
  WHERE id = $1 AND status = 'REQUESTED' AND version = $4
+   AND created_at > now() - $5::interval
 RETURNING id AS "rideId", status, vehicle_type AS "vehicleType", is_shared AS "isShared",
           seats_free AS "seatsFree", driver_id AS "driverId", vehicle_id AS "vehicleId",
           accepted_at AS "acceptedAt", version`;
@@ -81,7 +104,7 @@ UPDATE ride_passengers
               WHERE ride_id = $1 AND status = 'CONFIRMED' AND arrived_at IS NULL
               ORDER BY id
               LIMIT 1
-                FOR UPDATE)
+                FOR NO KEY UPDATE)
 RETURNING id AS "passengerId", arrived_at AS "arrivedAt"`;
 
 const MOVE_TO_ARRIVED_SQL = `
@@ -89,11 +112,16 @@ UPDATE rides
    SET status = 'ARRIVED'
  WHERE id = $1 AND status = 'ACCEPTED' AND version = $2`;
 
+/*
+ * Seats are locked FOR NO KEY UPDATE, not FOR UPDATE: a bKash payment confirmed at this moment
+ * holds its payment row and inserts ledger rows that reference the seat (a key-share lock), while
+ * the drop-off holds the seat and waits for that payment row. With FOR UPDATE they would deadlock.
+ */
 const LOCK_PASSENGER_SQL = `
 SELECT id, status, arrived_at IS NOT NULL AS "hasArrived", pickup_pin = $3 AS "pinMatches"
   FROM ride_passengers
  WHERE id = $1 AND ride_id = $2
-   FOR UPDATE`;
+   FOR NO KEY UPDATE`;
 
 const PICK_UP_SQL = `
 UPDATE ride_passengers
@@ -110,8 +138,30 @@ const DROP_OFF_SQL = `
 UPDATE ride_passengers
    SET status = 'DROPPED', dropped_at = now()
  WHERE id = $1 AND status = 'PICKED_UP'
-RETURNING id AS "passengerId", status AS "passengerStatus", seats,
-          locked_fare_paisa AS "farePaisa", dropped_at AS "droppedAt"`;
+RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
+          locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
+          drop_lat AS "dropLat", drop_lng AS "dropLng",
+          picked_up_at AS "pickedUpAt", dropped_at AS "droppedAt"`;
+
+/** The breadcrumbs of a ride around a drop-off point (a box wider than 150 m; jam-arrival.ts measures). */
+const NEAR_DROPOFF_BREADCRUMBS_SQL = `
+SELECT lat::float8 AS lat, lng::float8 AS lng, recorded_at AS "recordedAt"
+  FROM ride_breadcrumbs
+ WHERE ride_id = $1
+   AND recorded_at BETWEEN $2 AND $3
+   AND lat BETWEEN $4::float8 - 0.003 AND $4::float8 + 0.003
+   AND lng BETWEEN $5::float8 - 0.003 AND $5::float8 + 0.003
+ ORDER BY recorded_at`;
+
+/** A seat this driver dropped off recently: change can be recorded only soon after the fare. */
+const LOCK_DROPPED_SEAT_SQL = `
+SELECT p.id, p.status, p.rider_id AS "riderId", p.dropped_at > now() - $3::interval AS "recent"
+  FROM ride_passengers p
+ WHERE p.id = $1 AND p.ride_id = $2
+   FOR NO KEY UPDATE`;
+
+/** Change can be recorded up to this long after the drop-off. */
+const CHANGE_WINDOW = '30 minutes';
 
 const COUNT_LIVE_PASSENGERS_SQL = `
 SELECT count(*)::int AS "live"
@@ -132,7 +182,7 @@ SELECT id, status, seats,
        GREATEST(0, ceil(extract(epoch FROM arrived_at + $3::interval - now())))::int AS "waitLeftSeconds"
   FROM ride_passengers
  WHERE id = $1 AND ride_id = $2
-   FOR UPDATE`;
+   FOR NO KEY UPDATE`;
 
 const MARK_NO_SHOW_SQL = `
 UPDATE ride_passengers
@@ -170,7 +220,10 @@ export interface OpenRide {
   isShared: boolean;
   seatsFree: number;
   fareTk: number;
+  /** Straight-line distance from the driver to the pickup. */
   distanceKm: number;
+  /** Only with dispatch on: the offer behind this ride (FR-MA-2). */
+  offer?: OfferView;
 }
 
 interface LockedRide {
@@ -219,7 +272,12 @@ interface DroppedPassenger {
   passengerId: number;
   passengerStatus: string;
   seats: number;
+  riderId: number;
   farePaisa: string;
+  pricingSnapshot: Record<string, unknown>;
+  dropLat: string | number;
+  dropLng: string | number;
+  pickedUpAt: Date;
   droppedAt: Date;
 }
 
@@ -254,6 +312,46 @@ export interface DropOff {
   passengerStatus: string;
   fareTk: number;
   droppedAt: Date;
+  /** What the platform paid the driver for a jam on this trip (FR-PR-5); 0 when there was none. */
+  jamProtectionTk: number;
+  /** How the fare was settled in the ledger, and how much cash to take from the rider. */
+  payment: ReturnType<typeof toSettlementView>;
+}
+
+export interface ChangeRecorded {
+  rideId: number;
+  passengerId: number;
+  riderId: number;
+  changeTk: number;
+  /** False when change for this seat was already recorded: nothing changed. */
+  recorded: boolean;
+}
+
+/** An offer in the shape of GET /rides/open (the driver app's list), with the offer's details. */
+function openRideOf(offer: OfferView): OpenRide {
+  return {
+    rideId: offer.rideId,
+    vehicleType: offer.vehicleType,
+    isShared: offer.isShared,
+    seatsFree: offer.seatsFree,
+    fareTk: offer.fareTk,
+    distanceKm: offer.pickupDistanceKm,
+    offer,
+  };
+}
+
+/** The commission rate locked in a seat's pricing snapshot, or the default for older seats. */
+export function commissionBpsOf(
+  snapshot: Record<string, unknown> | null,
+  fallback: number,
+): number {
+  const bps = snapshot?.commissionBps;
+  return typeof bps === 'number' &&
+    Number.isInteger(bps) &&
+    bps >= 0 &&
+    bps <= 10_000
+    ? bps
+    : fallback;
 }
 
 @Injectable()
@@ -263,12 +361,24 @@ export class DriverRidesService {
     private readonly vehiclesService: VehiclesService,
     private readonly dataSource: DataSource,
     private readonly tripReceiptService: TripReceiptService,
+    private readonly ledger: LedgerService,
+    private readonly seatRefunds: SeatRefundService,
+    private readonly cancellationPolicy: CancellationPolicy,
+    private readonly realtime: RealtimeService,
+    private readonly dispatch: DispatchService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
     const profile = await this.driversService.findMe(userId);
     if (profile.status !== DriverAvailability.ONLINE) {
       throw new ForbiddenException('Go online to see open rides');
+    }
+    if (suspendedUntilOf(profile.user)) {
+      return [];
+    }
+    if (this.dispatch.enabled) {
+      // S10: a driver sees only the rides offered to them, not every open request.
+      return (await this.dispatch.myOffers(userId)).map(openRideOf);
     }
     if (profile.lastLat === null || profile.lastLng === null) {
       throw new ConflictException('Send your location first');
@@ -300,25 +410,40 @@ export class DriverRidesService {
     if (profile.status !== DriverAvailability.ONLINE) {
       throw new ForbiddenException('Go online to accept rides');
     }
+    assertNotSuspended(profile.user);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    let withdrawn: Withdrawn[] = [];
+    const accepted = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRide(runner, rideId);
       if (ride.status !== 'REQUESTED') {
         throw new ConflictException('Ride is no longer available');
       }
+      // S10: only a driver holding an open offer may accept. The ride row is locked, so of
+      // several drivers offered at once (a wave) exactly one gets here first.
+      const offerId = this.dispatch.enabled
+        ? await this.dispatch.claimOffer(new Tx(runner), rideId, userId)
+        : null;
       const vehicleId = await this.findVehicleFor(
         runner,
         userId,
         ride.vehicleType,
       );
-      return this.markAccepted(runner, ride, userId, vehicleId);
+      const accepted = await this.markAccepted(runner, ride, userId, vehicleId);
+      await this.storeAcceptedEta(runner, rideId, profile);
+      if (offerId !== null) {
+        withdrawn = await this.dispatch.markAccepted(new Tx(runner), rideId, userId, offerId);
+      }
+      return accepted;
     });
+    void this.realtime.rideChanged(rideId); // hint to the ride's room, after the commit
+    this.dispatch.notifyWithdrawn(withdrawn); // the other drivers offered this ride are told
+    return accepted;
   }
 
   async arrive(userId: number, rideId: number): Promise<Arrival> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const arrival = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       const result: QueryResult = await runner.query(
         MARK_ARRIVAL_SQL,
@@ -331,6 +456,8 @@ export class DriverRidesService {
       const status = await this.moveToArrived(runner, ride);
       return { rideId, status, ...result.records[0] } as Arrival;
     });
+    void this.realtime.rideChanged(rideId);
+    return arrival;
   }
 
   async pickup(
@@ -341,7 +468,7 @@ export class DriverRidesService {
   ): Promise<Pickup> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const pickedUp = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       await this.checkPassenger(runner, rideId, passengerId, pin);
       const result: QueryResult = await runner.query(
@@ -357,6 +484,8 @@ export class DriverRidesService {
       const rideStatus = await this.startRide(runner, ride);
       return { rideId, rideStatus, ...result.records[0] } as Pickup;
     });
+    void this.realtime.rideChanged(rideId);
+    return pickedUp;
   }
 
   async dropoff(
@@ -377,6 +506,26 @@ export class DriverRidesService {
       }
       const dropped = await this.dropPassenger(runner, passengerId);
       const rideAfter = await this.finishDropOff(runner, ride, dropped.seats);
+      // The fare is settled in the same transaction as the drop-off (README §14).
+      const commissionBps = commissionBpsOf(
+        dropped.pricingSnapshot,
+        this.ledger.defaultCommissionBps,
+      );
+      const settlement = await this.ledger.settleFare(new Tx(runner), {
+        passengerId: dropped.passengerId,
+        riderId: dropped.riderId,
+        farePaisa: Number(dropped.farePaisa),
+        commissionBps,
+        legs: [{ driverId: userId, weight: 1 }],
+      });
+      // Jam protection (FR-PR-5): the platform pays the driver for a trip far slower than predicted.
+      const jamPaisa = await this.payJamProtection(
+        new Tx(runner),
+        userId,
+        rideId,
+        dropped,
+        commissionBps,
+      );
       return {
         rideId,
         ...rideAfter,
@@ -384,11 +533,18 @@ export class DriverRidesService {
         passengerStatus: dropped.passengerStatus,
         fareTk: paisaToTk(dropped.farePaisa),
         droppedAt: dropped.droppedAt,
+        jamProtectionTk: paisaToTk(jamPaisa),
+        payment: toSettlementView(settlement),
       };
     });
+    void this.realtime.rideChanged(rideId);
     // Sent after the commit, so a failed email can never undo the drop-off.
     // Not awaited: the driver does not wait for the mail server.
     void this.tripReceiptService.send(passengerId);
+    if (dropOff.payment.overpaidTk > 0) {
+      // Paid by bKash above a fare that came down: the difference goes back.
+      this.seatRefunds.refundSoon([passengerId], 'OVERPAID');
+    }
     return dropOff;
   }
 
@@ -405,7 +561,7 @@ export class DriverRidesService {
   ): Promise<NoShow> {
     await this.driversService.findMe(userId);
 
-    return runInTransaction(this.dataSource, async (runner) => {
+    const noShow = await runInTransaction(this.dataSource, async (runner) => {
       const ride = await this.lockRideForPickup(runner, rideId, userId);
       const passenger = await this.checkWaitedLongEnough(
         runner,
@@ -421,6 +577,102 @@ export class DriverRidesService {
         passenger.seats,
       );
       return { rideId, ...rideAfter, ...marked.records[0] };
+    });
+    void this.realtime.rideChanged(rideId);
+    // After the commit: a no-show's bKash payment goes back in full (a no-show carries no fee).
+    this.seatRefunds.refundSoon([passengerId], 'NO_SHOW');
+    return noShow;
+  }
+
+  /**
+   * The driver couldn't give the rider change after a cash fare (FR-PA-2): the change becomes
+   * the rider's ride credit, and the driver owes it to the platform. Once per seat, within 30
+   * minutes of the drop-off.
+   */
+  async recordChange(
+    userId: number,
+    rideId: number,
+    passengerId: number,
+    changeTk: number,
+  ): Promise<ChangeRecorded> {
+    if (!this.ledger.changeAsCredit) {
+      throw new ForbiddenException(
+        'Keeping change as ride credit is switched off',
+      );
+    }
+    const amountPaisa = tkToPaisa(changeTk);
+    if (amountPaisa <= 0 || amountPaisa > this.ledger.maxChangePaisa) {
+      throw new BadRequestException(
+        `changeTk must be above 0 and at most ${paisaToTk(this.ledger.maxChangePaisa)}`,
+      );
+    }
+    await this.driversService.findMe(userId);
+
+    return runInTransaction(this.dataSource, async (runner) => {
+      const ride = await this.lockRide(runner, rideId);
+      const rows: {
+        id: number;
+        status: string;
+        riderId: number;
+        recent: boolean;
+      }[] = await runner.query(LOCK_DROPPED_SEAT_SQL, [
+        passengerId,
+        rideId,
+        CHANGE_WINDOW,
+      ]);
+      const seat = rows[0];
+      if (!seat) {
+        throw new NotFoundException(
+          `Passenger ${passengerId} is not on ride ${rideId}`,
+        );
+      }
+      // The driver who took the cash owes the change: the one who dropped the passenger off
+      // (after a breakdown handover, not necessarily the ride's driver now).
+      const tx = new Tx(runner);
+      const settlement = await this.ledger.fareSettlement(tx, passengerId);
+      if ((settlement.collectedBy ?? ride.driverId) !== userId) {
+        throw new ForbiddenException(
+          'Only the driver who collected the fare can record change',
+        );
+      }
+      if (seat.status !== 'DROPPED') {
+        throw new ConflictException('Drop the passenger off first');
+      }
+      if (!seat.recent) {
+        throw new ConflictException(
+          `Change can be recorded only within ${CHANGE_WINDOW} of the drop-off`,
+        );
+      }
+      if (settlement.bkash && !settlement.cash) {
+        throw new ConflictException(
+          'The fare was paid by bKash: there is no change to record',
+        );
+      }
+      const already = await this.ledger.changeRecorded(tx, passengerId);
+      if (already !== null) {
+        // Once per seat: answer with what was recorded the first time.
+        return {
+          rideId,
+          passengerId,
+          riderId: seat.riderId,
+          changeTk: paisaToTk(already),
+          recorded: false,
+        };
+      }
+      const posted = await this.ledger.recordChange(tx, {
+        passengerId,
+        riderId: seat.riderId,
+        driverId: userId,
+        amountPaisa,
+        createdBy: userId,
+      });
+      return {
+        rideId,
+        passengerId,
+        riderId: seat.riderId,
+        changeTk,
+        recorded: posted.created,
+      };
     });
   }
 
@@ -584,10 +836,17 @@ export class DriverRidesService {
     try {
       const result: QueryResult<AcceptedRide> = await runner.query(
         ACCEPT_RIDE_SQL,
-        [ride.id, userId, vehicleId, ride.version],
+        [
+          ride.id,
+          userId,
+          vehicleId,
+          ride.version,
+          this.dispatch.enabled ? NO_OPEN_WINDOW : OPEN_REQUEST_WINDOW,
+        ],
         true,
       );
       if (result.records.length === 0) {
+        // Taken meanwhile, or older than the open window.
         throw new ConflictException('Ride is no longer available');
       }
       return result.records[0];
@@ -596,6 +855,34 @@ export class DriverRidesService {
         throw new ConflictException('You already have an active ride');
       }
       throw error;
+    }
+  }
+
+  /**
+   * Stores the driver's straight-line pickup ETA on each waiting seat, from their last known
+   * location (S13): a later cancel is free if the ETA has grown by 5 minutes or more. Nothing is
+   * stored when the driver has sent no location: then that rule does not apply.
+   */
+  private async storeAcceptedEta(
+    runner: QueryRunner,
+    rideId: number,
+    driver: { lastLat: number | null; lastLng: number | null },
+  ): Promise<void> {
+    const { lastLat, lastLng } = driver;
+    if (typeof lastLat !== 'number' || typeof lastLng !== 'number') {
+      return;
+    }
+    const seats: { id: number; pickupLat: string; pickupLng: string }[] = await runner.query(
+      `SELECT id, pickup_lat AS "pickupLat", pickup_lng AS "pickupLng"
+         FROM ride_passengers WHERE ride_id = $1 AND status = 'CONFIRMED'`,
+      [rideId],
+    );
+    for (const seat of seats) {
+      const eta = this.cancellationPolicy.pickupEtaSeconds(
+        { lat: lastLat, lng: lastLng },
+        { lat: Number(seat.pickupLat), lng: Number(seat.pickupLng) },
+      );
+      await runner.query('UPDATE ride_passengers SET accepted_eta_seconds = $2 WHERE id = $1', [seat.id, eta]);
     }
   }
 
@@ -634,6 +921,54 @@ export class DriverRidesService {
       throw new ConflictException('This passenger is not on board');
     }
     return result.records[0];
+  }
+
+  /**
+   * Pays the driver for a jam in the drop-off transaction: per_min x the minutes beyond 1.5x the
+   * predicted trip time (measured to the arrival at the drop-off point), at most half of this passenger's commission. Posted once per passenger
+   * (business key jam:<passengerId>), so a retry can't pay twice. Returns the paisa paid.
+   */
+  private async payJamProtection(
+    tx: Tx,
+    driverId: number,
+    rideId: number,
+    dropped: DroppedPassenger,
+    commissionBps: number,
+  ): Promise<number> {
+    // The trip ends when the driver was at the drop-off point (breadcrumbs), not when they pressed
+    // the button: both timestamps of the button are the driver's. No such breadcrumb: no payment.
+    const dropoff = { lat: Number(dropped.dropLat), lng: Number(dropped.dropLng) };
+    const crumbs = await tx.rows<Breadcrumb>(NEAR_DROPOFF_BREADCRUMBS_SQL, [
+      rideId,
+      dropped.pickedUpAt,
+      dropped.droppedAt,
+      dropoff.lat,
+      dropoff.lng,
+    ]);
+    const reachedAt = reachedDropoffAt(crumbs, dropoff, dropped.pickedUpAt, dropped.droppedAt);
+    if (reachedAt === null) {
+      return 0;
+    }
+    const actualMinutes =
+      (reachedAt.getTime() - new Date(dropped.pickedUpAt).getTime()) / 60_000;
+    const amountPaisa = jamProtectionPaisa({
+      predictedMinutes: dropped.pricingSnapshot?.predictedMinutes,
+      perMinPaisa: dropped.pricingSnapshot?.perMinPaisa,
+      actualMinutes,
+      commissionPaisa: commissionOf(Number(dropped.farePaisa), commissionBps),
+    });
+    if (amountPaisa <= 0) {
+      return 0;
+    }
+    const posted = await this.ledger.post(tx, {
+      kind: TransferKind.JAM_PROTECTION,
+      businessKey: `jam:${dropped.passengerId}`,
+      ridePassengerId: dropped.passengerId,
+      createdBy: driverId,
+      memo: `Jam protection: trip took ${actualMinutes.toFixed(1)} min, predicted ${String(dropped.pricingSnapshot?.predictedMinutes)}`,
+      lines: jamProtection(driverId, amountPaisa),
+    });
+    return posted.created ? amountPaisa : 0;
   }
 
   private async finishDropOff(

@@ -5,11 +5,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 import {
   AuditLogsService,
   type AuditContext,
 } from '../audit/audit-logs.service.js';
+import { RequestLogsService } from '../audit/request-logs.service.js';
 import {
   type Principal,
   ownOrOfficer,
@@ -35,6 +36,25 @@ const types = Object.values(CaseType);
 const statuses = Object.values(CaseStatus);
 
 /**
+ * Who a case can be assigned to: an active support officer or admin, never a rider or driver.
+ * The current assignee sent back unchanged (a whole form) stays, as when assignedTo is left out.
+ */
+async function assigneeOf(m: EntityManager, value: unknown, current: number | null): Promise<number> {
+  const id = positiveId(value, 'assignedTo');
+  if (id === current) {
+    return id;
+  }
+  const [row] = await m.query(
+    `SELECT id FROM users WHERE id = $1 AND role IN ('SUPPORT', 'ADMIN') AND is_active`,
+    [id],
+  );
+  if (!row) {
+    throw new BadRequestException('assignedTo must be an active support officer or admin');
+  }
+  return id;
+}
+
+/**
  * A support case as the API shows it: the database's amount_claimed_paisa becomes amount_claimed_tk
  * (same position in the row). Audit logs keep the raw database row.
  */
@@ -53,6 +73,7 @@ export class CasesService {
   constructor(
     private readonly db: DataSource,
     private readonly audit: AuditLogsService,
+    private readonly requestLogs: RequestLogsService,
   ) {}
 
   async create(
@@ -138,6 +159,29 @@ export class CasesService {
     return caseView(row);
   }
 
+  /** What happened in the app around a case (officers only; the controller checks). */
+  async logs(id: number, q: Record<string, unknown>) {
+    const [row] = await this.db.query(
+      'SELECT id, reporter_id, subject_id, ride_id, created_at FROM support_cases WHERE id=$1',
+      [id],
+    );
+
+    if (!row) {
+      throw new NotFoundException('Case not found');
+    }
+
+    return this.requestLogs.forCase(
+      {
+        caseId: row.id,
+        reporterId: row.reporter_id,
+        subjectId: row.subject_id,
+        rideId: row.ride_id,
+        reportedAt: row.created_at,
+      },
+      q,
+    );
+  }
+
   async update(
     u: Principal,
     ctx: AuditContext,
@@ -191,7 +235,7 @@ export class CasesService {
       const assigned =
         body.assignedTo === undefined
           ? old.assigned_to
-          : positiveId(body.assignedTo, 'assignedTo');
+          : await assigneeOf(m, body.assignedTo, old.assigned_to);
 
       const resolution =
         body.resolution === undefined

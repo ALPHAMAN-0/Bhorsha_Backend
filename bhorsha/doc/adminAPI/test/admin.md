@@ -851,7 +851,7 @@ flowchart LR
 - **Now (19 Nov):**
   - The merged code type-checks, and all 65 unit tests pass.
   - The admin API was checked live (section 8.3).
-  - The end-to-end tests that need the database (`test/rider-lifecycle.e2e-spec.ts`, `test/seat-concurrency-50.e2e-spec.ts`) have **not** been run yet. They are the next check.
+  - The end-to-end tests that need the database (`test/seat-concurrency-50.e2e-spec.ts`; `test/rider-lifecycle.e2e-spec.ts` was removed in S2) have **not** been run yet. They are the next check.
 
 ### 9.10 What I'd do differently
 

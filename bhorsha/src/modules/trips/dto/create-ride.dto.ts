@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -34,11 +35,13 @@ export class CreateRideDto {
   @ApiPropertyOptional({
     example: 8.5,
     description:
-      'Route distance in km (min 0.5). Leave it out to use the straight-line distance between the two points.',
+      'Route distance in km (0.5 to 100). Leave it out to use the straight-line distance between the two points. ' +
+      'A distance shorter than the straight line is raised to it.',
   })
   @IsOptional()
   @IsNumber()
   @Min(0.5)
+  @Max(100)
   distance_km?: number;
 
   @ApiPropertyOptional({

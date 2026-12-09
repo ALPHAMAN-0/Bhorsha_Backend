@@ -35,6 +35,7 @@ function profile(overrides: Partial<DriverProfile> = {}): DriverProfile {
       role: Role.DRIVER,
       isActive: true,
       suspendedUntil: null,
+      phoneVerifiedAt: NOW,
       createdAt: NOW,
       updatedAt: NOW,
     },

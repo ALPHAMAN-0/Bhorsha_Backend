@@ -8,6 +8,8 @@ export interface AuthUser {
   id: number;
   role: Role;
   suspendedUntil: Date | null;
+  /** The login session (device) of the access token; absent with the dev x-user-id header. */
+  sessionId?: string;
 }
 
 export type AuthenticatedRequest = Request & {

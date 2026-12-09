@@ -4,6 +4,10 @@ import type { TransformFnParams } from 'class-transformer';
 export const PHONE_PATTERN = /^\+8801[3-9]\d{8}$/;
 export const PHONE_MESSAGE = 'phone must look like +8801712345678';
 
+/** The code POST /auth/otp texts (README §18: 6 digits). */
+export const OTP_PATTERN = /^\d{6}$/;
+export const OTP_MESSAGE = 'otp must be the 6-digit code sent to the phone';
+
 /** bcrypt only uses the first 72 bytes of a password. */
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 72;

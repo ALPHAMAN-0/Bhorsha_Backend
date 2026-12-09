@@ -1,10 +1,12 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
 
 /**
  * Seat transaction under load (Architecture v3.1): a driver's running shared CNG
@@ -26,11 +28,8 @@ describe('Seat concurrency: 50 parallel accepts on the last seat (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1');
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
-    );
+    app = moduleFixture.createNestApplication({ logger: ['error'] });
+    configureApp(app); // the real request chain, Idempotency-Key included
     await app.init();
     db = moduleFixture.get(DataSource);
   }, 30000);
@@ -91,6 +90,7 @@ describe('Seat concurrency: 50 parallel accepts on the last seat (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/join-requests')
         .set('x-user-id', String(riderId))
+        .set('Idempotency-Key', randomUUID())
         .send({
           ride_id: ride.id,
           pickup_lat: 23.7925,
@@ -111,6 +111,7 @@ describe('Seat concurrency: 50 parallel accepts on the last seat (e2e)', () => {
         request(app.getHttpServer())
           .post(`/api/v1/join-requests/${id}/accept`)
           .set('x-user-id', String(driver.id))
+          .set('Idempotency-Key', randomUUID())
           .send(),
       ),
     );

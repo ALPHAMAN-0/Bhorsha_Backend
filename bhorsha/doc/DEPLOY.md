@@ -43,6 +43,14 @@ The last line should say `ALL CHECKS PASSED`.
 - **Running it again does nothing.** If the tables are already there, the script stops without changing anything.
 - **Fresh demo data:** the demo join requests and route offers expire 2 hours after loading, the same as locally. Add `--reset` to delete everything and load a fresh seed. It asks you to type `RESET` first.
 
+**Then the migrations.** The image holds only the base schema, and the API needs what the files in `src/database/migrations/` add (today: the request log, idempotency keys, the ledger, payments, phone codes and sessions, suspensions, and new `users` columns). Without them login fails. Run this from the `bhorsha/` folder, with the same Neon values (the direct host, not `-pooler`):
+
+```bash
+DB_HOST=ep-xxxx.ap-southeast-1.aws.neon.tech DB_PORT=5432 DB_USER=neondb_owner DB_PASSWORD='PASSWORD' DB_NAME=neondb DB_SSL=true pnpm migration:run
+```
+
+Values in the shell win over your local `.env`, so this goes to Neon, not to Docker. This first run is only needed once by hand. After that Render applies new migrations itself on every deploy (see "Migrations on every deploy" below).
+
 ## 3. Create the API on Render
 
 1. Push this repo to GitHub. Render reads `render.yaml` from the branch you pick.
@@ -74,11 +82,32 @@ If you'd rather create the service by hand (**New → Web Service**), use the sa
 
 - **Root Directory:** `bhorsha`
 - **Build Command:** `npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build`
-- **Start Command:** `node dist/main`
+- **Start Command:** `npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main`
 - **Health Check Path:** `/api/v1`
 - **Environment:** every variable listed under `envVars` in `render.yaml`. For `JWT_ACCESS_SECRET`, use a long random value, such as the output of `openssl rand -base64 32`.
 
 Don't set `PORT`. Render sets it, and `main.ts` reads it.
+
+## Migrations on every deploy
+
+`render.yaml` starts the API with `pnpm run migration:run:prod && node dist/main`. `migration:run:prod` runs the TypeORM CLI on the already-built `dist/database/data-source.js` (no second build), so every deploy applies the migrations a pull added before the new code takes traffic. It needs no paid pre-deploy command. Migrations that are already applied are skipped, so a restart is harmless; if one fails, the start fails and Render keeps the previous version running. For a hand-made service, use the same Start Command: `npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main`.
+
+## Which branch, and CI
+
+Render should deploy from `main`. The live service currently runs an old build that lacks the OTP, payment, ledger and no-show routes: point it at `main` (Render dashboard, Settings, Branch) and redeploy. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build and the end-to-end tests against the database image on every pull request and push; it must be green before a pull request is merged into `main`, so Render never deploys a red build.
+
+## Client IP addresses
+
+The request log saves each client's IP address, and the login and phone-code limits count failures per network (README §18). On Render, requests reach the API through Render's proxies, so without help every request seems to come from a proxy's address: the request log shows the proxy, and one attacker's failed logins would lock everyone out together. `TRUST_PROXY` tells Express how many proxies to look through in the `X-Forwarded-For` header, and production refuses to start without it.
+
+Render doesn't document how many proxies there are (one [community report](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981) found 3), and it adds to `X-Forwarded-For` without clearing what the client sent. A number that is too high lets a client write any address it likes, so find the smallest one that works:
+
+1. In the Render dashboard, add `TRUST_PROXY` = `1` under **Environment**, and let it redeploy.
+2. Call any endpoint from your phone or laptop and copy the `X-Request-Id` response header (Swagger shows it).
+3. As the admin, call `GET /request-logs?requestId=` with its first 8 characters, and compare `ip_address` with your public IP (search "what is my IP").
+4. If it shows another address (a `10.x` one, or a proxy's), raise `TRUST_PROXY` by one and repeat. Stop at the first value that shows your own IP.
+
+Locally, leave it at `0`. [Express behind proxies](https://expressjs.com/en/guide/behind-proxies.html) explains the setting.
 
 ## Things to know
 
@@ -86,5 +115,6 @@ Don't set `PORT`. Render sets it, and `main.ts` reads it.
 - **SOS doesn't work on the free setup.** `POST /sos` and `POST /rides/:id/sos` email through an SMTP server, which is Mailpit locally. Render has no Mailpit, so both endpoints answer `503 SERVICE_UNAVAILABLE`. Fixing this needs a hosted mail service, and `notify.service.ts` would have to learn SMTP login and TLS first.
 - **The demo passwords are public.** Every seed account uses `Bhorsha@123`, including the admin, and the README says so. Anyone who finds the URL can log in as admin. Don't put real data in this database.
 - **Swagger is public too**, the same as locally.
-- **CORS is off.** A frontend that calls the API from the browser needs either its own server-side gateway (the plan for the Next.js app) or `app.enableCors(...)` in `main.ts`.
+- **The request log grows with every request.** If Neon's free storage fills up, lower `REQUEST_LOG_RETENTION_DAYS` (for example to `30`) in the Render dashboard. `SELECT pg_size_pretty(pg_total_relation_size('request_logs'));` shows its size.
+- **CORS allows only `CORS_ORIGINS`.** Browser apps may call the API only from the origins listed there, comma-separated (the local driver app, `http://localhost:3003`, by default in development; in production it must be set, or the API refuses to start). Add each hosted frontend's URL in the Render dashboard. The Capacitor build of the driver app calls from `capacitor://localhost` (iOS) and `http://localhost` (Android), so add those too when you ship it.
 - **Local development doesn't change.** `.env` keeps `DB_SSL=false` (or leaves it out), and `docker compose` works as before.

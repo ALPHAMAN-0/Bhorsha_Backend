@@ -8,9 +8,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/guards/auth-user.js';
+import { assertNotSuspended } from '../../common/suspension.js';
 import { inTransaction, type Tx } from '../../common/transaction.js';
 import { VehicleType } from '../fleet/vehicle-type.js';
 import { Role } from '../identity/entities/user.entity.js';
+import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from '../trips/rides.service.js';
 import {
@@ -31,6 +34,16 @@ import {
 /** Rider join requests live 12 s by default (doc/databaseSQL.md section 9); raise it in .env for Swagger demos. */
 const DEFAULT_REQUEST_TTL_SECONDS = 12;
 const MAX_NEARBY_RESULTS = 20;
+
+/** A pending request's route and the vehicle type of the ride (or route offer) it asks to join. */
+const ROUTE_OF_PENDING_REQUEST_SQL = `
+SELECT COALESCE(r.vehicle_type, o.vehicle_type) AS "vehicleType",
+       jr.pickup_lat AS "pickupLat", jr.pickup_lng AS "pickupLng",
+       jr.drop_lat AS "dropLat", jr.drop_lng AS "dropLng"
+  FROM join_requests jr
+  LEFT JOIN rides r ON r.id = jr.ride_id
+  LEFT JOIN route_offers o ON o.id = jr.route_offer_id
+ WHERE jr.id = $1 AND jr.status = 'PENDING'`;
 
 const NEARBY_SQL = `
 SELECT 'RIDE' AS kind, r.id AS ride_id, NULL::int AS route_offer_id, r.driver_id,
@@ -86,6 +99,8 @@ export class JoinRequestsService {
     private readonly pricingService: PricingService,
     private readonly dataSource: DataSource,
     config: ConfigService,
+    private readonly floodCheck: FloodRouteCheck,
+    private readonly realtime: RealtimeService,
   ) {
     const ttl = Number(config.get('RIDER_REQUEST_TTL_SECONDS', DEFAULT_REQUEST_TTL_SECONDS));
     this.requestTtlSeconds = Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_REQUEST_TTL_SECONDS;
@@ -129,6 +144,7 @@ export class JoinRequestsService {
     if (user.role !== Role.RIDER) {
       throw new ForbiddenException('Only riders can ask to join a ride');
     }
+    assertNotSuspended(user);
     if ((dto.ride_id === undefined) === (dto.route_offer_id === undefined)) {
       throw new BadRequestException('Send exactly one of ride_id or route_offer_id');
     }
@@ -164,10 +180,12 @@ export class JoinRequestsService {
       throw new ConflictException(`You already asked to join this (request ${open.id})`);
     }
 
+    await this.floodCheck.assertOffered(target.vehicleType as VehicleType, pickup, drop); // S12
     const price = await this.pricingService.priceTrip(
       target.vehicleType as VehicleType,
       distanceM,
       true,
+      { pickup },
     );
     const [row]: JoinRequestRow[] = await this.dataSource.query(
       `INSERT INTO join_requests (ride_id, route_offer_id, rider_id, driver_id, initiated_by, seats,
@@ -216,7 +234,10 @@ export class JoinRequestsService {
     user: AuthUser,
     accept: boolean,
   ): Promise<JoinRequestView & { seat?: PassengerView }> {
-    return inTransaction(this.dataSource, async (tx) => {
+    if (accept) {
+      await this.assertRouteStillOffered(requestId);
+    }
+    const outcome = await inTransaction(this.dataSource, async (tx) => {
       const request = await tx.one<JoinRequestRow & { expired: boolean }>(
         'SELECT *, expires_at <= now() AS expired FROM join_requests WHERE id = $1',
         [requestId],
@@ -241,8 +262,11 @@ export class JoinRequestsService {
 
       if (!accept) {
         const declined = await this.closeRequest(tx, requestId, 'DECLINED');
-        return toJoinRequestView(declined);
+        return { view: toJoinRequestView(declined) as JoinRequestView & { seat?: PassengerView }, rideId: null };
       }
+
+      // 0. Both sides must be in good standing now (a suspension may have started since the request).
+      await this.assertPartiesNotSuspended(tx, request, user.id);
 
       // 1. A route offer is locked first; heading home with no ride yet starts one now.
       const targetRideId = request.route_offer_id !== null
@@ -287,7 +311,8 @@ export class JoinRequestsService {
         distanceM: request.distance_m,
         farePaisa: request.quoted_fare_paisa,
         ceilingPaisa: request.ceiling_paisa,
-        pricingSnapshot: request.pricing_snapshot,
+        // The commission rate was locked with the quote, like the fare (S3): it does not move on accept.
+        pricingSnapshot: { ...request.pricing_snapshot, commissionBps: (request.pricing_snapshot?.commissionBps as number | undefined) ?? this.pricingService.commissionBps },
       });
 
       // 6. Take the seats (ck_rides_seats_free backstops a race).
@@ -295,8 +320,54 @@ export class JoinRequestsService {
 
       // 7. Mark the request accepted; 0 rows means it was answered or expired meanwhile.
       const accepted = await this.closeRequest(tx, requestId, 'ACCEPTED');
-      return { ...toJoinRequestView(accepted), seat: toPassengerView(seat, target, user) };
+      return {
+        view: { ...toJoinRequestView(accepted), seat: toPassengerView(seat, target, user) },
+        rideId: targetRideId as number | null,
+      };
     });
+    if (outcome.rideId !== null) {
+      void this.realtime.rideChanged(outcome.rideId);
+    }
+    return outcome.view;
+  }
+
+  /**
+   * A zone rule may have been created since the request was made: check the route again before
+   * the seat is taken (S12). Runs before the transaction, so the flood check never needs a second
+   * pool connection while the transaction holds one. A missing or answered request is left to the
+   * transaction, which gives the proper error.
+   */
+  private async assertRouteStillOffered(requestId: number): Promise<void> {
+    const [row]: {
+      vehicleType: string;
+      pickupLat: string;
+      pickupLng: string;
+      dropLat: string;
+      dropLng: string;
+    }[] = await this.dataSource.query(ROUTE_OF_PENDING_REQUEST_SQL, [requestId]);
+    if (!row) {
+      return;
+    }
+    await this.floodCheck.assertOffered(
+      row.vehicleType as VehicleType,
+      { lat: Number(row.pickupLat), lng: Number(row.pickupLng) },
+      { lat: Number(row.dropLat), lng: Number(row.dropLng) },
+    );
+  }
+
+  /** Locks the rider's and the driver's user rows (in id order) and refuses a suspended one. */
+  private async assertPartiesNotSuspended(tx: Tx, request: JoinRequestRow, answererId: number): Promise<void> {
+    const ids = [...new Set([request.rider_id, request.driver_id])].sort((a, b) => a - b);
+    const users = await tx.rows<{ id: number; suspended_until: Date | null }>(
+      'SELECT id, suspended_until FROM users WHERE id = ANY($1::int[]) ORDER BY id FOR SHARE',
+      [ids],
+    );
+    for (const row of users) {
+      const who = row.id === answererId
+        ? 'Your account'
+        : row.id === request.rider_id ? "The rider's account" : "The driver's account";
+      assertNotSuspended({ suspendedUntil: row.suspended_until }, who);
+    }
   }
 
   // ---------------------------------------------------------------- helpers
@@ -354,9 +425,10 @@ export class JoinRequestsService {
   }
 
   private async joinableOffer(offerId: number) {
-    const [offer]: (RouteOfferRow & { ride_seats_free: number | null })[] =
+    const [offer]: (RouteOfferRow & { ride_seats_free: number | null; ride_status: string | null })[] =
       await this.dataSource.query(
-        `SELECT o.*, o.expires_at <= now() AS expired, r.seats_free AS ride_seats_free
+        `SELECT o.*, o.expires_at <= now() AS expired, r.seats_free AS ride_seats_free,
+                r.status AS ride_status
            FROM route_offers o LEFT JOIN rides r ON r.id = o.ride_id
           WHERE o.id = $1`,
         [offerId],
@@ -364,7 +436,10 @@ export class JoinRequestsService {
     if (!offer) {
       throw new NotFoundException(`Route offer ${offerId} not found`);
     }
-    if (offer.status !== 'OPEN' || offer.expired) {
+    // An offer whose ride has ended (completed or cancelled) stays OPEN until it expires, but
+    // no request for it could ever be accepted (the seat step needs a running ride).
+    const rideEnded = offer.ride_status !== null && !RUNNING_RIDE_STATUSES.includes(offer.ride_status);
+    if (offer.status !== 'OPEN' || offer.expired || rideEnded) {
       throw new ConflictException('This route offer is closed');
     }
     return {
