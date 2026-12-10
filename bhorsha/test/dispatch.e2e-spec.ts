@@ -4,7 +4,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { DispatchService } from '../src/modules/dispatch/dispatch.service.js';
@@ -14,9 +14,19 @@ import { LocationService } from '../src/modules/realtime/location.service.js';
  * Dispatch (S10, README §11) end to end: offers one by one, then a wave of three; decline and
  * expiry; the first accept in a wave wins; "no drivers" and retry; re-dispatch after a driver
  * cancels; what the driver sees; the inspector and its permissions. Every account is created here
- * (x-user-id needs ALLOW_X_USER_ID=true) and the test moves the clock by editing expires_at, then
- * runs the dispatch job once, instead of waiting 12 s per offer.
+ * (x-user-id; ALLOW_X_USER_ID is switched on below) and the test moves the clock by editing
+ * expires_at, then runs the dispatch job once, instead of waiting 12 s per offer.
  */
+
+// vi.hoisted runs this before the imports above. ConfigModule reads the environment when AppModule
+// is imported, so a value set in beforeAll comes too late for a variable that is already set (CI
+// sets ALLOW_X_USER_ID=false, a .env may set the others).
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
+  process.env.DISPATCH_ENABLED = 'true';
+});
+
 type Body = any;
 const run = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
 let seq = 0;
@@ -86,8 +96,6 @@ describe('Dispatch (e2e)', () => {
   }
 
   beforeAll(async () => {
-    process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
-    process.env.DISPATCH_ENABLED = 'true';
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);

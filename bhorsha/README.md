@@ -601,7 +601,7 @@ The API can run for free on Render with the database on Neon. [doc/DEPLOY.md](do
 | `pnpm test:endpoints` | Only `test/all-endpoints.e2e-spec.ts`: every one of the 58 endpoints, end to end. Needs the database (after `pnpm migration:run`) and Mailpit |
 | `pnpm test:concurrency` | Only the load test: 50 parallel requests for the last seat (the 50-driver dispatch race is `test/dispatch-concurrency-50.e2e-spec.ts`, run with `pnpm test:e2e`) |
 
-The unit tests cover the guards (including the `x-user-id` fallback), the error filter and its PostgreSQL map, register and login, user management, driver verification and fare rules. `test/all-endpoints.e2e-spec.ts` logs in with real tokens and creates its own accounts; only the seed admin must exist. The concurrency test sends `x-user-id`, so run it with `ALLOW_X_USER_ID=true` in `.env`. The end-to-end tests add rows to the database on every run; [doc/API-TESTING.md](doc/API-TESTING.md) shows how to run them on a throwaway database.
+The unit tests cover the guards (including the `x-user-id` fallback), the error filter and its PostgreSQL map, register and login, user management, driver verification and fare rules. `test/all-endpoints.e2e-spec.ts` logs in with real tokens and creates its own accounts; only the seed admin must exist. The dispatch, payments and concurrency tests send `x-user-id`; each of those files switches `ALLOW_X_USER_ID` on for itself, so they also pass where it is `false` (as in CI). The end-to-end tests add rows to the database on every run; [doc/API-TESTING.md](doc/API-TESTING.md) shows how to run them on a throwaway database.
 
 ## Troubleshooting
 

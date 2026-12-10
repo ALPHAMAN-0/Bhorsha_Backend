@@ -25,6 +25,16 @@ import { SeatRefundService } from '../src/modules/trips/seat-refund.service.js';
  * doc/API-TESTING.md), not your dev data: it adds rows on every run.
  */
 
+// vi.hoisted runs this before the imports above. ConfigModule reads the environment when AppModule
+// is imported, so a value set in beforeAll comes too late for a variable that is already set (CI
+// sets ALLOW_X_USER_ID=false, a .env may set the others).
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  process.env.PAYMENT_PROVIDER = 'fake';
+  // Low, so one cash fare puts a driver over it.
+  process.env.DRIVER_DUES_LIMIT_TK = '50';
+});
+
 type Method = 'get' | 'post' | 'patch';
 // Response bodies are checked field by field; `any` keeps those checks short.
 type Body = any;
@@ -41,10 +51,6 @@ describe('Payments (e2e)', { timeout: 30_000 }, () => {
   let people = 0;
 
   beforeAll(async () => {
-    process.env.ALLOW_X_USER_ID = 'true';
-    process.env.PAYMENT_PROVIDER = 'fake';
-    // Low, so one cash fare puts a driver over it.
-    process.env.DRIVER_DUES_LIMIT_TK = '50';
     const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);

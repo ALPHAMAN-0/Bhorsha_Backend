@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 
@@ -17,6 +17,15 @@ import { configureApp } from '../src/app.setup.js';
  * It creates its own driver, vehicle, ride and rider, so run it against a test database
  * (DB_NAME=bhorsha_test), not your dev data. PAYMENT_PROVIDER=fake.
  */
+
+// vi.hoisted runs this before the imports above. ConfigModule reads the environment when AppModule
+// is imported, so a value set in beforeAll comes too late for a variable that is already set (CI
+// sets ALLOW_X_USER_ID=false).
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  process.env.PAYMENT_PROVIDER = 'fake';
+});
+
 describe('Payment concurrency: 50 parallel requests on one payment (e2e)', () => {
   let app: INestApplication<App>;
   let db: DataSource;
@@ -46,8 +55,6 @@ describe('Payment concurrency: 50 parallel requests on one payment (e2e)', () =>
   }
 
   beforeAll(async () => {
-    process.env.ALLOW_X_USER_ID = 'true';
-    process.env.PAYMENT_PROVIDER = 'fake';
     const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);

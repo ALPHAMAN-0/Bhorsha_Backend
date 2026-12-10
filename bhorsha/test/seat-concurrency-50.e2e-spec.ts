@@ -4,7 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 
@@ -15,15 +15,24 @@ import { configureApp } from '../src/app.setup.js';
  * 409 and roll back, so the seat is never oversold.
  *
  * It creates its own driver, vehicle, ride and 51 riders, so run it against a
- * test database (DB_NAME=bhorsha_test), not your dev data. Needs ALLOW_X_USER_ID=true.
+ * test database (DB_NAME=bhorsha_test), not your dev data. The riders and the driver
+ * name themselves with x-user-id: ALLOW_X_USER_ID is switched on below.
  */
+
+// vi.hoisted runs this before the imports above. ConfigModule reads the environment when AppModule
+// is imported, so a value set in beforeAll comes too late for a variable that is already set (CI
+// sets ALLOW_X_USER_ID=false, a .env may set the other).
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  // Requests must outlive the setup; the 12 s production default is for real riders.
+  process.env.RIDER_REQUEST_TTL_SECONDS = '600';
+});
+
 describe('Seat concurrency: 50 parallel accepts on the last seat (e2e)', () => {
   let app: INestApplication<App>;
   let db: DataSource;
 
   beforeAll(async () => {
-    // Requests must outlive the setup; the 12 s production default is for real riders.
-    process.env.RIDER_REQUEST_TTL_SECONDS = '600';
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();

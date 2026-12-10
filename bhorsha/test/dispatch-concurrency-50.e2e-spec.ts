@@ -4,7 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 
@@ -13,15 +13,23 @@ import { configureApp } from '../src/app.setup.js';
  * wave) and all 50 accept at once. The ride row lock gives exactly one winner: the other 49 get
  * 409 and their offers are withdrawn, and the ride has one driver.
  *
- * It creates its own drivers, vehicles, rider and ride, so run it against a test database. Needs
- * ALLOW_X_USER_ID=true.
+ * It creates its own drivers, vehicles, rider and ride, so run it against a test database. The
+ * drivers name themselves with x-user-id: ALLOW_X_USER_ID is switched on below.
  */
+
+// vi.hoisted runs this before the imports above. ConfigModule reads the environment when AppModule
+// is imported, so a value set in beforeAll comes too late for a variable that is already set (CI
+// sets ALLOW_X_USER_ID=false, a .env may set the other).
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
+});
+
 describe('Dispatch concurrency: 50 drivers accept one ride at once (e2e)', () => {
   let app: INestApplication<App>;
   let db: DataSource;
 
   beforeAll(async () => {
-    process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
     const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);
