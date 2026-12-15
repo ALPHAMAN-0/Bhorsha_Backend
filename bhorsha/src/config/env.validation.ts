@@ -215,6 +215,24 @@ export function validateEnv(config: Record<string, unknown>) {
     );
   }
 
+  // --- Email (welcome, receipts, SOS): SMTP for Mailpit, or Resend's HTTP API ---
+  const mailProvider = set('MAIL_PROVIDER') ? config.MAIL_PROVIDER : 'smtp';
+  if (mailProvider !== 'smtp' && mailProvider !== 'resend') {
+    errors.push('MAIL_PROVIDER must be smtp (Mailpit) or resend');
+  }
+  if (mailProvider === 'resend') {
+    if (!set('RESEND_API_KEY') || !String(config.RESEND_API_KEY).startsWith('re_')) {
+      errors.push('RESEND_API_KEY must be set to a Resend API key (it starts with re_) when MAIL_PROVIDER=resend');
+    }
+    // Resend sends only from a domain verified in its dashboard, so the built-in default won't do.
+    if (!set('MAIL_FROM')) {
+      errors.push('MAIL_FROM must be set when MAIL_PROVIDER=resend: an address on a domain verified in Resend');
+    }
+  }
+  if (set('MAIL_FROM') && !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(String(config.MAIL_FROM))) {
+    errors.push('MAIL_FROM must be a bare email address, e.g. no-reply@bhorsha.com (no name, no angle brackets)');
+  }
+
   // --- Live tracking (S9, README §10): Redis is optional, memory is used without it ---
   const redisUrl = config.REDIS_URL;
   if (set('REDIS_URL')) {

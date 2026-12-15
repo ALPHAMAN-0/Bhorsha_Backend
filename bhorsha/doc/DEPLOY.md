@@ -109,6 +109,17 @@ Render doesn't document how many proxies there are (one [community report](https
 
 Locally, leave it at `0`. [Express behind proxies](https://expressjs.com/en/guide/behind-proxies.html) explains the setting.
 
+## Email (Resend)
+
+The API sends a welcome email after sign-up (only to users who give an email address), trip receipts, suspension notices and SOS alerts. Render's free plan blocks the SMTP ports (25, 465, 587), so on Render the API sends through Resend's HTTP API instead (`MAIL_PROVIDER=resend`). Locally it keeps using Mailpit (`MAIL_PROVIDER=smtp`, the default).
+
+1. Make an account at https://resend.com (free plan: 3,000 emails a month, 100 a day).
+2. **Domains → Add Domain**, e.g. `bhorsha.com` (or a subdomain such as `mail.bhorsha.com`), and add the DNS records it shows at your domain's DNS host. Wait until it says Verified. Without a verified domain, Resend only delivers to your own Resend account's address, which is enough for a first test with `onboarding@resend.dev` as `MAIL_FROM`.
+3. **API Keys → Create API Key** with "Sending access". Copy it once: it starts with `re_`.
+4. In the Render dashboard, **Environment**: `MAIL_PROVIDER` = `resend`, `RESEND_API_KEY` = the key, `MAIL_FROM` = an address on the verified domain, e.g. `no-reply@bhorsha.com` (a bare address: the API adds the sender name).
+
+The API refuses to start with `MAIL_PROVIDER=resend` and no key or `MAIL_FROM`, so a missing value shows in the deploy log instead of silently dropping emails. A failed email never fails the sign-up: it is logged as `The welcome email for user #N was not delivered`. Resend's dashboard (**Emails**) shows every email it accepted and whether it was delivered.
+
 ## Things to know
 
 - **The first request after a break is slow.** Open the Swagger URL a minute before a demo. Render's rules don't allow pinging the free service to keep it awake.

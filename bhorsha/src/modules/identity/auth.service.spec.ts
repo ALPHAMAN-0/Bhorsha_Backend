@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   HttpException,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
@@ -77,6 +78,7 @@ function setup() {
   const sessions = { start: vi.fn().mockResolvedValue(TOKENS) };
   const limits = { begin: vi.fn().mockResolvedValue(55), release: vi.fn(), clear: vi.fn() };
   const audit = { record: vi.fn() };
+  const notify = { sendEmail: vi.fn().mockResolvedValue(true) };
   const service = new AuthService(
     users as never,
     drivers as never,
@@ -86,8 +88,9 @@ function setup() {
     sessions as never,
     limits as never,
     audit as never,
+    notify as never,
   );
-  return { service, runner, users, drivers, passwords, otp, sessions, limits, audit, loginQuery };
+  return { service, runner, users, drivers, passwords, otp, sessions, limits, audit, notify, loginQuery };
 }
 
 function registration(overrides: Partial<RegisterDto> = {}): RegisterDto {
@@ -211,6 +214,61 @@ describe('AuthService.register', () => {
     await expect(service.register(rider)).rejects.toBeInstanceOf(BadRequestException);
     expect(passwords.hash).not.toHaveBeenCalled();
     expect(runner.startTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService.register: welcome email', () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('emails a welcome, once per account, when the new user gave an email address', async () => {
+    const { service, users, notify } = setup();
+    users.findOneByOrFail.mockResolvedValue(storedUser({ email: 'rahim@example.com' }));
+
+    await service.register(registration({ email: 'rahim@example.com' }));
+
+    expect(notify.sendEmail).toHaveBeenCalledTimes(1);
+    expect(notify.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'rahim@example.com',
+        subject: 'Welcome to Bhorsha',
+        fromName: 'Bhorsha',
+        idempotencyKey: 'welcome-user/7',
+        html: expect.stringContaining('Rahim Uddin'),
+      }),
+    );
+  });
+
+  it('sends nothing when the account has no email address', async () => {
+    const { service, users, notify } = setup();
+    users.findOneByOrFail.mockResolvedValue(storedUser());
+
+    await service.register(rider);
+
+    expect(notify.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('still answers with the new account when the email fails or throws', async () => {
+    const { service, users, notify } = setup();
+    users.findOneByOrFail.mockResolvedValue(storedUser({ email: 'rahim@example.com' }));
+    notify.sendEmail.mockRejectedValueOnce(new Error('network down'));
+
+    const result = await service.register(registration({ email: 'rahim@example.com' }));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(result.id).toBe(7);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('welcome email for user #7'));
+  });
+
+  it('does not wait for the email before answering', async () => {
+    const { service, users, notify } = setup();
+    users.findOneByOrFail.mockResolvedValue(storedUser({ email: 'rahim@example.com' }));
+    notify.sendEmail.mockReturnValue(new Promise(() => undefined));
+
+    await expect(service.register(registration({ email: 'rahim@example.com' }))).resolves.toMatchObject({ id: 7 });
   });
 });
 

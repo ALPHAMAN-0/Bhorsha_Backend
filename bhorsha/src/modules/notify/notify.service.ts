@@ -9,7 +9,15 @@ export interface EmailDispatchOptions {
   priority?: 'high' | 'normal';
   /** The sender name the rider sees. SOS alerts keep the default. */
   fromName?: string;
+  /**
+   * Resend only: a second send with the same key within 24 h is not delivered again, so a retry
+   * can't send the email twice. Up to 256 characters, e.g. `welcome-user/42`.
+   */
+  idempotencyKey?: string;
 }
+
+/** Resend's send-email endpoint (https://resend.com/docs/api-reference/emails/send-email). */
+const RESEND_URL = 'https://api.resend.com/emails';
 
 /** The last line of a server reply: "250 ok" or a bare "250". "250-..." lines come before it. */
 const LAST_REPLY_LINE = /^(\d{3})(?: |$)/;
@@ -44,10 +52,16 @@ export class NotifyService {
   private readonly host = process.env.MAIL_HOST || 'localhost';
   private readonly port = Number(process.env.MAIL_PORT) || 1025;
   private readonly from = process.env.MAIL_FROM || 'emergency@bhorsha.com';
+  /**
+   * smtp (the default): Mailpit in development and the tests. resend: Resend's HTTP API, for hosts
+   * that block SMTP ports, such as Render's free plan (25, 465 and 587 are closed there).
+   */
+  private readonly provider = process.env.MAIL_PROVIDER === 'resend' ? 'resend' : 'smtp';
+  private readonly resendApiKey = process.env.RESEND_API_KEY ?? '';
 
   /**
-   * Sends one email by SMTP and answers whether the server accepted it. Always settles: on a
-   * refusal (a 4xx or 5xx reply), a closed connection, 3 s of silence or 10 s in all, with false.
+   * Sends one email and answers whether the mail provider accepted it. Never throws: a refusal,
+   * a network error or 10 s without an answer all give false.
    */
   async sendEmail(opts: EmailDispatchOptions): Promise<boolean> {
     // A line break in the address would add SMTP commands of its own.
@@ -55,6 +69,52 @@ export class NotifyService {
       this.logger.warn('Refused to email an address with a line break or an angle bracket');
       return false;
     }
+    return this.provider === 'resend' ? this.sendWithResend(opts) : this.sendWithSmtp(opts);
+  }
+
+  /** One POST to Resend over https. A 2xx answer means Resend accepted the email for delivery. */
+  private async sendWithResend(opts: EmailDispatchOptions): Promise<boolean> {
+    const subject = oneLine(opts.subject);
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.resendApiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = opts.idempotencyKey;
+    }
+    try {
+      const response = await fetch(RESEND_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          from: `${displayName(opts.fromName ?? 'Bhorsha Safety Desk')} <${this.from}>`,
+          to: [opts.to],
+          subject,
+          html: opts.html,
+          ...(opts.text ? { text: opts.text } : {}),
+          ...(opts.priority === 'high' ? { headers: { 'X-Priority': '1 (Highest)' } } : {}),
+        }),
+        signal: AbortSignal.timeout(DEADLINE_MS),
+      });
+      if (!response.ok) {
+        // The body is Resend's error ({ name, message }): never the API key.
+        const detail = (await response.text().catch(() => '')).slice(0, 200);
+        this.logger.warn(`Resend refused the email "${subject}" (HTTP ${response.status}): ${detail}`);
+        return false;
+      }
+      this.logger.log(`[Resend] Accepted email "${subject}" for ${opts.to}`);
+      return true;
+    } catch (error) {
+      this.logger.warn(`Resend delivery error: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
+  /**
+   * SMTP without TLS or login, for Mailpit. Always settles: on a refusal (a 4xx or 5xx reply),
+   * a closed connection, 3 s of silence or 10 s in all, with false.
+   */
+  private sendWithSmtp(opts: EmailDispatchOptions): Promise<boolean> {
     const message = [
       `From: "${displayName(opts.fromName ?? 'Bhorsha Safety Desk')}" <${this.from}>`,
       `To: <${opts.to}>`,

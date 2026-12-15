@@ -385,3 +385,32 @@ describe('validateEnv: DB_CONNECTION_TIMEOUT_MS', () => {
     );
   });
 });
+
+describe('validateEnv: email provider', () => {
+  const resend = { ...base, MAIL_PROVIDER: 'resend', RESEND_API_KEY: 're_123abc', MAIL_FROM: 'no-reply@bhorsha.com' };
+
+  it('defaults to SMTP (Mailpit) and needs nothing else', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+    expect(() => validateEnv({ ...base, MAIL_PROVIDER: 'smtp' })).not.toThrow();
+  });
+
+  it('accepts Resend with a key and a sender address', () => {
+    expect(() => validateEnv(resend)).not.toThrow();
+  });
+
+  it('refuses an unknown provider', () => {
+    expect(() => validateEnv({ ...base, MAIL_PROVIDER: 'sendgrid' })).toThrow('MAIL_PROVIDER must be smtp (Mailpit) or resend');
+  });
+
+  it.each([undefined, '', 'sk_live_123'])('refuses Resend with RESEND_API_KEY %j', (key) => {
+    expect(() => validateEnv({ ...resend, RESEND_API_KEY: key })).toThrow('RESEND_API_KEY must be set');
+  });
+
+  it('refuses Resend without MAIL_FROM: the default address is on no verified domain', () => {
+    expect(() => validateEnv({ ...resend, MAIL_FROM: '' })).toThrow('MAIL_FROM must be set when MAIL_PROVIDER=resend');
+  });
+
+  it.each(['Bhorsha <no-reply@bhorsha.com>', 'no-reply', 'a b@bhorsha.com'])('refuses MAIL_FROM %j', (from) => {
+    expect(() => validateEnv({ ...base, MAIL_FROM: from })).toThrow('MAIL_FROM must be a bare email address');
+  });
+});

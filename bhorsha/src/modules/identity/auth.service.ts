@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -9,6 +10,7 @@ import { DataSource, type QueryResult, Repository } from 'typeorm';
 import { runInTransaction } from '../../common/transaction.js';
 import { AuditLogsService } from '../audit/audit-logs.service.js';
 import { DriverProfile } from '../fleet/entities/driver-profile.entity.js';
+import { NotifyService } from '../notify/notify.service.js';
 import { Role, User } from './entities/user.entity.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { RegisterDto } from './dto/register.dto.js';
@@ -24,6 +26,7 @@ import {
   toPublicDriverProfile,
   toPublicUser,
 } from './user-response.js';
+import { welcomeEmail } from './welcome-email.js';
 
 export type { JwtPayload } from './sessions.service.js';
 
@@ -37,6 +40,8 @@ const INVALID_LOGIN = 'Invalid phone or password';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(DriverProfile)
@@ -47,6 +52,7 @@ export class AuthService {
     private readonly sessions: SessionsService,
     private readonly limits: LoginLimitsService,
     private readonly audit: AuditLogsService,
+    private readonly notify: NotifyService,
   ) {}
 
   /**
@@ -95,7 +101,31 @@ export class AuthService {
       }
       return id;
     });
-    return this.findRegistered(userId);
+    const registered = await this.findRegistered(userId);
+    // After the commit, and not awaited: a slow or failed email never holds up or undoes a sign-up.
+    void this.sendWelcome(registered);
+    return registered;
+  }
+
+  /** The welcome email, for a new account that gave an email address. Never throws. */
+  private async sendWelcome(user: RegisteredUser): Promise<void> {
+    if (!user.email) {
+      return;
+    }
+    try {
+      const sent = await this.notify.sendEmail({
+        to: user.email,
+        fromName: 'Bhorsha',
+        // One welcome per account, even if a retry calls this twice (Resend keeps keys 24 h).
+        idempotencyKey: `welcome-user/${user.id}`,
+        ...welcomeEmail(user),
+      });
+      if (!sent) {
+        this.logger.warn(`The welcome email for user #${user.id} was not delivered`);
+      }
+    } catch (error) {
+      this.logger.warn(`Could not send the welcome email for user #${user.id}: ${(error as Error).message}`);
+    }
   }
 
   /**
