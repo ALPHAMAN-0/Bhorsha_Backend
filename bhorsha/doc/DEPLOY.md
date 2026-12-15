@@ -94,7 +94,7 @@ Don't set `PORT`. Render sets it, and `main.ts` reads it.
 
 ## Which branch, and CI
 
-Render should deploy from `main`. The live service currently runs an old build that lacks the OTP, payment, ledger and no-show routes: point it at `main` (Render dashboard, Settings, Branch) and redeploy. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build and the end-to-end tests against the database image on every pull request and push; it must be green before a pull request is merged into `main`, so Render never deploys a red build.
+Render should deploy from `main`. Auto-deploy only works when Render is linked to the repo through its GitHub App: a service made from the public repo URL never hears about a push and keeps its first build (no webhook shows under the repo's Settings → Webhooks, and no Render check appears on commits). To fix it, in the Render dashboard open the service → Settings → Repository and connect `ALPHAMAN-0/Bhorsha_Backend` through GitHub (give the Render app access to the repo). Until then, deploy by hand: `render deploys create <service-id> --wait`. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build and the end-to-end tests against the database image on every pull request and push; it must be green before a pull request is merged into `main`, so Render never deploys a red build.
 
 ## Client IP addresses
 

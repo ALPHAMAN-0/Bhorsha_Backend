@@ -37,7 +37,8 @@ async function withScene(
       (
         await runner.query(
           `INSERT INTO users (full_name, phone, password_hash, role) VALUES ($1, $2, 'x', $3) RETURNING id`,
-          [`earn ${tag}`, `+8801${String(Date.now() + n).slice(-9)}`, role],
+          // ck_users_phone_format needs 3-9 after +8801: fix that digit, never take it from the clock.
+          [`earn ${tag}`, `+88018${String(Date.now() + n).slice(-8)}`, role],
         )
       )[0].id as number;
     const driver = await user('DRIVER', 1);

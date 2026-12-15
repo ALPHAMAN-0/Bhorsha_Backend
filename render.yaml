@@ -51,9 +51,31 @@ services:
       # The design value is 12. Raise it (e.g. 600) for Swagger demos.
       - key: RIDER_REQUEST_TTL_SECONDS
         value: "12"
-      # The request log saves client IPs, but Render's proxies sit in front of the API. Add
-      # TRUST_PROXY in the dashboard once you know their number: bhorsha/doc/DEPLOY.md,
-      # "Client IP addresses". Without it, every row shows a proxy's address.
+      # The request log and the per-network login limits read the client IP through Render's proxy.
+      # Production refuses to start without it. Check the value: bhorsha/doc/DEPLOY.md, "Client IP addresses".
+      - key: TRUST_PROXY
+        value: "1"
+      # Payments: production needs bKash, or ALLOW_FAKE_PAYMENTS=true for a demo where nobody really
+      # pays. For bKash, set PAYMENT_PROVIDER=bkash and add the BKASH_* values (see .env.example).
+      - key: PAYMENT_PROVIDER
+        value: fake
+      - key: ALLOW_FAKE_PAYMENTS
+        value: "true"
+      # Required as https when PAYMENT_PROVIDER=fake.
+      - key: PUBLIC_API_URL
+        value: https://bhorsha-api.onrender.com
+      # The web app page the payer comes back to (https), e.g. https://<frontend>/rider/payments.
+      - key: PAYMENT_RETURN_URL
+        sync: false
+      # Console is the only SMS provider so far: sign-up codes go to the log. Production refuses it
+      # unless ALLOW_CONSOLE_SMS=true (a closed demo). Remove this once an SMS gateway is added.
+      - key: SMS_PROVIDER
+        value: console
+      - key: ALLOW_CONSOLE_SMS
+        value: "true"
+      # A Neon compute that has scaled to zero can take a few seconds to wake.
+      - key: DB_CONNECTION_TIMEOUT_MS
+        value: "30000"
       # Live tracking (README §10). Optional: leave it empty and driver locations stay in the API's
       # memory, which is right for one free instance. For several instances, or locations that
       # survive a restart, paste the connection URL of a Redis, e.g. a free Upstash database
