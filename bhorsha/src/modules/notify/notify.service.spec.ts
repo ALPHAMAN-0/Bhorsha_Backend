@@ -187,3 +187,97 @@ describe('NotifyService.sendEmail', () => {
     expect(server.messageLines.some((line) => line.startsWith('Bcc:'))).toBe(false);
   });
 });
+
+describe('NotifyService.sendEmail with MAIL_PROVIDER=resend', () => {
+  function resendService(): NotifyService {
+    vi.stubEnv('MAIL_PROVIDER', 'resend');
+    vi.stubEnv('RESEND_API_KEY', 're_test_key');
+    vi.stubEnv('MAIL_FROM', 'no-reply@bhorsha.test');
+    return new NotifyService();
+  }
+  function stubFetch(response: Response | Error) {
+    const fetchMock = vi.fn(() => (response instanceof Error ? Promise.reject(response) : Promise.resolve(response)));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+  function sentRequest(fetchMock: ReturnType<typeof stubFetch>) {
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    return { url, init, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('posts the email to Resend with the key, the sender name and the idempotency key', async () => {
+    const fetchMock = stubFetch(new Response(JSON.stringify({ id: 'e-1' }), { status: 200 }));
+
+    const sent = await resendService().sendEmail({
+      to: 'rahim@example.com',
+      subject: 'Welcome\r\nBcc: someone@else.test',
+      html: '<p>hi</p>',
+      text: 'hi',
+      fromName: 'Bhorsha',
+      idempotencyKey: 'welcome-user/7',
+    });
+
+    expect(sent).toBe(true);
+    const { url, init, headers, body } = sentRequest(fetchMock);
+    expect(url).toBe('https://api.resend.com/emails');
+    expect(init.method).toBe('POST');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(headers).toEqual({
+      Authorization: 'Bearer re_test_key',
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'welcome-user/7',
+    });
+    expect(body).toEqual({
+      from: 'Bhorsha <no-reply@bhorsha.test>',
+      to: ['rahim@example.com'],
+      subject: 'Welcome Bcc: someone@else.test',
+      html: '<p>hi</p>',
+      text: 'hi',
+    });
+  });
+
+  it('marks a high-priority email and keeps the default sender name', async () => {
+    const fetchMock = stubFetch(new Response('{}', { status: 200 }));
+
+    await resendService().sendEmail({ ...email, priority: 'high' });
+
+    const { headers, body } = sentRequest(fetchMock);
+    expect(headers).not.toHaveProperty('Idempotency-Key');
+    expect(body.from).toBe('Bhorsha Safety Desk <no-reply@bhorsha.test>');
+    expect(body.headers).toEqual({ 'X-Priority': '1 (Highest)' });
+    expect(body).not.toHaveProperty('text');
+  });
+
+  it('answers false when Resend refuses the email', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    stubFetch(new Response(JSON.stringify({ name: 'validation_error', message: 'domain not verified' }), { status: 403 }));
+
+    await expect(resendService().sendEmail(email)).resolves.toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('HTTP 403'));
+  });
+
+  it('answers false, without throwing, when the network fails or times out', async () => {
+    stubFetch(new Error('The operation was aborted due to timeout'));
+
+    await expect(resendService().sendEmail(email)).resolves.toBe(false);
+  });
+
+  it('refuses an address with a line break before calling Resend', async () => {
+    const fetchMock = stubFetch(new Response('{}', { status: 200 }));
+
+    const sent = await resendService().sendEmail({ ...email, to: 'a@b.test\r\nx' });
+
+    expect(sent).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

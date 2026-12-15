@@ -73,6 +73,15 @@ services:
         value: console
       - key: ALLOW_CONSOLE_SMS
         value: "true"
+      # Email (welcome, receipts, SOS) through Resend's HTTP API: Render's free plan blocks SMTP ports.
+      # RESEND_API_KEY: Resend dashboard -> API Keys. MAIL_FROM: an address on a domain verified in
+      # Resend, e.g. no-reply@bhorsha.com. Without a verified domain Resend delivers only to your own address.
+      - key: MAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       # A Neon compute that has scaled to zero can take a few seconds to wake.
       - key: DB_CONNECTION_TIMEOUT_MS
         value: "30000"
