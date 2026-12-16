@@ -4,15 +4,15 @@ import { IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, MaxLength, Min
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
-/** POST /drivers/me/heading-home: where the driver is going. */
+/** POST /drivers/me/heading-home: where the driver is going. Stored to 6 decimals (about 10 cm). */
 export class StartHeadingHomeDto {
   @ApiProperty({ example: 23.8103 })
-  @IsNumber({ maxDecimalPlaces: 6 }, { message: 'lat must be a number with at most 6 decimals' })
+  @IsNumber({}, { message: 'lat must be a number' })
   @IsLatitude()
   lat: number;
 
   @ApiProperty({ example: 90.4125 })
-  @IsNumber({ maxDecimalPlaces: 6 }, { message: 'lng must be a number with at most 6 decimals' })
+  @IsNumber({}, { message: 'lng must be a number' })
   @IsLongitude()
   lng: number;
 

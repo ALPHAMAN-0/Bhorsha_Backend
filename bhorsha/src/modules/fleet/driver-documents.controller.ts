@@ -27,7 +27,7 @@ import { MAX_DOCUMENT_BYTES } from './driver-document.js';
 import { DriverDocumentsService, type UploadedFileLike } from './driver-documents.service.js';
 import { ListDocumentsQueryDto } from './dto/list-documents-query.dto.js';
 import { ReviewDocumentDto } from './dto/review-document.dto.js';
-import { UploadDocumentDto } from './dto/upload-document.dto.js';
+import { UPLOAD_DOCUMENT_BODY, UploadDocumentDto } from './dto/upload-document.dto.js';
 
 const UPLOADS_PER_HOUR = 20;
 
@@ -57,7 +57,7 @@ export class DriverDocumentsController {
   @Post('me/documents')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1 } }))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ type: UploadDocumentDto })
+  @ApiBody(UPLOAD_DOCUMENT_BODY)
   @ApiOperation({
     summary: 'Upload a document (licence, NID or vehicle paper)',
     description:
