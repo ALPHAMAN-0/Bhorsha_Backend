@@ -10,11 +10,12 @@ import { configureApp } from '../src/app.setup.js';
 import { DispatchService } from '../src/modules/dispatch/dispatch.service.js';
 import { LocationService } from '../src/modules/realtime/location.service.js';
 import { SharedMatchingService } from '../src/modules/sharing/shared-matching.service.js';
+import { HandoverService } from '../src/modules/trips/handover.service.js';
 
 /**
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
  * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2), flood
- * reports (R11, FR-FL-1/3) and complaint evidence (R12, FR-TS-1/2).
+ * reports (R11, FR-FL-1/3), complaint evidence (R12, FR-TS-1/2) and breakdown handover (R13, FR-HO-1..5).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -38,6 +39,7 @@ describe('Driver features (e2e)', () => {
   let dispatch: DispatchService;
   let locations: LocationService;
   let matcher: SharedMatchingService;
+  let handovers: HandoverService;
   let adminId: number;
   // North of the box the other suites use (lat 23.74-23.82): more than the 5 km dispatch radius
   // away, so the drivers left online here are never offered another suite's rides, nor theirs ours.
@@ -117,6 +119,7 @@ describe('Driver features (e2e)', () => {
     dispatch = moduleFixture.get(DispatchService);
     locations = moduleFixture.get(LocationService);
     matcher = moduleFixture.get(SharedMatchingService);
+    handovers = moduleFixture.get(HandoverService);
     adminId = await user('ADMIN', 'E2E Roshni Admin');
   }, 60_000);
 
@@ -488,6 +491,122 @@ describe('Driver features (e2e)', () => {
 
       await expectCall(200, 'delete', `/cases/${caseId}`, reporter); // withdrawn: the case is final
       expect((await attach(caseId, reporter, PNG, 'late.png')).status).toBe(409);
+    });
+  });
+
+  describe('breakdown handover (R13)', () => {
+    const north = (metres: number) => ({ lat: spot.lat + metres / 111_000, lng: spot.lng });
+
+    /** A solo ride 0 -> about 5.5 km north, with its rider on board. */
+    async function rideUnderWay(name: string) {
+      const ride = await soloRide(name);
+      const seat = await one<{ id: number; pickup_pin: string }>(
+        `SELECT id, pickup_pin FROM ride_passengers WHERE ride_id = $1`,
+        [ride.rideId],
+      );
+      await expectCall(409, 'post', `/rides/${ride.rideId}/breakdown`, ride.driverId, north(0)); // not under way yet
+      await expectCall(200, 'post', `/rides/${ride.rideId}/arrive`, ride.driverId);
+      await expectCall(200, 'post', `/rides/${ride.rideId}/passengers/${seat.id}/pickup`, ride.driverId, { pin: seat.pickup_pin });
+      return { ...ride, seatId: seat.id };
+    }
+
+    /** What a driver's earnings account got from the fare of one seat. */
+    async function earningsFrom(seatId: number, driverId: number): Promise<number> {
+      const row = await one<{ paisa: string | null }>(
+        `SELECT sum(abs(e.amount_paisa)) AS paisa
+           FROM ledger_entries e
+           JOIN ledger_transfers t ON t.id = e.transfer_id
+           JOIN ledger_accounts a ON a.id = e.account_id
+          WHERE t.ride_passenger_id = $1 AND a.kind = 'DRIVER_EARNINGS' AND a.owner_user_id = $2`,
+        [seatId, driverId],
+      );
+      return Number(row.paisa ?? 0);
+    }
+
+    it('one nearby driver takes over at the same fare, and the fare is split by distance', async () => {
+      const { riderId, driverId, rideId, seatId } = await rideUnderWay('E2E Breakdown');
+      const b = await driver('E2E Handover B', { metresNorth: 2_100, live: true });
+      const c = await driver('E2E Handover C', { metresNorth: 2_200, live: true });
+      const fare = Number((await one<{ f: string }>(`SELECT locked_fare_paisa AS f FROM ride_passengers WHERE id = $1`, [seatId])).f);
+
+      await expectCall(403, 'post', `/rides/${rideId}/breakdown`, riderId, north(2_000));
+      await expectCall(403, 'post', `/rides/${rideId}/breakdown`, b.id, north(2_000));
+      const reported = (await expectCall(200, 'post', `/rides/${rideId}/breakdown`, driverId, { ...north(2_000), note: 'Engine overheated' })).data;
+      expect(reported).toMatchObject({ ride_status: 'AWAITING_HANDOVER', handover_status: 'WAITING' });
+      expect(reported.drivers_told).toBeGreaterThanOrEqual(2);
+      expect(reported.seconds_left).toBeGreaterThan(590);
+      await expectCall(409, 'post', `/rides/${rideId}/handover/accept`, driverId); // not their own breakdown
+      expect((await expectCall(200, 'get', '/handovers/open', b.id)).data.map((h: Body) => h.ride_id)).toContain(rideId);
+
+      // Two drivers press accept at once: exactly one wins (FR-HO-2).
+      const tries = await Promise.all([b.id, c.id].map((id) => call('post', `/rides/${rideId}/handover/accept`, id)));
+      expect(tries.map((t) => t.status).sort()).toEqual([200, 409]);
+      const winner = tries[0].status === 200 ? b.id : c.id;
+      const loser = winner === b.id ? c.id : b.id;
+      const ride = await one<{ status: string; driver_id: number }>(`SELECT status, driver_id FROM rides WHERE id = $1`, [rideId]);
+      expect(ride).toEqual({ status: 'IN_PROGRESS', driver_id: winner });
+      const loserRides = await one<{ n: number }>(
+        `SELECT count(*)::int AS n FROM rides WHERE driver_id = $1 AND status IN ('ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'AWAITING_HANDOVER')`,
+        [loser],
+      );
+      expect(loserRides.n).toBe(0);
+
+      const seen = (await expectCall(200, 'get', `/rides/${rideId}/handover`, riderId)).data;
+      expect(seen.handover_status).toBe('TAKEN');
+      expect(seen.legs.map((l: Body) => l.driver_id)).toEqual([driverId, winner]);
+      expect(seen.legs[0].note).toBe('Engine overheated');
+      await expectCall(403, 'get', `/rides/${rideId}/handover`, await user('RIDER', 'E2E Handover Stranger'));
+
+      // The new driver drops the rider off at the same fare; the first driver keeps their share (FR-HO-3).
+      await expectCall(403, 'post', `/rides/${rideId}/passengers/${seatId}/dropoff`, driverId); // not their ride now
+      const dropped = (await expectCall(200, 'post', `/rides/${rideId}/passengers/${seatId}/dropoff`, winner)).data;
+      expect(dropped.fareTk).toBe(fare / 100);
+      const first = await earningsFrom(seatId, driverId);
+      expect(first / fare).toBeGreaterThan(0.25); // about 2 of the 5.5 km, less the commission
+      expect(first / fare).toBeLessThan(0.37);
+      await expect(db.query(`DELETE FROM ride_legs WHERE ride_id = $1`, [rideId])).rejects.toThrow('never deleted');
+    });
+
+    it('nobody takes over in 10 minutes: the ride ends and the rider pays only for what they rode', async () => {
+      const { riderId, driverId, rideId, seatId } = await rideUnderWay('E2E Breakdown Alone');
+      const fare = Number((await one<{ f: string }>(`SELECT locked_fare_paisa AS f FROM ride_passengers WHERE id = $1`, [seatId])).f);
+      await expectCall(200, 'post', `/rides/${rideId}/breakdown`, driverId, north(2_000));
+      expect(await handovers.failIfDue(rideId)).toBeNull(); // still inside the window
+
+      await db.transaction(async (m) => {
+        await m.query(`SET LOCAL session_replication_role = replica`); // past the guard: tests only
+        await m.query(
+          `UPDATE ride_legs SET started_at = started_at - interval '11 minutes', broke_down_at = broke_down_at - interval '11 minutes'
+            WHERE ride_id = $1`,
+          [rideId],
+        );
+        await m.query(
+          `UPDATE ride_passengers SET arrived_at = arrived_at - interval '11 minutes', picked_up_at = picked_up_at - interval '11 minutes'
+            WHERE id = $1`,
+          [seatId],
+        );
+      });
+      await handovers.failIfDue(rideId); // the job may have done it first: the result is the same
+
+      const ride = await one<{ status: string; cancel_reason: string }>(`SELECT status, cancel_reason FROM rides WHERE id = $1`, [rideId]);
+      expect(ride).toEqual({ status: 'CANCELLED', cancel_reason: 'HANDOVER_FAILED' });
+      const seat = await one<{ status: string; f: string; snap: Body }>(
+        `SELECT status, locked_fare_paisa AS f, pricing_snapshot AS snap FROM ride_passengers WHERE id = $1`,
+        [seatId],
+      );
+      const failed = seat.snap.handoverFailed;
+      expect(seat.status).toBe('DROPPED');
+      expect(failed.lockedFarePaisa).toBe(fare);
+      expect(Number(seat.f)).toBe(failed.farePaisa);
+      expect(failed.riddenM / (failed.riddenM + failed.leftM)).toBeCloseTo(2 / 5.55, 1);
+      expect(Number(seat.f)).toBeLessThan(fare * 0.4);
+      expect(await earningsFrom(seatId, driverId)).toBe(0); // cash: the one driver collects it all
+      const cash = await one<{ n: number }>(
+        `SELECT count(*)::int AS n FROM ledger_transfers WHERE ride_passenger_id = $1 AND kind = 'CASH_FARE'`,
+        [seatId],
+      );
+      expect(cash.n).toBe(1);
+      expect((await expectCall(200, 'get', `/rides/${rideId}/handover`, riderId)).data.handover_status).toBe('FAILED');
     });
   });
 });

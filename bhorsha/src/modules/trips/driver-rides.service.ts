@@ -30,6 +30,7 @@ import { type Breadcrumb, reachedDropoffAt } from './jam-arrival.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
 import { CancellationPolicy } from './cancellation-policy.js';
+import { fareLegsAtDropOff } from './ride-legs.queries.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
@@ -144,6 +145,7 @@ UPDATE ride_passengers
  WHERE id = $1 AND status = 'PICKED_UP'
 RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
           locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
+          pickup_lat AS "pickupLat", pickup_lng AS "pickupLng",
           drop_lat AS "dropLat", drop_lng AS "dropLng",
           picked_up_at AS "pickedUpAt", dropped_at AS "droppedAt"`;
 
@@ -283,6 +285,8 @@ interface DroppedPassenger {
   riderId: number;
   farePaisa: string;
   pricingSnapshot: Record<string, unknown>;
+  pickupLat: string | number;
+  pickupLng: string | number;
   dropLat: string | number;
   dropLng: string | number;
   pickedUpAt: Date;
@@ -532,12 +536,23 @@ export class DriverRidesService {
         dropped.pricingSnapshot,
         this.ledger.defaultCommissionBps,
       );
+      // R13: after a breakdown handover the fare is split by the metres each driver drove.
+      const legs = await fareLegsAtDropOff(
+        new Tx(runner),
+        rideId,
+        {
+          pickup: { lat: Number(dropped.pickupLat), lng: Number(dropped.pickupLng) },
+          pickedUpAt: dropped.pickedUpAt,
+        },
+        { lat: Number(dropped.dropLat), lng: Number(dropped.dropLng) },
+        userId,
+      );
       const settlement = await this.ledger.settleFare(new Tx(runner), {
         passengerId: dropped.passengerId,
         riderId: dropped.riderId,
         farePaisa: Number(dropped.farePaisa),
         commissionBps,
-        legs: [{ driverId: userId, weight: 1 }],
+        legs,
       });
       // Jam protection (FR-PR-5): the platform pays the driver for a trip far slower than predicted.
       const jamPaisa = await this.payJamProtection(

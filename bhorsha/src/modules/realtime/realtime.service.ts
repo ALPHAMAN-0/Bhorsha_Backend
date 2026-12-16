@@ -165,6 +165,14 @@ export class RealtimeService {
     this.emit('driver', driverRoom(driverId), 'ride:offer:withdrawn', payload);
   }
 
+  /**
+   * `ride:handover` to the driver's own room: a ride broke down nearby and they may take it over
+   * (R13). A hint: GET /handovers/open lists what is still open, and the first to accept wins.
+   */
+  handoverToDriver(driverId: number, payload: Record<string, unknown>): void {
+    this.emit('driver', driverRoom(driverId), 'ride:handover', payload);
+  }
+
   private emit(kind: SocketKind, room: string, event: string, payload: unknown): void {
     try {
       this.namespaces[kind]?.to(room).emit(event, payload);

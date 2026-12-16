@@ -10,6 +10,8 @@ import { CancellationFeeService } from './cancellation-fee.service.js';
 import { CancellationPolicy } from './cancellation-policy.js';
 import { DriverRidesController } from './driver-rides.controller.js';
 import { DriverRidesService } from './driver-rides.service.js';
+import { HandoverController } from './handover.controller.js';
+import { HandoverService } from './handover.service.js';
 import { Rating } from './entities/rating.entity.js';
 import { RidePassenger } from './entities/ride-passenger.entity.js';
 import { Ride } from './entities/ride.entity.js';
@@ -23,7 +25,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
 /**
  * Owns rides, ride_passengers and ratings: the ride state machine from both
  * sides (the rider books and cancels; the driver accepts, arrives, picks up and
- * drops off), ratings, and the receipt email after each drop-off.
+ * drops off), ratings, the receipt email after each drop-off, and the breakdown handover (R13).
  */
 @Module({
   imports: [
@@ -36,7 +38,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
     DispatchModule, // offers a booked ride to nearby drivers; accept needs an open offer (S10)
   ],
   // DriverRidesController first: GET /rides/open must be registered before GET /rides/:id.
-  controllers: [DriverRidesController, RidesController, RatingsController],
+  controllers: [DriverRidesController, RidesController, RatingsController, HandoverController],
   providers: [
     RidesService,
     DriverRidesService,
@@ -45,6 +47,7 @@ import { TripReceiptService } from './trip-receipt.service.js';
     SeatRefundService,
     CancellationPolicy, // the cancellation fee settings (S13)
     CancellationFeeService,
+    HandoverService, // R13: breakdown handover and its 10-minute timeout
   ],
   // Sharing's seat transaction writes rides and ride_passengers through RidesService;
   // safety checks that an SOS sender is on the ride with RidesService.findOne.

@@ -283,6 +283,10 @@ export function validateEnv(config: Record<string, unknown>) {
   if (set('SHARED_MATCHING_ENABLED') && config.SHARED_MATCHING_ENABLED !== 'true' && config.SHARED_MATCHING_ENABLED !== 'false') {
     errors.push('SHARED_MATCHING_ENABLED must be true or false (false: a Share booking only goes to dispatch)');
   }
+  // --- Breakdown handover (R13, README §11): a ride nobody takes over ends after 10 minutes ---
+  if (set('HANDOVER_TIMEOUT_ENABLED') && config.HANDOVER_TIMEOUT_ENABLED !== 'true' && config.HANDOVER_TIMEOUT_ENABLED !== 'false') {
+    errors.push('HANDOVER_TIMEOUT_ENABLED must be true or false (false: a broken-down ride waits until someone takes it)');
+  }
   wholeIn('DISPATCH_SEQUENTIAL_OFFERS', 1, 10, 'a whole number');
   wholeIn('DISPATCH_WAVE_SIZE', 1, 10, 'a whole number');
   wholeIn('DISPATCH_RADIUS_KM', 1, 30, 'a whole number of kilometres');

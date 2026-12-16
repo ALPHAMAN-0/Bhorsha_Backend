@@ -47,7 +47,7 @@ export interface Effects {
 }
 
 /** Where the booking starts and ends: what "heading home" (R8) is checked against. */
-interface Trip {
+export interface Trip {
   pickup: GeoPoint;
   drop: GeoPoint;
 }
@@ -415,12 +415,27 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       pickup.dropLat != null && pickup.dropLng != null
         ? { pickup: { lat, lng }, drop: { lat: Number(pickup.dropLat), lng: Number(pickup.dropLng) } }
         : null;
+    return this.findCandidatesNear(tx, ride.vehicleType, { lat, lng }, excluded, trip);
+  }
+
+  /**
+   * The eligible drivers near a point, best first: a booking's pickup, or where a ride broke down
+   * (R13 handover, FR-HO-1: the same search and filters). `trip`, when given, keeps a driver heading
+   * home only for a ride towards home.
+   */
+  async findCandidatesNear(
+    tx: Tx,
+    vehicleType: VehicleType,
+    point: { lat: number; lng: number },
+    excluded: number[],
+    trip: Trip | null = null,
+  ): Promise<{ candidates: Candidate[]; reservedInRange: number }> {
     let reservedInRange = 0; // of the widest search made
     const candidates = await searchCandidates(
       this.settings,
-      (radiusKm, limit) => this.locations.nearbyDrivers(ride.vehicleType, lat, lng, radiusKm, limit),
+      (radiusKm, limit) => this.locations.nearbyDrivers(vehicleType, point.lat, point.lng, radiusKm, limit),
       async (nearby) => {
-        const { candidates: found, reserved } = await this.eligible(tx, ride.vehicleType, nearby, excluded, trip);
+        const { candidates: found, reserved } = await this.eligible(tx, vehicleType, nearby, excluded, trip);
         reservedInRange = reserved;
         return found;
       },
