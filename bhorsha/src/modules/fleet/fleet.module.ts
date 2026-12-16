@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module.js';
 import { LedgerModule } from '../ledger/ledger.module.js';
+import { DriverDocumentReviewController, DriverDocumentsController } from './driver-documents.controller.js';
+import { DriverDocumentsService } from './driver-documents.service.js';
 import { DriverHeartbeatService } from './driver-heartbeat.service.js';
 import { DriversController } from './drivers.controller.js';
 import { DriversService } from './drivers.service.js';
@@ -20,8 +22,9 @@ import { VehiclesService } from './vehicles.service.js';
     AuditModule, // the audit row for each automatic offline
     LedgerModule, // a driver above the dues limit can't go online
   ],
-  controllers: [VehiclesController, DriversController],
-  providers: [VehiclesService, DriversService, DriverHeartbeatService],
+  // DriverDocumentsController comes before any other 'drivers/:id' route so 'me/documents' is never read as an id.
+  controllers: [VehiclesController, DriversController, DriverDocumentsController, DriverDocumentReviewController],
+  providers: [VehiclesService, DriversService, DriverHeartbeatService, DriverDocumentsService],
   // Trips and sharing check the driver through DriversService; trips reads vehicle types through VehiclesService.
   exports: [DriversService, VehiclesService],
 })

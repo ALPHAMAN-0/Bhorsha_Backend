@@ -300,6 +300,12 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/drivers/me` | Driver | Own driver profile |
 | PATCH | `/drivers/me/status` | Driver | Go `ONLINE` or `OFFLINE`; only a verified driver can go online |
 | PUT | `/drivers/me/location` | Driver | Post the current location |
+| GET | `/drivers/me/documents` | Driver | My papers: a checklist (licence, NID, and registration, fitness and tax token per vehicle), each `MISSING`, `PENDING`, `APPROVED` or `REJECTED` with the reason |
+| POST | `/drivers/me/documents` | Driver | Upload a paper (multipart `file` + `type`, `vehicle_id` for vehicle papers): JPEG, PNG or PDF up to 2 MB, checked by content; 20 an hour |
+| GET | `/drivers/:id/documents` | Admin, Support | A driver's checklist and every upload, before `PATCH /drivers/:id/verify` |
+| GET | `/driver-documents` | Admin, Support | The review queue (`status`, default `PENDING`), oldest first |
+| GET | `/driver-documents/:id/file` | Owner driver, Admin, Support | Download the file (another driver gets 404) |
+| PATCH | `/driver-documents/:id` | Admin | `APPROVED` or `REJECTED` (a note is required to reject) |
 | POST | `/vehicles` | Driver | Add a vehicle; seats come from the type |
 | GET | `/vehicles/my` | Driver | Own vehicles |
 | GET | `/vehicles/:id` | Owner driver | One vehicle |
@@ -645,6 +651,8 @@ Built from the old "not built yet" list:
 Each seat pays its own fee, so on a shared ride only the rider who cancels is charged. The fee is posted in the cancel's transaction (`cancel-fee:<seat id>`, `cancellationFee()` in `postings.ts`). A seat paid by bKash pays it from the held fare and the rest is refunded; a cash seat (or what the payment doesn't hold) becomes the rider's unpaid dues, collected with their next cash fare. The seat keeps the fee, the part taken from the payment and, when free, the reason (`cancel_fee_paisa`, `cancel_fee_from_held_paisa`, `cancel_fee_waived_reason`). `GET /rides/:id/cancel-fee` answers the same question without cancelling.
 
 When a driver cancels after accepting, the rider pays nothing and the ride gets `cancelled_by_driver_id`: a metric, not a strike. With dispatch on, the ride goes back to the search with priority (see [Dispatch](#dispatch-siam-srcmodulesdispatch)); with `DISPATCH_ENABLED=false` it ends CANCELLED. A no-show fee is not built.
+
+**In this repo: driver documents (Roshni, R6, FR-DR-1).** A driver uploads the licence and NID, and the registration, fitness certificate and tax token of each vehicle (`driver_documents`, migration `1796630014000-DriverDocuments`). The API reads the first bytes of the file to tell JPEG, PNG and PDF apart and refuses anything else; the Content-Type the app sends is not trusted. The Admin approves each paper or rejects it with a note the driver sees. A new upload replaces the driver's PENDING copy (`SUPERSEDED`), while an APPROVED copy stays valid until its replacement is approved, so a driver is never left without an approved licence while a new photo waits. The files are kept in the row (`bytea`, 2 MB at most) and are sent only to their driver and to staff, with `Cache-Control: private, no-store`; moving them to private object storage with signed links (README §17) is still to do. Verifying a driver (`PATCH /drivers/:id/verify`) does not check the documents yet: the Admin looks at `GET /drivers/:id/documents` first.
 
 Logins and phone codes are limited per phone and per network ([limits](#limits-on-logins-and-codes-readme-18)). Not built yet: a general rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 

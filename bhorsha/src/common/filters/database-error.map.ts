@@ -103,6 +103,12 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.BAD_REQUEST,
     message: 'The emergency contact phone must look like +8801712345678',
   },
+  uq_driver_documents_one_pending: {
+    message: 'Another upload of this document arrived at the same time: try again',
+  },
+  uq_driver_documents_one_approved: {
+    message: 'This document was approved by someone else at the same time',
+  },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */
