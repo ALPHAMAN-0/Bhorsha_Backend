@@ -80,6 +80,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /rides/:id/handover': "Looked at the ride's handover",
   'POST /rides/:id/chat': 'Wrote in the ride chat',
   'GET /rides/:id/chat': 'Read the ride chat',
+  'GET /track/:token': 'Opened an SOS live-tracking link',
 
   // sharing
   'GET /route-offers/nearby': 'Looked for shared rides nearby',

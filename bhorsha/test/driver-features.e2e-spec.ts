@@ -16,7 +16,7 @@ import { HandoverService } from '../src/modules/trips/handover.service.js';
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
  * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2), flood
  * reports (R11, FR-FL-1/3), complaint evidence (R12, FR-TS-1/2), breakdown handover (R13, FR-HO-1..5)
- * and the ride chat with masked contact (R14, FR-TR-4).
+ * the ride chat with masked contact (R14, FR-TR-4) and SOS by SMS with a live-tracking link (R15, FR-TR-5).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -27,7 +27,7 @@ vi.hoisted(() => {
 });
 
 type Body = any;
-type Method = 'get' | 'post' | 'patch' | 'delete';
+type Method = 'get' | 'post' | 'patch' | 'delete' | 'put';
 const run = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
 let seq = 0;
 
@@ -649,6 +649,51 @@ describe('Driver features (e2e)', () => {
       await expectCall(201, 'post', `/rides/${rideId}/cancel`, riderId);
       await expectCall(409, 'post', `/rides/${rideId}/chat`, riderId, { text: 'sorry' });
       expect((await expectCall(200, 'get', `/rides/${rideId}/chat`, riderId)).data).toHaveLength(2); // still readable
+    });
+  });
+
+  describe('SOS by SMS (R15)', () => {
+    const track = (token: string) => request(app.getHttpServer()).get(`/api/v1/track/${token}`); // no login: the contact has none
+
+    it("texts the emergency contact a link that shows the ride live, keeps only the link's hash, and expires", async () => {
+      const { riderId, driverId, rideId } = await soloRide('E2E SOS');
+      await expectCall(200, 'put', '/users/me/emergency-contact', riderId, { name: 'Ayesha Rahman', phone: `+88017${run}99`, relation: 'Sister' });
+
+      const alert = (await expectCall(201, 'post', `/rides/${rideId}/sos`, riderId, { lat: spot.lat, lng: spot.lng })).data;
+      expect(alert, 'is Mailpit running? (docker compose up -d)').toMatchObject({
+        status: 'SENT', ride_id: rideId, sms: { status: 'SENT' }, emergency: { number: '999', call: 'tel:999' },
+      });
+      expect(alert.sms.to).not.toContain(`${run}99`); // masked
+      const token = String(alert.tracking_url).split('/track/')[1];
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+      const event = await one<{ tracking_token_hash: string; sms_status: string; email_status: string; user_id: number }>(
+        `SELECT tracking_token_hash, sms_status, email_status, user_id FROM sos_events WHERE id = $1`, [alert.id],
+      );
+      expect(event).toMatchObject({ sms_status: 'SENT', email_status: 'SENT', user_id: riderId });
+      expect(event.tracking_token_hash).toBe(createHash('sha256').update(token).digest('hex'));
+
+      const page = await track(token);
+      expect(page.status).toBe(200);
+      expect(page.headers['cache-control']).toBe('no-store');
+      expect(page.body.data).toMatchObject({
+        status: 'LIVE', person_first_name: 'E2E', ride: { id: rideId, status: 'ACCEPTED', vehicle_type: 'CAR' },
+        position: { source: 'DRIVER_LIVE' },
+      });
+      expect(JSON.stringify(page.body)).not.toContain('+880'); // no phone number on the public page
+      expect((await track('x'.repeat(43))).status).toBe(404);
+      expect((await track('not-a-token')).status).toBe(404);
+
+      // The contact has no seat on the ride; a driver's general SOS gets a link too, without SMS (no contact saved).
+      const general = (await expectCall(201, 'post', '/sos', driverId, {})).data;
+      expect(general).toMatchObject({ ride_id: null, sms: { status: 'NO_CONTACT', to: null } });
+
+      // The SOS was 3 hours ago: its 2-hour link has run out.
+      await db.query(
+        `UPDATE sos_events SET created_at = created_at - interval '3 hours', tracking_expires_at = created_at - interval '1 hour' WHERE id = $1`,
+        [alert.id],
+      );
+      expect((await track(token)).status).toBe(410);
     });
   });
 });

@@ -100,6 +100,7 @@ docker compose down -v
 | `LOGIN_FAILURES_PER_PHONE`, `LOGIN_FAILURES_PER_IP` | `5`, `30` | Wrong passwords allowed in 15 minutes per phone and per network before a wait (429) |
 | `OTP_SENDS_PER_PHONE_HOUR`, `OTP_SENDS_PER_IP_HOUR` | `5`, `30` | Phone codes allowed in an hour per phone and per network (and one a minute per phone) |
 | `SMS_PROVIDER` | `console` | Where texts go. `console` writes them to the API log and to Mailpit; it is the only provider so far |
+| `PUBLIC_API_URL` | `http://localhost:3000` | This API's public address: the fake checkout page, and the SOS live-tracking link texted to the emergency contact (R15). https in production |
 | `ALLOW_CONSOLE_SMS` | `false` | Production refuses the console provider unless this is `true`: only for a closed demo, as anyone who can read the log can log in as anyone |
 | `ALLOW_X_USER_ID` | `false` | **Dev only.** `true` lets a request without a token use the `x-user-id` header ([details](#the-x-user-id-header-dev-only)) |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
@@ -345,6 +346,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/rides/:id/handover` | Its riders and drivers, Support, Admin | `NONE`, `WAITING` (with `seconds_left`), `TAKEN` or `FAILED`, and each driver's leg |
 | POST | `/rides/:id/chat` | The ride's riders and driver | Write in the chat (`text`; the driver adds `rider_id`): phone numbers and emails are hidden; only while the ride is under way; 20 a minute |
 | GET | `/rides/:id/chat` | The rider; the driver and staff with `rider_id` | One seat's thread, oldest first (`after_id` for newer ones only) |
+| GET | `/track/:token` | Public (the link in the SOS text) | Where the person who sent an SOS is: the driver's live position while the ride is under way, else where the SOS was sent; the vehicle; 999. 410 after 2 hours |
 
 ### Rider: Numman (`src/modules/trips`, `sharing`, `pricing`, `safety`, `notify`)
 
@@ -365,8 +367,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/join-requests/:id/accept` | Other party | Accept; runs the seat transaction |
 | POST | `/join-requests/:id/decline` | Other party | Decline |
 | POST | `/ratings` | Passenger or driver | Rate the driver or a co-rider |
-| POST | `/rides/:id/sos` | Passenger or driver | Alert support by email |
-| POST | `/sos` | Any user | General SOS (extra, not in §26) |
+| POST | `/rides/:id/sos` | Passenger or driver | Alert ops live, the safety inbox by email and your emergency contact by SMS with a live-tracking link; the answer has the link and the 999 shortcut (R15) |
+| POST | `/sos` | Any user | General SOS (extra, not in §26), with the same alerts |
 
 ### Support: Anyka (`src/modules/trust`, `src/modules/audit`)
 
@@ -575,7 +577,7 @@ bhorsha/
 │       │                        open requests, accept, arrive, pickup, drop-off (Roshni)
 │       ├── sharing/             route_offers, join_requests: nearby, join requests, the seat transaction
 │       │                        (Numman); route offers, invites (Roshni)
-│       ├── safety/              no table yet: SOS, emailed to the safety inbox (Numman)
+│       ├── safety/              sos_events: SOS to ops, the safety inbox and the emergency contact (Numman; SMS and tracking link: Roshni, R15)
 │       ├── trust/               support_cases, strikes, appeals (Anyka)
 │       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
 │       ├── notify/              no table: email through SMTP (Numman)
@@ -679,6 +681,8 @@ When a driver cancels after accepting, the rider pays nothing and the ride gets 
 **In this repo: heading home (Roshni, R8, FR-DR-4).** A driver going home names the place (`POST /drivers/me/heading-home`). Until the use ends, dispatch offers them only rides that take them there, and with `DISPATCH_ENABLED=false` the open-ride list shows only those. A ride fits when its drop-off is within 1 km of home, or when it brings the driver at least 1 km closer and at least half of the trip is progress towards home (`headsHome()` in `fleet/heading-home.ts`; straight lines, like the rest of matching). A driver gets 2 uses a Dhaka day (`heading_home_sessions.service_day`, migration `1796630015000-HeadingHome`); a use ends when the driver turns it off or goes offline, or by itself after 2 hours, so a forgotten filter can't keep a driver idle. Dispatch reads the open use in the same query as the other driver checks (`ELIGIBLE_SQL`), with the real clock like the offers.
 
 **In this repo: share a solo ride (Roshni, R9, FR-SH-4).** On a running solo CAR or CNG ride the driver can ask the rider to open it for sharing (`share_prompts`, migration `1796630016000-SharePrompts`). The API asks only when the shared fare (`priceTrip(..., true)`, the same fare a join request is quoted) is lower than the rider's locked fare, and only once per ride (`uq_share_prompts_ride`), so a rider who said no is not asked again. The rider has 60 s: no answer is a no, shown as `EXPIRED`, and nothing counts against the rider. A yes runs one transaction that locks the ride, then the prompt, and calls `RidesService.openForSharing()`: the ride gets `is_shared = true` with the vehicle's other seats free for joins, and the seat's `locked_fare_paisa` drops to the shared fare (the snapshot keeps `soloFarePaisa` and `sharePromptId`). A bKash payment made at the solo fare is not touched at once: the drop-off settles the lower fare and refunds the rest (`OVERPAID`).
+
+**In this repo: SOS by SMS (Roshni, R15, FR-TR-5).** Every SOS is now kept in `sos_events` (migration `1796630022000-SosEvents`). Ops sees it at once (`sos:alert` in the ops room), the safety inbox still gets the email, and the sender's emergency contact gets an SMS: who needs help, a live-tracking link and "call 999". The link (`GET /track/:token`, no login) shows the driver's live position while the ride is under way, otherwise where the SOS was sent, plus the vehicle and its registration: first names only, never a phone number. The token is 32 random bytes; only its SHA-256 is stored, so the table cannot open anyone's page, and the link stops working after 2 hours (410). The answer to the SOS carries the link, how the SMS went (`SENT`, `FAILED` or `NO_CONTACT`) and a `tel:999` shortcut for the app's call button. It is a 503 only when neither the email nor the SMS got through. SMS still goes through the console provider (the API log and Mailpit): a real gateway needs an account.
 
 **In this repo: ride chat with masked contact (Roshni, R14, FR-TR-4, ADR-012).** Each seat has its own thread between its rider and whoever drives the ride now (`ride_messages`, migration `1796630021000-RideMessages`), so co-riders on a shared ride never read each other's messages. Anything that looks like a phone number (8 or more digits, Western or Bangla, however spaced) or an email address becomes `[number hidden]` / `[email hidden]` before the message is stored (`trips/chat-text.ts`): the raw contact is never kept, so no fare is haggled outside the app. Messages are append-only. Both sides write while the ride is under way and the seat is live; afterwards the thread is read-only, and Support / Admin can read it for a complaint. Sending is a REST call; the other side gets `chat:message` in their own socket room (`rider:{id}`, which riders now join on connect, or `driver:{id}`), never in the ride's room.
 

@@ -175,6 +175,11 @@ export class RealtimeService {
     this.emit('driver', driverRoom(driverId), 'ride:handover', payload);
   }
 
+  /** `sos:alert` to ops the moment an SOS is sent (R15, FR-TR-5): before the email and the SMS go out. */
+  sosAlert(alert: { id: number; userId: number; rideId: number | null; lat: number | null; lng: number | null; at: string }): void {
+    this.emit('ops', opsRoom(), 'sos:alert', alert);
+  }
+
   /**
    * `chat:message` to the two people of a chat thread (R14): the rider's own room and the driver's.
    * Never to the ride's room, so co-riders on a shared ride do not see it. A hint: GET
