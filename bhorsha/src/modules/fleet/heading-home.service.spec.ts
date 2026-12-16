@@ -156,7 +156,8 @@ describe('Going offline ends heading home', () => {
       status: DriverAvailability.ONLINE,
       user: { suspendedUntil: null },
     } as unknown as DriverProfile;
-    const headingHome = { end: vi.fn() } as unknown as HeadingHomeService;
+    const end = vi.fn();
+    const headingHome = { end } as unknown as HeadingHomeService;
     const service = new DriversService(
       { findOne: vi.fn().mockResolvedValue(profile), update: vi.fn() } as unknown as Repository<DriverProfile>,
       { driverPosition: vi.fn() } as unknown as LedgerService,
@@ -164,7 +165,7 @@ describe('Going offline ends heading home', () => {
       headingHome,
     );
     await service.updateStatus(5, { status: DriverAvailability.OFFLINE });
-    expect(headingHome.end).toHaveBeenCalledWith(5, HeadingHomeEnd.WENT_OFFLINE);
+    expect(end).toHaveBeenCalledWith(5, HeadingHomeEnd.WENT_OFFLINE);
   });
 });
 

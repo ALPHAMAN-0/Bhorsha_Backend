@@ -301,11 +301,11 @@ describe('DriverDocuments controllers', () => {
     expect(rolesOf(DriverDocumentReviewController.prototype, 'review')).toEqual([Role.ADMIN]);
   });
 
-  it('limits uploads per driver before touching the database', () => {
+  it('limits uploads per driver before touching the database', async () => {
     const service = { upload: vi.fn() } as unknown as DriverDocumentsService;
     const limiter = { enforce: vi.fn() };
     const controller = new DriverDocumentsController(service, limiter as never);
-    controller.upload(driver, licence, file());
+    await controller.upload(driver, licence, file());
     expect(limiter.enforce).toHaveBeenCalledWith('document-upload:5', 20, 3_600_000, expect.any(String));
   });
 });

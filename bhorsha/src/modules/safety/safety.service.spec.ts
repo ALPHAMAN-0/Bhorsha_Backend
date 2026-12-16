@@ -32,17 +32,16 @@ function setup(fake: Fake = {}) {
     throw new Error(`unexpected SQL: ${text.slice(0, 50)}`);
   });
   const notify = { sendEmail: vi.fn(async () => fake.emailed ?? true) } as unknown as NotifyService;
-  const sms: SmsProvider = {
-    name: 'fake',
-    send: vi.fn(async () => {
-      if (fake.smsFails) throw new Error('gateway down');
-    }),
-  };
-  const realtime = { sosAlert: vi.fn() } as unknown as RealtimeService;
+  const send = vi.fn(async () => {
+    if (fake.smsFails) throw new Error('gateway down');
+  });
+  const sms: SmsProvider = { name: 'fake', send };
+  const sosAlert = vi.fn();
+  const realtime = { sosAlert } as unknown as RealtimeService;
   const locations = { stateOf: vi.fn(async () => fake.live ?? null) } as unknown as LocationService;
   const config = { get: (key: string) => (key === 'PUBLIC_API_URL' ? 'https://api.bhorsha.test' : undefined) } as unknown as ConfigService;
   const service = new SafetyService(notify, { query } as unknown as DataSource, sms, realtime, locations, config);
-  return { service, outcome, sms, notify, realtime };
+  return { service, outcome, send, sosAlert };
 }
 
 const ride = { id: 42, status: 'IN_PROGRESS', driver_id: 4 };
@@ -50,21 +49,21 @@ const MASKED = maskPhone('01712345678');
 
 describe('SafetyService.triggerSos (R15)', () => {
   it('alerts ops, emails the inbox and texts the contact a tracking link', async () => {
-    const { service, outcome, sms, realtime } = setup();
+    const { service, outcome, send, sosAlert } = setup();
     const alert = await service.triggerSos(30, ride, 23.81, 90.41);
     expect(alert).toMatchObject({
       status: 'SENT', id: 77, ride_id: 42, sms: { status: 'SENT', to: MASKED }, emergency: { number: '999', call: 'tel:999' },
     });
     expect(alert.tracking_url).toMatch(/^https:\/\/api\.bhorsha\.test\/api\/v1\/track\/[A-Za-z0-9_-]{43}$/);
-    expect(sms.send).toHaveBeenCalledWith('01712345678', expect.stringContaining(alert.tracking_url));
-    expect(realtime.sosAlert).toHaveBeenCalledWith(expect.objectContaining({ id: 77, userId: 30, rideId: 42, lat: 23.81 }));
+    expect(send).toHaveBeenCalledWith('01712345678', expect.stringContaining(alert.tracking_url));
+    expect(sosAlert).toHaveBeenCalledWith(expect.objectContaining({ id: 77, userId: 30, rideId: 42, lat: 23.81 }));
     expect(outcome[0]).toEqual([77, 'SENT', 'SENT', MASKED]);
   });
 
   it('still sends when the user saved no emergency contact', async () => {
-    const { service, outcome, sms } = setup({ contactPhone: null });
+    const { service, outcome, send } = setup({ contactPhone: null });
     await expect(service.triggerSos(30, null)).resolves.toMatchObject({ sms: { status: 'NO_CONTACT', to: null } });
-    expect(sms.send).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
     expect(outcome[0]).toEqual([77, 'SENT', 'NO_CONTACT', null]);
   });
 

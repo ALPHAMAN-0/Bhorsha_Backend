@@ -552,7 +552,7 @@ describe('Driver features (e2e)', () => {
 
       // Two drivers press accept at once: exactly one wins (FR-HO-2).
       const tries = await Promise.all([b.id, c.id].map((id) => call('post', `/rides/${rideId}/handover/accept`, id)));
-      expect(tries.map((t) => t.status).sort()).toEqual([200, 409]);
+      expect(tries.map((t) => t.status).sort((a, b) => a - b)).toEqual([200, 409]);
       const winner = tries[0].status === 200 ? b.id : c.id;
       const loser = winner === b.id ? c.id : b.id;
       const ride = await one<{ status: string; driver_id: number }>(`SELECT status, driver_id FROM rides WHERE id = $1`, [rideId]);

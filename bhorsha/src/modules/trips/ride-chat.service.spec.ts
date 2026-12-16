@@ -30,17 +30,18 @@ function setup(opts: { rideStatus?: string; seatStatus?: string; seatOf?: number
     if (text.startsWith('SELECT')) return [];
     throw new Error(`unexpected SQL: ${text.slice(0, 50)}`);
   });
-  const realtime = { chatMessage: vi.fn() } as unknown as RealtimeService;
-  return { service: new RideChatService({ query } as unknown as DataSource, realtime), inserted, realtime };
+  const chatMessage = vi.fn();
+  const realtime = { chatMessage } as unknown as RealtimeService;
+  return { service: new RideChatService({ query } as unknown as DataSource, realtime), inserted, chatMessage };
 }
 
 describe('RideChatService (R14)', () => {
   it('keeps the rider’s message with the phone number hidden and tells both sides', async () => {
-    const { service, inserted, realtime } = setup();
+    const { service, inserted, chatMessage } = setup();
     const view = await service.send(rider, 9, 'call me 01712345678');
     expect(view).toMatchObject({ from: 'RIDER', text: `call me ${NUMBER_HIDDEN}`, masked: true, rider_id: 30 });
     expect(inserted[0]).toEqual([9, 30, 30, `call me ${NUMBER_HIDDEN}`, true]);
-    expect(realtime.chatMessage).toHaveBeenCalledWith(30, 4, expect.objectContaining({ id: 1 }));
+    expect(chatMessage).toHaveBeenCalledWith(30, 4, expect.objectContaining({ id: 1 }));
   });
 
   it('lets the driver write to one rider of the ride', async () => {

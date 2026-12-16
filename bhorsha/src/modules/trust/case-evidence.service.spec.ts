@@ -31,8 +31,9 @@ function setup(opts: { status?: string; held?: number; found?: boolean } = {}) {
     return structured ? { records: result } : result;
   });
   const runner = { connect: vi.fn(), startTransaction: vi.fn(), commitTransaction: vi.fn(), rollbackTransaction: vi.fn(), release: vi.fn(), query };
-  const audit = { record: vi.fn() } as unknown as AuditLogsService;
-  return { service: new CaseEvidenceService({ createQueryRunner: () => runner, query } as unknown as DataSource, audit), inserts, audit };
+  const record = vi.fn();
+  const audit = { record } as unknown as AuditLogsService;
+  return { service: new CaseEvidenceService({ createQueryRunner: () => runner, query } as unknown as DataSource, audit), inserts, record };
 }
 
 describe('CaseEvidenceService.add', () => {
@@ -73,8 +74,8 @@ describe('CaseEvidenceService reads', () => {
   });
 
   it('the evidence pack is for Support / Admin only', async () => {
-    const { service, audit } = setup();
+    const { service, record } = setup();
     await expect(service.pack(reporter, 12, { userId: 30 })).rejects.toThrow('Only Support / Admin can export an evidence pack');
-    expect(audit.record).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
   });
 });

@@ -69,25 +69,26 @@ function setup(fake: Fake = {}) {
       return { overpaidPaisa: 0 };
     }),
   } as unknown as LedgerService;
-  const realtime = { rideChanged: vi.fn(), handoverToDriver: vi.fn() } as unknown as RealtimeService;
+  const handoverToDriver = vi.fn();
+  const realtime = { rideChanged: vi.fn(), handoverToDriver } as unknown as RealtimeService;
   const config = { get: () => 'false' } as unknown as ConfigService;
   const service = new HandoverService(
     dataSource, drivers, dispatch, ledger,
     { refundSoon: vi.fn() } as unknown as SeatRefundService, realtime,
     { stateOf: vi.fn() } as unknown as LocationService, config,
   );
-  return { service, sqls, settled, realtime, dispatch };
+  return { service, sqls, settled, realtime, dispatch, handoverToDriver };
 }
 
 describe('HandoverService.reportBreakdown', () => {
   const here = { lat: 23.8 + 2 * KM, lng: 90.4 };
 
   it('puts the ride on hold and tells the nearby drivers with room for it', async () => {
-    const { service, sqls, realtime } = setup({ candidates: [7, 8] });
+    const { service, sqls, handoverToDriver } = setup({ candidates: [7, 8] });
     const view = await service.reportBreakdown(4, 9, here);
     expect(sqls.some((s) => s.startsWith("UPDATE rides SET status = 'AWAITING_HANDOVER'"))).toBe(true);
     expect(view.drivers_told).toBe(2);
-    expect(realtime.handoverToDriver).toHaveBeenCalledTimes(2);
+    expect(handoverToDriver).toHaveBeenCalledTimes(2);
   });
 
   it('records the one driver so far as leg 1 when the ride had no legs', async () => {
