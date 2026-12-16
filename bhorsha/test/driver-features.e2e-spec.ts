@@ -1,0 +1,234 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { DataSource } from 'typeorm';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { DispatchService } from '../src/modules/dispatch/dispatch.service.js';
+import { LocationService } from '../src/modules/realtime/location.service.js';
+
+/**
+ * Roshni's driver features against the real database: documents (R6, FR-DR-1) and heading home
+ * (R8, FR-DR-4). Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts.
+ * Every place sits in a random spot of Dhaka so earlier runs' drivers and rides are not "nearby".
+ */
+vi.hoisted(() => {
+  process.env.ALLOW_X_USER_ID = 'true';
+  process.env.DRIVER_OFFLINE_AFTER_SECONDS = '600';
+  process.env.DISPATCH_ENABLED = 'true';
+});
+
+type Body = any;
+type Method = 'get' | 'post' | 'patch' | 'delete';
+const run = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
+let seq = 0;
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+const PDF = Buffer.from('%PDF-1.4\n%e2e\n');
+
+describe('Driver features (e2e)', () => {
+  let app: INestApplication<App>;
+  let db: DataSource;
+  let dispatch: DispatchService;
+  let locations: LocationService;
+  let adminId: number;
+  const spot = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
+  const online: number[] = [];
+
+  const one = async <T>(sql: string, params: unknown[] = []): Promise<T> => (await db.query(sql, params))[0] as T;
+
+  async function call(method: Method, path: string, userId: number, body?: object) {
+    let req = request(app.getHttpServer())[method](`/api/v1${path}`).set('x-user-id', String(userId));
+    if (method !== 'get') req = req.set('Idempotency-Key', randomUUID());
+    const res = body === undefined ? await req : await req.send(body);
+    return { status: res.status, body: res.body as Body, headers: res.headers, raw: res };
+  }
+  async function expectCall(status: number, method: Method, path: string, userId: number, body?: object) {
+    const res = await call(method, path, userId, body);
+    expect(res.status, `${method.toUpperCase()} ${path} -> ${JSON.stringify(res.body)}`).toBe(status);
+    return res.body;
+  }
+  function upload(userId: number, fields: Record<string, string>, file: Buffer, name: string) {
+    let req = request(app.getHttpServer())
+      .post('/api/v1/drivers/me/documents')
+      .set('x-user-id', String(userId))
+      .set('Idempotency-Key', randomUUID());
+    for (const [k, v] of Object.entries(fields)) req = req.field(k, v);
+    return req.attach('file', file, name);
+  }
+
+  async function user(role: 'RIDER' | 'DRIVER' | 'ADMIN', name: string): Promise<number> {
+    seq += 1;
+    const row = await one<{ id: number }>(
+      `INSERT INTO users (full_name, phone, password_hash, role) VALUES ($1, $2, 'x', $3) RETURNING id`,
+      [name, `+88014${run}${String(seq).padStart(2, '0')}`, role],
+    );
+    return row.id;
+  }
+
+  /** A verified driver with a CAR; ONLINE and live `metresNorth` of the spot when `live`. */
+  async function driver(name: string, opts: { metresNorth?: number; live?: boolean } = {}) {
+    const id = await user('DRIVER', name);
+    const lat = spot.lat + (opts.metresNorth ?? 0) / 111_000;
+    await db.query(
+      `INSERT INTO driver_profiles (user_id, licence_no, verification, reviewed_by, reviewed_at, status,
+                                    last_lat, last_lng, last_location_at)
+       VALUES ($1, $2, 'VERIFIED', $3, now(), $4, $5, $6, now())`,
+      [id, `RSH-${run}-${id}`, adminId, opts.live ? 'ONLINE' : 'OFFLINE', lat, spot.lng],
+    );
+    const vehicle = await one<{ id: number }>(
+      `INSERT INTO vehicles (driver_id, type, reg_no, seats) VALUES ($1, 'CAR', $2, 3) RETURNING id`,
+      [id, `RSH-${run}-${id}`],
+    );
+    if (opts.live) {
+      await locations.record({ driverId: id, status: 'ONLINE', lat, lng: spot.lng });
+      online.push(id);
+    }
+    return { id, vehicleId: vehicle.id };
+  }
+
+  beforeAll(async () => {
+    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleFixture.createNestApplication({ logger: ['error'] });
+    configureApp(app);
+    await app.init();
+    db = moduleFixture.get(DataSource);
+    dispatch = moduleFixture.get(DispatchService);
+    locations = moduleFixture.get(LocationService);
+    adminId = await user('ADMIN', 'E2E Roshni Admin');
+  }, 60_000);
+
+  afterEach(async () => {
+    await db.query(
+      `UPDATE dispatch_attempts SET status = 'WITHDRAWN', responded_at = now() WHERE status = 'OFFERED' AND driver_id = ANY ($1)`,
+      [online],
+    );
+    await db.query(
+      `UPDATE rides SET dispatch_status = 'NO_DRIVERS', dispatch_finished_at = now()
+        WHERE dispatch_status = 'SEARCHING' AND id IN (SELECT ride_id FROM dispatch_attempts WHERE driver_id = ANY ($1))`,
+      [online],
+    );
+    for (const id of online.splice(0)) {
+      await db.query(`UPDATE driver_profiles SET status = 'OFFLINE' WHERE user_id = $1`, [id]);
+      await locations.driverOffline(id);
+    }
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  describe('documents (R6)', () => {
+    it('upload, checklist, review queue, approve and reject, download for the owner only', async () => {
+      const d = await driver('E2E Docs Driver');
+      const other = await driver('E2E Docs Other');
+
+      const first = await upload(d.id, { type: 'DRIVING_LICENCE' }, JPEG, 'licence.jpg');
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      expect(first.body.data).toMatchObject({ type: 'DRIVING_LICENCE', status: 'PENDING', content_type: 'image/jpeg' });
+
+      // A second upload replaces the PENDING copy.
+      const second = (await upload(d.id, { type: 'DRIVING_LICENCE' }, JPEG, 'licence-2.jpg')).body.data;
+      const tax = await upload(d.id, { type: 'TAX_TOKEN', vehicle_id: String(d.vehicleId) }, PDF, 'tax.pdf');
+      expect(tax.status).toBe(201);
+      expect(tax.body.data.content_type).toBe('application/pdf');
+
+      // Refusals: a fake image, a vehicle paper without the vehicle, someone else's vehicle.
+      expect((await upload(d.id, { type: 'NATIONAL_ID' }, Buffer.from('MZ fake'), 'nid.jpg')).status).toBe(400);
+      expect((await upload(d.id, { type: 'TAX_TOKEN' }, PDF, 'tax.pdf')).status).toBe(400);
+      expect((await upload(d.id, { type: 'TAX_TOKEN', vehicle_id: String(other.vehicleId) }, PDF, 'tax.pdf')).status).toBe(404);
+
+      const mine = (await expectCall(200, 'get', '/drivers/me/documents', d.id)).data;
+      expect(mine).toMatchObject({ approved: 0, required: 5 });
+      expect(mine.documents.map((x: Body) => x.id)).toEqual([tax.body.data.id, second.id]);
+
+      const queue = await expectCall(200, 'get', '/driver-documents?limit=50', adminId);
+      expect(queue.meta.total).toBeGreaterThanOrEqual(2);
+
+      await expectCall(400, 'patch', `/driver-documents/${second.id}`, adminId, { decision: 'REJECTED' });
+      await expectCall(403, 'patch', `/driver-documents/${second.id}`, d.id, { decision: 'APPROVED' });
+      const approved = await expectCall(200, 'patch', `/driver-documents/${second.id}`, adminId, { decision: 'APPROVED' });
+      expect(approved.data).toMatchObject({ status: 'APPROVED', reviewed_by: adminId });
+      await expectCall(409, 'patch', `/driver-documents/${second.id}`, adminId, { decision: 'APPROVED' });
+      await expectCall(200, 'patch', `/driver-documents/${tax.body.data.id}`, adminId, {
+        decision: 'REJECTED',
+        note: 'The tax token has expired',
+      });
+
+      const forAdmin = (await expectCall(200, 'get', `/drivers/${d.id}/documents`, adminId)).data;
+      expect(forAdmin.documents).toHaveLength(3); // the superseded first copy too
+      expect(forAdmin.checklist).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'DRIVING_LICENCE', status: 'APPROVED' }),
+          expect.objectContaining({ type: 'TAX_TOKEN', status: 'REJECTED', review_note: 'The tax token has expired' }),
+        ]),
+      );
+      await expectCall(403, 'get', `/drivers/${d.id}/documents`, other.id);
+
+      const file = await call('get', `/driver-documents/${second.id}/file`, d.id);
+      expect(file.status).toBe(200);
+      expect(file.headers['content-type']).toContain('image/jpeg');
+      expect(file.headers['cache-control']).toBe('private, no-store');
+      expect(Buffer.from(file.raw.body as Buffer).equals(JPEG)).toBe(true);
+      expect((await call('get', `/driver-documents/${second.id}/file`, other.id)).status).toBe(404);
+      expect((await call('get', `/driver-documents/${second.id}/file`, adminId)).status).toBe(200);
+
+      const audit = await one<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_logs WHERE action = 'DRIVER_DOCUMENT_REVIEWED' AND user_id = $1`,
+        [adminId],
+      );
+      expect(audit.n).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe('heading home (R8)', () => {
+    it('2 uses a day; going offline ends one', async () => {
+      const d = await driver('E2E Home Limit', { live: true });
+      const home = { lat: spot.lat + 0.1, lng: spot.lng, label: 'Home' };
+      const on = await expectCall(201, 'post', '/drivers/me/heading-home', d.id, home);
+      expect(on.data).toMatchObject({ active: { label: 'Home' }, uses_today: 1, uses_left: 1 });
+      await expectCall(409, 'post', '/drivers/me/heading-home', d.id, home);
+
+      await expectCall(200, 'patch', '/drivers/me/status', d.id, { status: 'OFFLINE' });
+      const row = await one<{ end_reason: string }>(
+        `SELECT end_reason FROM heading_home_sessions WHERE driver_id = $1 ORDER BY id DESC LIMIT 1`,
+        [d.id],
+      );
+      expect(row.end_reason).toBe('WENT_OFFLINE');
+
+      await expectCall(201, 'post', '/drivers/me/heading-home', d.id, home);
+      await expectCall(200, 'delete', '/drivers/me/heading-home', d.id);
+      const spent = await call('post', '/drivers/me/heading-home', d.id, home);
+      expect(spent.status).toBe(409);
+      expect(spent.body.error?.message ?? spent.body.message).toContain('2 times a day');
+      await expectCall(400, 'post', '/drivers/me/heading-home', d.id, { lat: 99, lng: 90 });
+    });
+
+    it('dispatch skips the nearer driver heading the other way and offers the one behind', async () => {
+      const riderId = await user('RIDER', 'E2E Home Rider');
+      const southbound = await driver('E2E Home South', { metresNorth: 200, live: true });
+      const plain = await driver('E2E Home Plain', { metresNorth: 600, live: true });
+      // Home is about 10 km south; the ride goes about 3 km north.
+      await expectCall(201, 'post', '/drivers/me/heading-home', southbound.id, { lat: spot.lat - 0.09, lng: spot.lng });
+
+      const booked = await expectCall(201, 'post', '/rides', riderId, {
+        origin_lat: spot.lat,
+        origin_lng: spot.lng,
+        dest_lat: spot.lat + 0.027,
+        dest_lng: spot.lng,
+        origin: 'E2E',
+        destination: 'E2E',
+      });
+      const attempts: Array<{ driver_id: number }> = await db.query(
+        `SELECT driver_id FROM dispatch_attempts WHERE ride_id = $1 AND status = 'OFFERED'`,
+        [booked.data.id],
+      );
+      expect(attempts.map((a) => a.driver_id)).toEqual([plain.id]);
+      expect((await expectCall(200, 'get', '/dispatch/offers/my', southbound.id)).data).toEqual([]);
+      void dispatch;
+    });
+  });
+});
