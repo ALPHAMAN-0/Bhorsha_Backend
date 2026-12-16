@@ -293,7 +293,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/fare-rules/history` | Admin | Every version of the fare rules, newest first (`?vehicleType=` for one type) |
 | PATCH | `/fare-rules/:id` | Admin | Change `baseTk`, `perKmTk`, `perMinTk` or `shareDiscountPercent` (amounts in Tk). The change closes the current rule and starts a new version (new `id`); an older id → 409. Above the legal ceiling → 409; the ceiling itself can't be changed → 400 |
 
-### Driver: Sumaiya Akter Roshni (`src/modules/fleet`, `trips`, `sharing`, flood reports in `flood`)
+### Driver: Sumaiya Akter Roshni (`src/modules/fleet`, `trips`, `sharing`, flood reports in `flood`, case evidence in `trust`)
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
@@ -335,6 +335,10 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/flood-reports/:id/votes` | Rider, Driver | `CONFIRM` or `DENY` with where I am: once, within 500 m (403 beyond), in the report's first 60 minutes, not on my own report |
 | GET | `/flood-reports?active=` | Admin, Support | Every report newest first, with the reporter, the counts and any removal |
 | DELETE | `/flood-reports/:id` | Admin | Remove a false report with a `reason`: it stops blocking at once and stays on record (409 when already removed) |
+| POST | `/cases/:id/evidence` | The case's reporter, Support, Admin | Attach a photo or document (multipart `file`, optional `caption`): JPEG, PNG or PDF up to 2 MB, checked by content; only while the case is open, at most 10 a case; 20 an hour |
+| GET | `/cases/:id/evidence` | The case's reporter, Support, Admin | The case's files, oldest first, each with its SHA-256 |
+| GET | `/cases/:id/evidence/:evidenceId/file` | The case's reporter, Support, Admin | Download one file |
+| GET | `/cases/:id/evidence-pack` | Support, Admin | The whole case as one PDF: parties, ride and passengers, strikes, audit history and every file (pictures drawn in) |
 
 ### Rider: Numman (`src/modules/trips`, `sharing`, `pricing`, `safety`, `notify`)
 
@@ -442,7 +446,7 @@ README §15, FR-FL-2 and FR-FL-4. A **zone rule** bans some vehicle types in an 
 - `GET /rides/quote` with `origin_*` and `dest_*` returns `route_checked`, `vehicle_types_offered` and `blocked` (for example `{ "BIKE": "Deep water reported on the route near Moghbazar crossing" }`). Without a drop-off nothing is checked and every type is offered.
 - `POST /rides` and `POST /join-requests` refuse a blocked vehicle type with 422 and the same reason (logged at info). Route offers are not checked (no rider route yet); invites and accepts are (above).
 
-**Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules) and `ReportedFloodHazardSource`, the riders' and drivers' confirmed flood reports (R11, Roshni: see the [Driver endpoints](#driver-sumaiya-akter-roshni-srcmodulesfleet-trips-sharing-flood-reports-in-flood)), so the quote and booking checks pick both up. Nothing notifies riders or drivers yet.
+**Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules) and `ReportedFloodHazardSource`, the riders' and drivers' confirmed flood reports (R11, Roshni: see the [Driver endpoints](#driver-sumaiya-akter-roshni-srcmodulesfleet-trips-sharing-flood-reports-in-flood-case-evidence-in-trust)), so the quote and booking checks pick both up. Nothing notifies riders or drivers yet.
 
 ### Dispatch: Siam (`src/modules/dispatch`)
 
@@ -669,6 +673,8 @@ When a driver cancels after accepting, the rider pays nothing and the ride gets 
 **In this repo: heading home (Roshni, R8, FR-DR-4).** A driver going home names the place (`POST /drivers/me/heading-home`). Until the use ends, dispatch offers them only rides that take them there, and with `DISPATCH_ENABLED=false` the open-ride list shows only those. A ride fits when its drop-off is within 1 km of home, or when it brings the driver at least 1 km closer and at least half of the trip is progress towards home (`headsHome()` in `fleet/heading-home.ts`; straight lines, like the rest of matching). A driver gets 2 uses a Dhaka day (`heading_home_sessions.service_day`, migration `1796630015000-HeadingHome`); a use ends when the driver turns it off or goes offline, or by itself after 2 hours, so a forgotten filter can't keep a driver idle. Dispatch reads the open use in the same query as the other driver checks (`ELIGIBLE_SQL`), with the real clock like the offers.
 
 **In this repo: share a solo ride (Roshni, R9, FR-SH-4).** On a running solo CAR or CNG ride the driver can ask the rider to open it for sharing (`share_prompts`, migration `1796630016000-SharePrompts`). The API asks only when the shared fare (`priceTrip(..., true)`, the same fare a join request is quoted) is lower than the rider's locked fare, and only once per ride (`uq_share_prompts_ride`), so a rider who said no is not asked again. The rider has 60 s: no answer is a no, shown as `EXPIRED`, and nothing counts against the rider. A yes runs one transaction that locks the ride, then the prompt, and calls `RidesService.openForSharing()`: the ride gets `is_shared = true` with the vehicle's other seats free for joins, and the seat's `locked_fare_paisa` drops to the shared fare (the snapshot keeps `soloFarePaisa` and `sharePromptId`). A bKash payment made at the solo fare is not touched at once: the drop-off settles the lower fare and refunds the rest (`OVERPAID`).
+
+**In this repo: complaint evidence and the evidence pack (Roshni, R12, FR-TS-1/2).** The reporter of a support case, or Support / Admin, attach photos and documents to it while it is open (`case_evidence`, migration `1796630019000-CaseEvidence`). Files follow the same rules as driver papers (`common/files/stored-file.ts`: JPEG, PNG or PDF judged by content, 2 MB, a safe file name) and live in Postgres until object storage exists. Evidence is append-only (the `forbid_update_delete` trigger that guards `audit_logs`) and keeps each file's SHA-256. An officer exports the case as one PDF (`trust/evidence-pack.ts`, pdfkit): the case and its parties, the ride with each passenger's pickup, drop-off and fare, strikes from the case, its audit history, and every file with its hash, pictures drawn in. Each export is written to `audit_logs` with the PDF's own SHA-256 before the file is sent. The built-in PDF fonts have Latin letters only, so Bangla text prints as `?` in the pack (it stays readable in the case itself); a Unicode font file would fix that.
 
 **In this repo: flood reports (Roshni, R11, FR-FL-1/3).** Riders and drivers report deep water where they are (`flood_reports`, migration `1796630018000-FloodReports`) and confirm or deny it (`flood_votes`). The README §15 rule, decided in `flood/flood-report.ts`:
 

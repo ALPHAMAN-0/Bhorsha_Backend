@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
@@ -13,8 +13,8 @@ import { SharedMatchingService } from '../src/modules/sharing/shared-matching.se
 
 /**
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
- * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2) and flood
- * reports (R11, FR-FL-1/3).
+ * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2), flood
+ * reports (R11, FR-FL-1/3) and complaint evidence (R12, FR-TS-1/2).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -56,6 +56,18 @@ describe('Driver features (e2e)', () => {
     const res = await call(method, path, userId, body);
     expect(res.status, `${method.toUpperCase()} ${path} -> ${JSON.stringify(res.body)}`).toBe(status);
     return res.body;
+  }
+  /** A GET whose body is a file (a PDF is not buffered by default). */
+  function download(path: string, userId: number) {
+    return request(app.getHttpServer())
+      .get(`/api/v1${path}`)
+      .set('x-user-id', String(userId))
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => done(null, Buffer.concat(chunks)));
+      });
   }
   function upload(userId: number, fields: Record<string, string>, file: Buffer, name: string) {
     let req = request(app.getHttpServer())
@@ -422,6 +434,60 @@ describe('Driver features (e2e)', () => {
       expect(removed.data).toMatchObject({ active: false, removed_by: adminId, removal_reason: 'E2E: dry road' });
       await expectCall(409, 'delete', `/flood-reports/${id}`, adminId, { reason: 'E2E: dry road' });
       expect((await expectCall(200, 'get', nearbyUrl, b)).data.some((r: Body) => r.id === id)).toBe(false);
+    });
+  });
+
+  describe('complaint evidence (R12)', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    function attach(caseId: number, userId: number, file: Buffer, name: string, caption?: string) {
+      let req = request(app.getHttpServer()).post(`/api/v1/cases/${caseId}/evidence`).set('x-user-id', String(userId));
+      if (caption) req = req.field('caption', caption);
+      return req.attach('file', file, name);
+    }
+
+    it('the reporter attaches evidence, it cannot change, and an officer exports the case as a PDF', async () => {
+      const reporter = await user('RIDER', 'E2E Evidence Rider');
+      const subject = await user('DRIVER', 'E2E Evidence Driver');
+      const stranger = await user('RIDER', 'E2E Evidence Stranger');
+      const opened = await expectCall(201, 'post', '/cases', reporter, {
+        type: 'CONDUCT', description: 'E2E: the driver shouted at me', subjectId: subject,
+      });
+      const caseId = opened.data.id as number;
+
+      const added = await attach(caseId, reporter, PNG, 'shouting.png', 'Screenshot of the chat');
+      expect(added.status, JSON.stringify(added.body)).toBe(201);
+      expect(added.body.data).toMatchObject({
+        case_id: caseId, file_name: 'shouting.png', content_type: 'image/png', caption: 'Screenshot of the chat',
+        sha256: createHash('sha256').update(PNG).digest('hex'), uploaded_by: reporter,
+      });
+      const evidenceId = added.body.data.id as number;
+      expect((await attach(caseId, stranger, PNG, 'x.png')).status).toBe(403);
+      expect((await attach(caseId, reporter, Buffer.from('MZ\x90\x00'), 'virus.png')).status).toBe(400);
+
+      expect((await expectCall(200, 'get', `/cases/${caseId}/evidence`, reporter)).data).toHaveLength(1);
+      await expectCall(403, 'get', `/cases/${caseId}/evidence`, stranger);
+      const file = await call('get', `/cases/${caseId}/evidence/${evidenceId}/file`, adminId);
+      expect(file.headers['content-type']).toContain('image/png');
+      expect(Buffer.from(file.raw.body as Buffer).equals(PNG)).toBe(true);
+      await expect(db.query(`UPDATE case_evidence SET caption = 'changed' WHERE id = $1`, [evidenceId])).rejects.toThrow('append-only');
+
+      expect((await download(`/cases/${caseId}/evidence-pack`, reporter)).status).toBe(403);
+      const pack = await download(`/cases/${caseId}/evidence-pack`, adminId);
+      expect(pack.status).toBe(200);
+      expect(pack.headers['content-type']).toContain('application/pdf');
+      expect(pack.headers['content-disposition']).toContain(`case-${caseId}-evidence-pack.pdf`);
+      expect((pack.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+      const audited = await one<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit_logs WHERE action = 'EVIDENCE_PACK_EXPORTED' AND entity_id = $1 AND user_id = $2`,
+        [String(caseId), adminId],
+      );
+      expect(audited.n).toBe(1);
+
+      await expectCall(200, 'delete', `/cases/${caseId}`, reporter); // withdrawn: the case is final
+      expect((await attach(caseId, reporter, PNG, 'late.png')).status).toBe(409);
     });
   });
 });

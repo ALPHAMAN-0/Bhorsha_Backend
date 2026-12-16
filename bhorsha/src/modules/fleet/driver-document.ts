@@ -1,4 +1,10 @@
-import { createHash } from 'node:crypto';
+import {
+  MAX_UPLOAD_BYTES,
+  safeFileName,
+  sha256Hex,
+  sniffContentType,
+  type StoredContentType,
+} from '../../common/files/stored-file.js';
 
 /** The papers a driver uploads (R6, FR-DR-1). The first two belong to the driver, the rest to a vehicle. */
 export enum DriverDocumentType {
@@ -34,45 +40,15 @@ export const VEHICLE_PAPERS: readonly DriverDocumentType[] = [
 ];
 
 /** The largest file the API accepts: 2 MB, the same limit as ck_driver_documents_size. */
-export const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
+/** Uploads share the API's file rules (common/files/stored-file.ts). */
+export const MAX_DOCUMENT_BYTES = MAX_UPLOAD_BYTES;
 
-export type DocumentContentType = 'image/jpeg' | 'image/png' | 'application/pdf';
+export type DocumentContentType = StoredContentType;
+
+export { safeFileName, sha256Hex, sniffContentType };
 
 export function isVehiclePaper(type: DriverDocumentType): boolean {
   return VEHICLE_PAPERS.includes(type);
-}
-
-/**
- * The real type of the file, from its first bytes. The Content-Type a client sends is not trusted:
- * a renamed .exe must not be stored as a photo.
- */
-export function sniffContentType(bytes: Buffer): DocumentContentType | null {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (bytes.length >= png.length && png.every((b, i) => bytes[i] === b)) {
-    return 'image/png';
-  }
-  if (bytes.length >= 5 && bytes.subarray(0, 5).toString('latin1') === '%PDF-') {
-    return 'application/pdf';
-  }
-  return null;
-}
-
-/** A file name safe to store and to send back in Content-Disposition: letters, digits, dot, dash, underscore. */
-export function safeFileName(name: string | undefined, fallback: string): string {
-  const cleaned = (name ?? '')
-    .normalize('NFKD')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+/, '')
-    .slice(-120);
-  return cleaned.length > 0 ? cleaned : fallback;
-}
-
-export function sha256Hex(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 /** A driver_documents row without the file. */

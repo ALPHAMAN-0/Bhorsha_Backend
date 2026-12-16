@@ -29,12 +29,9 @@ import type { ListDocumentsQueryDto } from './dto/list-documents-query.dto.js';
 import type { ReviewDocumentDto } from './dto/review-document.dto.js';
 import type { UploadDocumentDto } from './dto/upload-document.dto.js';
 
-/** The uploaded file as multer hands it over (memory storage). */
-export interface UploadedFileLike {
-  buffer: Buffer;
-  originalname?: string;
-  size: number;
-}
+import type { UploadedFileLike } from '../../common/files/stored-file.js';
+
+export type { UploadedFileLike };
 
 export interface DocumentFile {
   content: Buffer;
