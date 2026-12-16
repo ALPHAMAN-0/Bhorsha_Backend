@@ -13,7 +13,8 @@ import { SharedMatchingService } from '../src/modules/sharing/shared-matching.se
 
 /**
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
- * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4) and automatic matching (R10, FR-SH-2).
+ * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2) and flood
+ * reports (R11, FR-FL-1/3).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -376,6 +377,51 @@ describe('Driver features (e2e)', () => {
       const request = await matchedRequest(bookingD);
       await expectCall(201, 'post', `/rides/${bookingD}/cancel`, riderD);
       await expectCall(409, 'post', `/join-requests/${request.id}/accept`, driverId);
+    });
+  });
+
+  describe('flood reports (R11)', () => {
+    it('a report blocks bikes once 3 people confirm it, a denial undoes it, and the Admin removes a false one', async () => {
+      const water = { lat: spot.lat + 0.01, lng: spot.lng };
+      const at = (metresNorth: number) => ({ lat: water.lat + metresNorth / 111_000, lng: water.lng });
+      // A 2 km east-west route straight through the water.
+      const quoteUrl =
+        `/rides/quote?vehicle_type=BIKE&distance_km=2&origin_lat=${water.lat}&origin_lng=${water.lng - 0.01}` +
+        `&dest_lat=${water.lat}&dest_lng=${water.lng + 0.01}`;
+      const nearbyUrl = `/flood-reports/nearby?lat=${water.lat}&lng=${water.lng}&radius_km=1`;
+      const [reporter, b, c, d, far] = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((n) => user('RIDER', `E2E Flood ${n}`)));
+
+      const made = await expectCall(201, 'post', '/flood-reports', reporter, { ...water, note: 'E2E knee deep' });
+      expect(made.data).toMatchObject({ confirmed: false, confirmations: 1, mine: true, voting_open: true });
+      const id = made.data.id as number;
+      await expectCall(409, 'post', '/flood-reports', b, at(50)); // 50 m away: vote on that one instead
+      await expectCall(400, 'post', '/flood-reports', b, { ...at(300), note: '<b>deep</b>' });
+      expect((await expectCall(200, 'get', quoteUrl, b)).data.blocked).toEqual({});
+
+      await expectCall(403, 'post', `/flood-reports/${id}/votes`, far, { ...at(800), vote: 'CONFIRM' });
+      await expectCall(409, 'post', `/flood-reports/${id}/votes`, reporter, { ...water, vote: 'CONFIRM' });
+      await expectCall(200, 'post', `/flood-reports/${id}/votes`, b, { ...at(100), vote: 'CONFIRM' });
+      await expectCall(409, 'post', `/flood-reports/${id}/votes`, b, { ...at(100), vote: 'DENY' }); // one vote each
+      const confirmed = await expectCall(200, 'post', `/flood-reports/${id}/votes`, c, { ...at(-200), vote: 'CONFIRM' });
+      expect(confirmed.data).toMatchObject({ confirmed: true, confirmations: 3, my_vote: 'CONFIRM' });
+
+      const blocked = await expectCall(200, 'get', quoteUrl, b);
+      expect(blocked.data.vehicle_types_offered).toEqual(['CAR', 'CNG']);
+      expect(blocked.data.blocked.BIKE).toContain('E2E knee deep');
+      const seen = (await expectCall(200, 'get', nearbyUrl, b)).data.find((r: Body) => r.id === id);
+      expect(seen).toMatchObject({ confirmed: true, mine: false, my_vote: 'CONFIRM' });
+      expect(seen).not.toHaveProperty('reporter_id');
+
+      await expectCall(200, 'post', `/flood-reports/${id}/votes`, d, { ...at(10), vote: 'DENY' });
+      expect((await expectCall(200, 'get', quoteUrl, b)).data.blocked).toEqual({});
+
+      await expectCall(403, 'delete', `/flood-reports/${id}`, b, { reason: 'Dry road' });
+      const staff = (await expectCall(200, 'get', '/flood-reports?active=true&limit=50', adminId)).data.find((r: Body) => r.id === id);
+      expect(staff).toMatchObject({ reporter_id: reporter, confirms: 2, denials: 1, active: true });
+      const removed = await expectCall(200, 'delete', `/flood-reports/${id}`, adminId, { reason: 'E2E: dry road' });
+      expect(removed.data).toMatchObject({ active: false, removed_by: adminId, removal_reason: 'E2E: dry road' });
+      await expectCall(409, 'delete', `/flood-reports/${id}`, adminId, { reason: 'E2E: dry road' });
+      expect((await expectCall(200, 'get', nearbyUrl, b)).data.some((r: Body) => r.id === id)).toBe(false);
     });
   });
 });

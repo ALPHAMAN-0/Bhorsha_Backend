@@ -109,6 +109,7 @@ const CONSTRAINT_MESSAGES: Record<
   uq_driver_documents_one_approved: {
     message: 'This document was approved by someone else at the same time',
   },
+  uq_flood_votes_one_per_user: { message: 'You have already voted on this flood report' },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */
