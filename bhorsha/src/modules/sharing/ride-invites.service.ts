@@ -148,6 +148,7 @@ export class RideInvitesService {
         userId,
       );
       assertRiderFits(ride, rider);
+      await this.supersedeMatcherRequest(manager, rideId, dto.waitingRideId, rider.riderId);
       await this.assertNoOpenRequest(manager, rideId, rider.riderId);
       // The same shared fare a rider gets when they ask to join (doc/databaseSQL.md, fare_rules).
       const fare = await this.pricingService.priceTrip(
@@ -234,6 +235,25 @@ export class RideInvitesService {
       throw new ConflictException('This rider is no longer waiting');
     }
     return rows[0];
+  }
+
+  /**
+   * R10: the driver's own invite replaces a request the matcher made for this rider to this ride.
+   * The waiting booking is locked first (after the shared ride, the order the seat step uses), so
+   * the matcher, which skips locked bookings, cannot add one meanwhile.
+   */
+  private async supersedeMatcherRequest(
+    manager: EntityManager,
+    rideId: number,
+    waitingRideId: number,
+    riderId: number,
+  ): Promise<void> {
+    await manager.query('SELECT id FROM rides WHERE id = $1 FOR NO KEY UPDATE', [waitingRideId]);
+    await manager.query(
+      `UPDATE join_requests SET status = 'EXPIRED'
+        WHERE ride_id = $1 AND rider_id = $2 AND status = 'PENDING' AND booking_ride_id IS NOT NULL`,
+      [rideId, riderId],
+    );
   }
 
   private async assertNoOpenRequest(

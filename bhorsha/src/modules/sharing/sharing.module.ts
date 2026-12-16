@@ -13,11 +13,13 @@ import { RouteOffersController } from './route-offers.controller.js';
 import { RouteOffersService } from './route-offers.service.js';
 import { SharePromptsController } from './share-prompts.controller.js';
 import { SharePromptsService } from './share-prompts.service.js';
+import { SharedMatchingService } from './shared-matching.service.js';
 
 /**
  * Owns route_offers, join_requests and share_prompts: the driver's "going this way" offers and
  * invites, the rider's join requests, the seat transaction that turns an accepted request into a
- * seat, and the driver's question to a solo rider to open the ride for sharing (R9).
+ * seat, the driver's question to a solo rider to open the ride for sharing (R9), and the matcher
+ * that offers a waiting Share booking to a ride already under way (R10).
  */
 @Module({
   imports: [
@@ -28,6 +30,6 @@ import { SharePromptsService } from './share-prompts.service.js';
     TripsModule, // the seat transaction writes rides and ride_passengers through RidesService
   ],
   controllers: [RouteOffersController, RideInvitesController, JoinRequestsController, SharePromptsController],
-  providers: [RouteOffersService, RideInvitesService, JoinRequestsService, SharePromptsService],
+  providers: [RouteOffersService, RideInvitesService, JoinRequestsService, SharePromptsService, SharedMatchingService],
 })
 export class SharingModule {}

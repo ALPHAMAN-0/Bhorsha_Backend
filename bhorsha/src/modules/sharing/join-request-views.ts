@@ -1,5 +1,6 @@
 import { paisaToTk } from '../../common/money.js';
 import { type Point, point } from '../trips/trip-views.js';
+import type { MatchInfo } from './matching.js';
 
 /**
  * A join_requests row as raw SQL returns it (numeric stops come back as
@@ -27,6 +28,18 @@ export interface JoinRequestRow {
   expires_at: Date;
   decided_at: Date | null;
   created_at: Date;
+  /** Set when the matcher made the request (R10). */
+  booking_ride_id?: number | null;
+  match_info?: MatchInfo | null;
+}
+
+/** What both sides see of a match (README §12 "Consent"): minutes, rounded up. */
+export interface MatchView {
+  added_minutes: number;
+  pickup_eta_minutes: number;
+  arrival_eta_minutes: number;
+  co_riders: number;
+  extra_stops: number;
 }
 
 export interface JoinRequestView {
@@ -46,7 +59,12 @@ export interface JoinRequestView {
   expires_at: Date;
   decided_at: Date | null;
   created_at: Date;
+  /** Only on a request the matcher made: the booking it came from and what the match costs. */
+  booking_ride_id?: number;
+  match?: MatchView;
 }
+
+const minutes = (seconds: number) => Math.ceil(seconds / 60);
 
 /** A PENDING request past its expires_at is shown as EXPIRED (expiry is computed on read). */
 export function toJoinRequestView(row: JoinRequestRow, now: Date = new Date()): JoinRequestView {
@@ -68,5 +86,17 @@ export function toJoinRequestView(row: JoinRequestRow, now: Date = new Date()): 
     expires_at: row.expires_at,
     decided_at: row.decided_at,
     created_at: row.created_at,
+    ...(row.match_info && row.booking_ride_id
+      ? {
+          booking_ride_id: row.booking_ride_id,
+          match: {
+            added_minutes: minutes(row.match_info.addedSeconds),
+            pickup_eta_minutes: minutes(row.match_info.pickupEtaSeconds),
+            arrival_eta_minutes: minutes(row.match_info.arrivalEtaSeconds),
+            co_riders: row.match_info.coRiders,
+            extra_stops: 2,
+          },
+        }
+      : {}),
   };
 }

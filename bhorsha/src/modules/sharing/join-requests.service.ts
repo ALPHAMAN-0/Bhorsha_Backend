@@ -170,6 +170,12 @@ export class JoinRequestsService {
     if (liveSeat && !(liveSeat.rideStatus === 'REQUESTED' && liveSeat.joinRequestId === null)) {
       throw new ConflictException(`You already have an active ride (ride ${liveSeat.rideId})`);
     }
+    // R10: what the rider asks for themselves replaces what the matcher asked on their behalf.
+    await this.dataSource.query(
+      `UPDATE join_requests SET status = 'EXPIRED'
+        WHERE rider_id = $1 AND status = 'PENDING' AND booking_ride_id IS NOT NULL`,
+      [user.id],
+    );
     const [open] = await this.dataSource.query(
       `SELECT id FROM join_requests
         WHERE rider_id = $1 AND status = 'PENDING' AND expires_at > now()
@@ -278,6 +284,11 @@ export class JoinRequestsService {
       const waiting = liveSeat?.rideStatus === 'REQUESTED' && liveSeat.joinRequestId === null;
       if (liveSeat && !waiting) {
         throw new ConflictException('This rider already has an active ride');
+      }
+      // R10: a matcher's request moves the rider off the booking it was made for, and only that one:
+      // a rider who cancelled it, or was found a driver meanwhile, is not seated.
+      if (request.booking_ride_id && (!waiting || liveSeat.rideId !== request.booking_ride_id)) {
+        throw new ConflictException("The rider's booking is no longer waiting: seat no longer available");
       }
       const lockIds = waiting ? [targetRideId, liveSeat.rideId] : [targetRideId];
       const locked = await this.ridesService.lockRides(tx, lockIds);

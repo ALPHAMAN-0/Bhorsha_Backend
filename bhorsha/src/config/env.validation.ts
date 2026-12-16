@@ -279,6 +279,10 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('DISPATCH_ENABLED must be true or false (false: drivers pick up open rides themselves)');
   }
   wholeIn('DISPATCH_OFFER_SECONDS', 3, 120, 'a whole number of seconds');
+  // --- Shared matching (R10, README §12): a Share booking first tries a ride already under way ---
+  if (set('SHARED_MATCHING_ENABLED') && config.SHARED_MATCHING_ENABLED !== 'true' && config.SHARED_MATCHING_ENABLED !== 'false') {
+    errors.push('SHARED_MATCHING_ENABLED must be true or false (false: a Share booking only goes to dispatch)');
+  }
   wholeIn('DISPATCH_SEQUENTIAL_OFFERS', 1, 10, 'a whole number');
   wholeIn('DISPATCH_WAVE_SIZE', 1, 10, 'a whole number');
   wholeIn('DISPATCH_RADIUS_KM', 1, 30, 'a whole number of kilometres');

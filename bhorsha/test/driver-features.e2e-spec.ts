@@ -9,11 +9,13 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { DispatchService } from '../src/modules/dispatch/dispatch.service.js';
 import { LocationService } from '../src/modules/realtime/location.service.js';
+import { SharedMatchingService } from '../src/modules/sharing/shared-matching.service.js';
 
 /**
- * Roshni's driver features against the real database: documents (R6, FR-DR-1) and heading home
- * (R8, FR-DR-4). Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts.
- * Every place sits in a random spot of Dhaka so earlier runs' drivers and rides are not "nearby".
+ * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
+ * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4) and automatic matching (R10, FR-SH-2).
+ * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
+ * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
 vi.hoisted(() => {
   process.env.ALLOW_X_USER_ID = 'true';
@@ -34,8 +36,11 @@ describe('Driver features (e2e)', () => {
   let db: DataSource;
   let dispatch: DispatchService;
   let locations: LocationService;
+  let matcher: SharedMatchingService;
   let adminId: number;
-  const spot = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
+  // North of the box the other suites use (lat 23.74-23.82): more than the 5 km dispatch radius
+  // away, so the drivers left online here are never offered another suite's rides, nor theirs ours.
+  const spot = { lat: 23.875 + Math.random() * 0.02, lng: 90.38 + Math.random() * 0.03 };
   const online: number[] = [];
 
   const one = async <T>(sql: string, params: unknown[] = []): Promise<T> => (await db.query(sql, params))[0] as T;
@@ -98,6 +103,7 @@ describe('Driver features (e2e)', () => {
     db = moduleFixture.get(DataSource);
     dispatch = moduleFixture.get(DispatchService);
     locations = moduleFixture.get(LocationService);
+    matcher = moduleFixture.get(SharedMatchingService);
     adminId = await user('ADMIN', 'E2E Roshni Admin');
   }, 60_000);
 
@@ -290,6 +296,86 @@ describe('Driver features (e2e)', () => {
       expect((await expectCall(200, 'get', `/rides/${rideId}/share-prompt`, driverId)).data.status).toBe('EXPIRED');
       const ride = await one<{ is_shared: boolean }>(`SELECT is_shared FROM rides WHERE id = $1`, [rideId]);
       expect(ride.is_shared).toBe(false);
+    });
+  });
+
+  describe('automatic matching (R10)', () => {
+    const shareTrip = (fromNorth: number, toNorth: number) => ({
+      origin_lat: spot.lat + fromNorth / 111_000,
+      origin_lng: spot.lng,
+      dest_lat: spot.lat + toNorth / 111_000,
+      dest_lng: spot.lng,
+      vehicle_type: 'CAR',
+      is_shared: true,
+      origin: 'E2E',
+      destination: 'E2E',
+    });
+
+    /** A running shared ride: rider A booked Share 0 m -> 5 km north and the driver accepted it. */
+    async function runningSharedRide(name: string) {
+      const riderA = await user('RIDER', `${name} A`);
+      const d = await driver(`${name} Driver`, { metresNorth: 100, live: true });
+      const booked = await expectCall(201, 'post', '/rides', riderA, shareTrip(0, 5_000));
+      await expectCall(200, 'post', `/rides/${booked.data.id}/accept`, d.id);
+      return { driverId: d.id, rideId: booked.data.id as number };
+    }
+
+    /** The matcher's request for a booking (made by the job or by this call, whichever came first). */
+    async function matchedRequest(bookingId: number) {
+      await matcher.matchBooking(bookingId);
+      return one<{ id: number; ride_id: number; driver_id: number; match_info: Body; expires_at: Date }>(
+        `SELECT id, ride_id, driver_id, match_info, expires_at FROM join_requests WHERE booking_ride_id = $1`,
+        [bookingId],
+      );
+    }
+
+    it('a Share booking going the same way is offered to the running ride; the driver accepts and the rider moves', async () => {
+      const { driverId, rideId } = await runningSharedRide('E2E Match Yes');
+      const riderB = await user('RIDER', 'E2E Match Yes B');
+      const bookingB = (await expectCall(201, 'post', '/rides', riderB, shareTrip(300, 4_000))).data.id as number;
+
+      const request = await matchedRequest(bookingB);
+      expect(request).toMatchObject({ ride_id: rideId, driver_id: driverId });
+      expect(request.match_info).toMatchObject({ kind: 'RIDE', coRiders: 1 });
+      const seen = (await expectCall(200, 'get', '/join-requests/my', driverId)).data.find((r: Body) => r.id === request.id);
+      expect(seen).toMatchObject({ booking_ride_id: bookingB, match: { co_riders: 1, extra_stops: 2 } });
+
+      await expectCall(201, 'post', `/join-requests/${request.id}/accept`, driverId);
+      const seatB = await one<{ ride_id: number; status: string }>(
+        `SELECT ride_id, status FROM ride_passengers WHERE rider_id = $1 AND status = 'CONFIRMED'`,
+        [riderB],
+      );
+      expect(seatB.ride_id).toBe(rideId);
+      const old = await one<{ status: string; cancel_reason: string }>(`SELECT status, cancel_reason FROM rides WHERE id = $1`, [bookingB]);
+      expect(old).toMatchObject({ status: 'CANCELLED', cancel_reason: 'JOINED_ANOTHER_RIDE' });
+    });
+
+    it("the driver's own invite replaces the matcher's request for the same rider", async () => {
+      const { driverId, rideId } = await runningSharedRide('E2E Match Invite');
+      const riderE = await user('RIDER', 'E2E Match Invite E');
+      const bookingE = (await expectCall(201, 'post', '/rides', riderE, shareTrip(300, 4_000))).data.id as number;
+      const matched = await matchedRequest(bookingE);
+
+      const invite = await expectCall(201, 'post', `/rides/${rideId}/invites`, driverId, { waitingRideId: bookingE });
+      expect(invite.data).toMatchObject({ initiatedBy: 'DRIVER', riderId: riderE, status: 'PENDING' });
+      const old = await one<{ status: string }>(`SELECT status FROM join_requests WHERE id = $1`, [matched.id]);
+      expect(old.status).toBe('EXPIRED');
+      expect(await matcher.matchBooking(bookingE)).toBeNull(); // the rider has a pending invite now
+    });
+
+    it('a booking going the other way is left to dispatch, and a cancelled booking is never seated', async () => {
+      const { driverId } = await runningSharedRide('E2E Match No');
+      const riderC = await user('RIDER', 'E2E Match No C');
+      const southbound = (await expectCall(201, 'post', '/rides', riderC, shareTrip(200, -4_000))).data.id as number;
+      expect(await matcher.matchBooking(southbound)).toBeNull();
+      expect(await one(`SELECT id FROM join_requests WHERE booking_ride_id = $1`, [southbound])).toBeUndefined();
+      await expectCall(201, 'post', `/rides/${southbound}/cancel`, riderC);
+
+      const riderD = await user('RIDER', 'E2E Match No D');
+      const bookingD = (await expectCall(201, 'post', '/rides', riderD, shareTrip(300, 4_000))).data.id as number;
+      const request = await matchedRequest(bookingD);
+      await expectCall(201, 'post', `/rides/${bookingD}/cancel`, riderD);
+      await expectCall(409, 'post', `/join-requests/${request.id}/accept`, driverId);
     });
   });
 });
