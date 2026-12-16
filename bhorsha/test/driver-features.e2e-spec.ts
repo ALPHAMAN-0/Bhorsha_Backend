@@ -339,9 +339,18 @@ describe('Driver features (e2e)', () => {
     /** The matcher's request for a booking (made by the job or by this call, whichever came first). */
     async function matchedRequest(bookingId: number) {
       await matcher.matchBooking(bookingId);
-      return one<{ id: number; ride_id: number; driver_id: number; match_info: Body; expires_at: Date }>(
-        `SELECT id, ride_id, driver_id, match_info, expires_at FROM join_requests WHERE booking_ride_id = $1`,
-        [bookingId],
+      // The 2 s job may hold the booking at this moment (SKIP LOCKED makes this call step aside):
+      // then its request appears once the job commits.
+      return vi.waitFor(
+        async () => {
+          const row = await one<{ id: number; ride_id: number; driver_id: number; match_info: Body; expires_at: Date }>(
+            `SELECT id, ride_id, driver_id, match_info, expires_at FROM join_requests WHERE booking_ride_id = $1`,
+            [bookingId],
+          );
+          if (!row) throw new Error(`No join request for booking ${bookingId} yet`);
+          return row;
+        },
+        { timeout: 5_000, interval: 100 },
       );
     }
 
