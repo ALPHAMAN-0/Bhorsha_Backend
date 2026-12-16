@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DataSource,
@@ -18,6 +19,8 @@ import { DispatchService, type Withdrawn } from '../dispatch/dispatch.service.js
 import type { OfferView } from '../dispatch/offer-view.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
+import { headsHome } from '../fleet/heading-home.js';
+import { HeadingHomeService } from '../fleet/heading-home.service.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
 import { TransferKind } from '../ledger/accounts.js';
 import { LedgerService } from '../ledger/ledger.service.js';
@@ -54,7 +57,8 @@ SELECT r.id AS "rideId",
        r.is_shared AS "isShared",
        r.seats_free AS "seatsFree",
        p.locked_fare_paisa AS "farePaisa",
-       round(d.km::numeric, 2) AS "distanceKm"
+       round(d.km::numeric, 2) AS "distanceKm",
+       p.pickup_lat AS "pickupLat", p.pickup_lng AS "pickupLng", p.drop_lat AS "dropLat", p.drop_lng AS "dropLng"
   FROM rides r
   JOIN ride_passengers p
     ON p.ride_id = r.id AND p.status = 'CONFIRMED' AND p.join_request_id IS NULL
@@ -212,6 +216,10 @@ interface OpenRideRow {
   seatsFree: number;
   farePaisa: string;
   distanceKm: string;
+  pickupLat: string;
+  pickupLng: string;
+  dropLat: string;
+  dropLng: string;
 }
 
 export interface OpenRide {
@@ -366,6 +374,7 @@ export class DriverRidesService {
     private readonly cancellationPolicy: CancellationPolicy,
     private readonly realtime: RealtimeService,
     private readonly dispatch: DispatchService,
+    @Optional() private readonly headingHome?: HeadingHomeService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -398,7 +407,19 @@ export class DriverRidesService {
       MAX_RESULTS,
     ]);
 
-    return rows.map(({ farePaisa, ...row }) => ({
+    // R8: with "heading home" on, only the requests that take the driver towards home.
+    const home = (await this.headingHome?.destinationOf(userId)) ?? null;
+    const fitting = home
+      ? rows.filter((r) =>
+          headsHome(
+            { lat: Number(r.pickupLat), lng: Number(r.pickupLng) },
+            { lat: Number(r.dropLat), lng: Number(r.dropLng) },
+            home,
+          ),
+        )
+      : rows;
+
+    return fitting.map(({ farePaisa, pickupLat: _pl, pickupLng: _pg, dropLat: _dl, dropLng: _dg, ...row }) => ({
       ...row,
       fareTk: paisaToTk(farePaisa),
       distanceKm: Number(row.distanceKm),

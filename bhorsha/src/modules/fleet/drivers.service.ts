@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, UnprocessableEntityException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Optional, UnprocessableEntityException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { paisaToTk } from '../../common/money.js';
 import { assertNotSuspended } from '../../common/suspension.js';
@@ -13,6 +13,8 @@ import {
   DriverProfile,
   DriverVerification,
 } from './entities/driver-profile.entity.js';
+import { HeadingHomeEnd } from './heading-home.js';
+import { HeadingHomeService } from './heading-home.service.js';
 
 @Injectable()
 export class DriversService {
@@ -21,6 +23,7 @@ export class DriversService {
     private readonly drivers: Repository<DriverProfile>,
     private readonly ledger: LedgerService,
     private readonly locations: LocationService,
+    @Optional() private readonly headingHome?: HeadingHomeService,
   ) {}
 
   async findMe(userId: number): Promise<DriverProfile> {
@@ -57,6 +60,7 @@ export class DriversService {
     await this.drivers.update({ userId }, { status: dto.status });
     if (!goingOnline) {
       void this.locations.driverOffline(userId); // out of the live GEO sets at once
+      await this.headingHome?.end(userId, HeadingHomeEnd.WENT_OFFLINE); // R8: a use ends with the shift
     }
     return { ...profile, status: dto.status };
   }
