@@ -81,6 +81,8 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /rides/:id/chat': 'Wrote in the ride chat',
   'GET /rides/:id/chat': 'Read the ride chat',
   'GET /track/:token': 'Opened an SOS live-tracking link',
+  'GET /users/me/gender': 'Looked at their gender for women-only sharing',
+  'PUT /users/me/gender': 'Set their gender for women-only sharing',
 
   // sharing
   'GET /route-offers/nearby': 'Looked for shared rides nearby',

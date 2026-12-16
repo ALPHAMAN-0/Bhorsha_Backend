@@ -39,10 +39,11 @@ import {
   toRideView,
   tripMeters,
 } from './trip-views.js';
+import { WomenOnlyService } from './women-only.service.js';
 
 const INSERT_RIDE_SQL = `
-INSERT INTO rides (vehicle_type, is_shared, seats_total, seats_free)
-VALUES ($1, $2, $3, $4)
+INSERT INTO rides (vehicle_type, is_shared, seats_total, seats_free, women_only)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *`;
 
 const INSERT_PASSENGER_SQL = `
@@ -167,6 +168,7 @@ export class RidesService {
     private readonly realtime: RealtimeService,
     private readonly floodCheck: FloodRouteCheck,
     private readonly dispatch: DispatchService,
+    private readonly womenOnly: WomenOnlyService,
   ) {}
 
   private readonly logger = new Logger(RidesService.name);
@@ -204,6 +206,7 @@ export class RidesService {
     assertNotSuspended(user);
     const vehicleType = dto.vehicle_type ?? VehicleType.CAR;
     const isShared = dto.is_shared ?? false;
+    const womenOnly = dto.women_only ?? false;
     const pickup = { lat: dto.origin_lat, lng: dto.origin_lng };
     const drop = { lat: dto.dest_lat, lng: dto.dest_lng };
     const distanceM = tripMeters(dto.distance_km, pickup, drop);
@@ -223,12 +226,16 @@ export class RidesService {
     };
 
     const view = await inTransaction(this.dataSource, async (tx) => {
+      if (womenOnly) {
+        await this.womenOnly.assertCanBook(tx, user.id, isShared); // R16: 400 when off or solo, 403 unless a woman
+      }
       await this.releaseWaitingBooking(tx, user.id, 'NO_DRIVER_FOUND', true);
       const ride = (await tx.one<RideRow>(INSERT_RIDE_SQL, [
         vehicleType,
         isShared,
         seatsTotal,
         seatsFree,
+        womenOnly,
       ]))!;
       await this.insertSeat(tx, {
         rideId: ride.id,

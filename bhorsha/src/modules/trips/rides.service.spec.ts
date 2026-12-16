@@ -70,6 +70,7 @@ function setup(rideStatus: string, seats: Seat[]) {
     { rideChanged } as unknown as RealtimeService,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
+    { enabled: false } as never, // women-only sharing (R16): off
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
   return { service, ran, refundSoon, rideChanged };

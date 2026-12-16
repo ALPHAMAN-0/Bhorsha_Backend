@@ -45,6 +45,7 @@ function setup(rideStatus: string | null) {
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     { assertOffered: vi.fn() } as never,
     { rideChanged: vi.fn() } as never,
+    { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
   );
   return { service, findLiveSeat };
 }

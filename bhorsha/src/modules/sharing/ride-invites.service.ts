@@ -18,7 +18,7 @@ const INVITE_RADIUS_KM = 3;
 const RUNNING_STATUSES = ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'];
 const LOCK_RIDE_SQL = `
 SELECT id, driver_id AS "driverId", status, vehicle_type AS "vehicleType",
-       is_shared AS "isShared", seats_free AS "seatsFree"
+       is_shared AS "isShared", seats_free AS "seatsFree", women_only AS "womenOnly"
   FROM rides
  WHERE id = $1
    FOR NO KEY UPDATE`;
@@ -75,6 +75,8 @@ interface LockedRide {
   vehicleType: string;
   isShared: boolean;
   seatsFree: number;
+  /** R16: only women may join. */
+  womenOnly?: boolean;
 }
 interface WaitingRider {
   status: string;
@@ -148,6 +150,9 @@ export class RideInvitesService {
         userId,
       );
       assertRiderFits(ride, rider);
+      if (ride.womenOnly) {
+        await assertWoman(manager, rider.riderId); // R16: trg_ride_passengers_women_only backs it at the seat
+      }
       await this.supersedeMatcherRequest(manager, rideId, dto.waitingRideId, rider.riderId);
       await this.assertNoOpenRequest(manager, rideId, rider.riderId);
       // The same shared fare a rider gets when they ask to join (doc/databaseSQL.md, fare_rules).
@@ -313,5 +318,13 @@ function assertRiderFits(ride: LockedRide, rider: WaitingRider): void {
     throw new ConflictException(
       `This rider is ${pickupKm} km away (limit ${INVITE_RADIUS_KM} km)`,
     );
+  }
+}
+
+/** R16: a women-only ride invites women only. */
+async function assertWoman(manager: EntityManager, riderId: number): Promise<void> {
+  const [row]: Array<{ gender: string | null }> = await manager.query('SELECT gender FROM users WHERE id = $1', [riderId]);
+  if (row?.gender !== 'FEMALE') {
+    throw new ForbiddenException('This ride is for women only');
   }
 }

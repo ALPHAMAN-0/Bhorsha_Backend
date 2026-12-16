@@ -63,6 +63,17 @@ export class CreateRideDto {
   @IsBoolean()
   is_shared?: boolean = false;
 
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Women-only sharing (R16): with is_shared, only women may join this ride. For riders who said they are ' +
+      'women (PUT /users/me/gender); 400 while the feature is switched off',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  women_only?: boolean = false;
+
   @ApiProperty({ example: 23.7465, description: 'Pickup latitude' })
   @IsLatitude()
   origin_lat: number;

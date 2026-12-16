@@ -150,6 +150,7 @@ describe('JoinRequestsService with matched requests (R10)', () => {
       { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
       { assertOffered: vi.fn() } as never,
       { rideChanged: vi.fn() } as never,
+      { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
     );
     await service
       .createJoinRequest(rider, { route_offer_id: 2, pickup_lat: 23.78, pickup_lng: 90.4, dropoff_lat: 23.79, dropoff_lng: 90.41 })
@@ -178,6 +179,7 @@ describe('JoinRequestsService with matched requests (R10)', () => {
       { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
       { assertOffered: vi.fn() } as never,
       { rideChanged: vi.fn() } as never,
+      { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
     );
     const driver: AuthUser = { id: 20, role: Role.DRIVER, suspendedUntil: null };
     await expect(service.respondJoinRequest(1, driver, true)).rejects.toThrow('no longer waiting');

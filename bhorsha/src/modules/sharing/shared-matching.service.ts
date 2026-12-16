@@ -44,6 +44,9 @@ interface Booking {
   locked_fare_paisa: string;
   ceiling_paisa: string;
   pricing_snapshot: Record<string, unknown>;
+  /** R16: the booking is for women only. */
+  women_only: boolean;
+  rider_gender: string | null;
 }
 
 interface RideCandidateRow {
@@ -90,9 +93,10 @@ SELECT r.id AS ride_id
 const LOCK_BOOKING_SQL = `
 SELECT r.id AS ride_id, r.vehicle_type, p.id AS passenger_id, p.rider_id, p.seats,
        p.pickup_lat, p.pickup_lng, p.drop_lat, p.drop_lng, p.distance_m,
-       p.locked_fare_paisa, p.ceiling_paisa, p.pricing_snapshot
+       p.locked_fare_paisa, p.ceiling_paisa, p.pricing_snapshot, r.women_only, u.gender AS rider_gender
   FROM rides r
   JOIN ride_passengers p ON p.ride_id = r.id AND p.join_request_id IS NULL AND p.status = 'CONFIRMED'
+  JOIN users u ON u.id = p.rider_id
  WHERE r.id = $1 AND r.is_shared AND r.status = 'REQUESTED'
    FOR UPDATE OF r SKIP LOCKED`;
 
@@ -110,6 +114,11 @@ SELECT r.id, r.driver_id, dp.last_lat, dp.last_lng, ${RATING_SQL} AS rating
    AND dp.last_lat BETWEEN $4::numeric - $6 AND $4::numeric + $6
    AND dp.last_lng BETWEEN $5::numeric - $6 AND $5::numeric + $6
    AND NOT EXISTS (SELECT 1 FROM join_requests jr WHERE jr.booking_ride_id = $7 AND jr.ride_id = r.id)
+   -- R16: a women-only ride takes women only; a women-only booking joins a ride of women only.
+   AND (NOT r.women_only OR $8::text = 'FEMALE')
+   AND (NOT $9::boolean OR NOT EXISTS (
+         SELECT 1 FROM ride_passengers lp JOIN users lu ON lu.id = lp.rider_id
+          WHERE lp.ride_id = r.id AND lp.status IN ('CONFIRMED', 'PICKED_UP') AND lu.gender IS DISTINCT FROM 'FEMALE'))
  LIMIT 20`;
 
 const LIVE_SEATS_SQL = `
@@ -256,6 +265,8 @@ export class SharedMatchingService implements OnModuleInit, OnModuleDestroy {
         pickup.lng,
         BOX_DEG,
         booking.ride_id,
+        booking.rider_gender,
+        booking.women_only ?? false,
       ])
     ).filter((r) => straightLineMeters(point(r.last_lat, r.last_lng), pickup) <= MATCH_RADIUS_M);
     if (rides.length === 0) {

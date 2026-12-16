@@ -12,6 +12,8 @@ export interface RideRow {
   id: number;
   vehicle_type: string;
   is_shared: boolean;
+  /** R16: only women may hold a seat. */
+  women_only?: boolean;
   seats_total: number;
   seats_free: number;
   status: string;
@@ -94,6 +96,8 @@ export interface RideView {
   status: string;
   vehicle_type: string;
   is_shared: boolean;
+  /** R16: only women may join. */
+  women_only: boolean;
   seats_total: number;
   seats_free: number;
   driver_id: number | null;
@@ -199,6 +203,7 @@ export function toRideView(
     status: ride.status,
     vehicle_type: ride.vehicle_type,
     is_shared: ride.is_shared,
+    women_only: ride.women_only ?? false,
     seats_total: ride.seats_total,
     seats_free: ride.seats_free,
     driver_id: ride.driver_id,

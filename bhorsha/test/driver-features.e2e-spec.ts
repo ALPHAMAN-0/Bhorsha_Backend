@@ -16,7 +16,8 @@ import { HandoverService } from '../src/modules/trips/handover.service.js';
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
  * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2), flood
  * reports (R11, FR-FL-1/3), complaint evidence (R12, FR-TS-1/2), breakdown handover (R13, FR-HO-1..5)
- * the ride chat with masked contact (R14, FR-TR-4) and SOS by SMS with a live-tracking link (R15, FR-TR-5).
+ * the ride chat with masked contact (R14, FR-TR-4), SOS by SMS with a live-tracking link (R15, FR-TR-5)
+ * and women-only sharing (R16, FR-SH-9, switched on for this file only).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -112,6 +113,7 @@ describe('Driver features (e2e)', () => {
   }
 
   beforeAll(async () => {
+    process.env.WOMEN_ONLY_SHARING_ENABLED = 'true'; // R16 is off by default; this file's process only
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: ['error'] });
     configureApp(app);
@@ -273,6 +275,24 @@ describe('Driver features (e2e)', () => {
     return { riderId, driverId: d.id, rideId };
   }
 
+  /** The matcher's request for a booking (made by the job or by this call, whichever came first). */
+  async function matchedRequest(bookingId: number) {
+    await matcher.matchBooking(bookingId);
+    // The 2 s job may hold the booking at this moment (SKIP LOCKED makes this call step aside):
+    // then its request appears once the job commits.
+    return vi.waitFor(
+      async () => {
+        const row = await one<{ id: number; ride_id: number; driver_id: number; match_info: Body; expires_at: Date }>(
+          `SELECT id, ride_id, driver_id, match_info, expires_at FROM join_requests WHERE booking_ride_id = $1`,
+          [bookingId],
+        );
+        if (!row) throw new Error(`No join request for booking ${bookingId} yet`);
+        return row;
+      },
+      { timeout: 5_000, interval: 100 },
+    );
+  }
+
   describe('share a solo ride (R9)', () => {
     it('the rider says yes: the ride opens for sharing and the fare drops at once', async () => {
       const { riderId, driverId, rideId } = await soloRide('E2E Share Yes');
@@ -335,24 +355,6 @@ describe('Driver features (e2e)', () => {
       const booked = await expectCall(201, 'post', '/rides', riderA, shareTrip(0, 5_000));
       await expectCall(200, 'post', `/rides/${booked.data.id}/accept`, d.id);
       return { driverId: d.id, rideId: booked.data.id as number };
-    }
-
-    /** The matcher's request for a booking (made by the job or by this call, whichever came first). */
-    async function matchedRequest(bookingId: number) {
-      await matcher.matchBooking(bookingId);
-      // The 2 s job may hold the booking at this moment (SKIP LOCKED makes this call step aside):
-      // then its request appears once the job commits.
-      return vi.waitFor(
-        async () => {
-          const row = await one<{ id: number; ride_id: number; driver_id: number; match_info: Body; expires_at: Date }>(
-            `SELECT id, ride_id, driver_id, match_info, expires_at FROM join_requests WHERE booking_ride_id = $1`,
-            [bookingId],
-          );
-          if (!row) throw new Error(`No join request for booking ${bookingId} yet`);
-          return row;
-        },
-        { timeout: 5_000, interval: 100 },
-      );
     }
 
     it('a Share booking going the same way is offered to the running ride; the driver accepts and the rider moves', async () => {
@@ -694,6 +696,106 @@ describe('Driver features (e2e)', () => {
         [alert.id],
       );
       expect((await track(token)).status).toBe(410);
+    });
+  });
+
+  describe('women-only sharing (R16)', () => {
+    /** A Share trip `fromKm` -> `toKm` north of a point `baseKm` north of the spot: each test has its own area. */
+    const trip = (baseKm: number, fromKm: number, toKm: number, womenOnly = false) => ({
+      origin_lat: spot.lat + (baseKm + fromKm) / 111,
+      origin_lng: spot.lng,
+      dest_lat: spot.lat + (baseKm + toKm) / 111,
+      dest_lng: spot.lng,
+      vehicle_type: 'CAR',
+      is_shared: true,
+      women_only: womenOnly,
+      origin: 'E2E',
+      destination: 'E2E',
+    });
+    async function rider(name: string, gender: 'FEMALE' | 'MALE' | null) {
+      const id = await user('RIDER', name);
+      if (gender) await expectCall(200, 'put', '/users/me/gender', id, { gender });
+      return id;
+    }
+    /** riderId books `body` and a live driver at the pickup accepts it. */
+    async function running(name: string, riderId: number, baseKm: number, womenOnly: boolean) {
+      const d = await driver(`${name} Driver`, { metresNorth: baseKm * 1000 + 100, live: true });
+      const booked = (await expectCall(201, 'post', '/rides', riderId, trip(baseKm, 0, 5, womenOnly))).data;
+      await expectCall(200, 'post', `/rides/${booked.id}/accept`, d.id);
+      return { driverId: d.id, rideId: booked.id as number, booked };
+    }
+    const womenOnlyOf = async (rideId: number) =>
+      (await one<{ women_only: boolean }>(`SELECT women_only FROM rides WHERE id = $1`, [rideId])).women_only;
+
+    it('only a woman books one, only women join it, and she keeps her answer while on it', async () => {
+      const base = 20;
+      const w1 = await rider('E2E Women W1', 'FEMALE');
+      const w2 = await rider('E2E Women W2', 'FEMALE');
+      const m = await rider('E2E Women M', 'MALE');
+      const quiet = await rider('E2E Women Quiet', null);
+      expect((await expectCall(200, 'get', '/users/me/gender', w1)).data).toEqual({
+        gender: 'FEMALE', women_only_sharing: { available: true, eligible: true },
+      });
+      expect((await expectCall(200, 'get', '/users/me/gender', quiet)).data.gender).toBeNull();
+      await expectCall(400, 'put', '/users/me/gender', quiet, { gender: 'X' });
+      await expectCall(403, 'put', '/users/me/gender', adminId, { gender: 'FEMALE' });
+
+      await expectCall(403, 'post', '/rides', m, trip(base, 0, 5, true));
+      await expectCall(403, 'post', '/rides', quiet, trip(base, 0, 5, true));
+      await expectCall(400, 'post', '/rides', w1, { ...trip(base, 0, 5, true), is_shared: false });
+      const { driverId, rideId, booked } = await running('E2E Women', w1, base, true);
+      expect(booked.women_only).toBe(true);
+
+      const near = (viewer: number) =>
+        expectCall(200, 'get', `/route-offers/nearby?lat=${spot.lat + base / 111}&lng=${spot.lng}&radius_km=2`, viewer);
+      expect((await near(m)).data.some((o: Body) => o.ride_id === rideId)).toBe(false);
+      expect((await near(w2)).data.find((o: Body) => o.ride_id === rideId)).toMatchObject({ women_only: true });
+
+      const join = { ride_id: rideId, pickup_lat: spot.lat + (base + 0.3) / 111, pickup_lng: spot.lng, dropoff_lat: spot.lat + (base + 4) / 111, dropoff_lng: spot.lng };
+      const refused = await expectCall(403, 'post', '/join-requests', m, join);
+      expect(refused.error.message).toBe('This ride is for women only');
+      const asked = (await expectCall(201, 'post', '/join-requests', w2, join)).data;
+      await expectCall(201, 'post', `/join-requests/${asked.id}/accept`, driverId);
+
+      // A man waiting nearby is not invited; and the database refuses his seat whatever the path.
+      const bookingM = (await expectCall(201, 'post', '/rides', m, trip(base, 0.2, 4))).data.id as number;
+      await expectCall(403, 'post', `/rides/${rideId}/invites`, driverId, { waitingRideId: bookingM });
+      const stranger = await user('RIDER', 'E2E Women Stranger');
+      await expect(
+        db.query(
+          `INSERT INTO ride_passengers (ride_id, rider_id, seats, pickup_lat, pickup_lng, drop_lat, drop_lng, distance_m,
+                                        locked_fare_paisa, ceiling_paisa, pricing_snapshot, pickup_pin)
+           SELECT ride_id, $2, 1, pickup_lat, pickup_lng, drop_lat, drop_lng, distance_m,
+                  locked_fare_paisa, ceiling_paisa, pricing_snapshot, pickup_pin
+             FROM ride_passengers WHERE ride_id = $1 AND rider_id = $3`,
+          [rideId, stranger, w2],
+        ),
+      ).rejects.toThrow('is for women only');
+
+      const kept = await expectCall(409, 'put', '/users/me/gender', w1, { gender: 'MALE' });
+      expect(kept.error.message).toContain('women-only ride');
+      await expectCall(201, 'post', `/rides/${bookingM}/cancel`, m);
+    });
+
+    it('the matcher seats a women-only booking only with women, and nobody else on a women-only ride', async () => {
+      const base = 30;
+      const mixedRider = await rider('E2E Match Mixed M', 'MALE');
+      const mixed = await running('E2E Match Mixed', mixedRider, base, false);
+      const w3 = await rider('E2E Match W3', 'FEMALE');
+      const bookingW3 = (await expectCall(201, 'post', '/rides', w3, trip(base, 0.3, 4, true))).data.id as number;
+      expect(await matcher.matchBooking(bookingW3)).toBeNull(); // the only ride near has a man on it
+      await expect(db.query(`UPDATE rides SET women_only = true WHERE id = $1`, [mixed.rideId])).rejects.toThrow('not a woman');
+
+      const w4 = await rider('E2E Match W4 Host', 'FEMALE');
+      const womenRide = await running('E2E Match Women', w4, base, false); // only women on it so far, not women-only
+      const request = await matchedRequest(bookingW3);
+      expect(request.ride_id).toBe(womenRide.rideId);
+      await expectCall(201, 'post', `/join-requests/${request.id}/accept`, womenRide.driverId);
+      expect(await womenOnlyOf(womenRide.rideId)).toBe(true); // her booking made the ride women-only
+
+      const m5 = await rider('E2E Match M5', 'MALE');
+      const bookingM5 = (await expectCall(201, 'post', '/rides', m5, trip(base, 0.3, 4))).data.id as number;
+      expect((await matchedRequest(bookingM5)).ride_id).toBe(mixed.rideId); // never the women-only one
     });
   });
 });

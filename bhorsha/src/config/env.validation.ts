@@ -287,6 +287,10 @@ export function validateEnv(config: Record<string, unknown>) {
   if (set('HANDOVER_TIMEOUT_ENABLED') && config.HANDOVER_TIMEOUT_ENABLED !== 'true' && config.HANDOVER_TIMEOUT_ENABLED !== 'false') {
     errors.push('HANDOVER_TIMEOUT_ENABLED must be true or false (false: a broken-down ride waits until someone takes it)');
   }
+  // --- Women-only sharing (R16, FR-SH-9): off until the team's policy review ---
+  if (set('WOMEN_ONLY_SHARING_ENABLED') && config.WOMEN_ONLY_SHARING_ENABLED !== 'true' && config.WOMEN_ONLY_SHARING_ENABLED !== 'false') {
+    errors.push('WOMEN_ONLY_SHARING_ENABLED must be true or false');
+  }
   wholeIn('DISPATCH_SEQUENTIAL_OFFERS', 1, 10, 'a whole number');
   wholeIn('DISPATCH_WAVE_SIZE', 1, 10, 'a whole number');
   wholeIn('DISPATCH_RADIUS_KM', 1, 30, 'a whole number of kilometres');

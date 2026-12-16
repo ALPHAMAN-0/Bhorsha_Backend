@@ -66,6 +66,7 @@ function setup(scene: Scene = {}) {
     { rideChanged: vi.fn() } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     dispatch as never,
+    { enabled: false } as never, // women-only sharing (R16): off
   );
   const ran = (part: string) => query.mock.calls.some(([sql]) => sql.includes(part));
   return { service, dispatch, ran, query, runner };
