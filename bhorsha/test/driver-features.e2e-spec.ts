@@ -231,4 +231,65 @@ describe('Driver features (e2e)', () => {
       void dispatch;
     });
   });
+
+  /** A rider books a solo CAR next to the driver, and the driver accepts it. */
+  async function soloRide(name: string) {
+    const riderId = await user('RIDER', `${name} Rider`);
+    const d = await driver(`${name} Driver`, { metresNorth: 100, live: true });
+    const booked = await expectCall(201, 'post', '/rides', riderId, {
+      origin_lat: spot.lat,
+      origin_lng: spot.lng,
+      dest_lat: spot.lat + 0.05,
+      dest_lng: spot.lng,
+      vehicle_type: 'CAR',
+      origin: 'E2E',
+      destination: 'E2E',
+    });
+    const rideId = booked.data.id as number;
+    await expectCall(200, 'post', `/rides/${rideId}/accept`, d.id);
+    return { riderId, driverId: d.id, rideId };
+  }
+
+  describe('share a solo ride (R9)', () => {
+    it('the rider says yes: the ride opens for sharing and the fare drops at once', async () => {
+      const { riderId, driverId, rideId } = await soloRide('E2E Share Yes');
+      const before = await one<{ fare: string }>(`SELECT locked_fare_paisa AS fare FROM ride_passengers WHERE ride_id = $1`, [rideId]);
+
+      await expectCall(403, 'post', `/rides/${rideId}/share-prompt`, riderId);
+      const asked = (await expectCall(201, 'post', `/rides/${rideId}/share-prompt`, driverId)).data;
+      expect(asked).toMatchObject({ status: 'PENDING', solo_fare_tk: Number(before.fare) / 100 });
+      expect(asked.shared_fare_tk).toBeLessThan(asked.solo_fare_tk);
+      await expectCall(409, 'post', `/rides/${rideId}/share-prompt`, driverId); // once per ride
+
+      expect((await expectCall(200, 'get', `/rides/${rideId}/share-prompt`, riderId)).data.seconds_left).toBeGreaterThan(50);
+      const yes = (await expectCall(200, 'post', `/share-prompts/${asked.id}/accept`, riderId)).data;
+      expect(yes.status).toBe('ACCEPTED');
+
+      const ride = await one<{ is_shared: boolean; seats_free: number; seats_total: number }>(
+        `SELECT is_shared, seats_free, seats_total FROM rides WHERE id = $1`,
+        [rideId],
+      );
+      expect(ride).toMatchObject({ is_shared: true, seats_free: ride.seats_total - 1 });
+      const after = await one<{ fare: string; snap: Body }>(
+        `SELECT locked_fare_paisa AS fare, pricing_snapshot AS snap FROM ride_passengers WHERE ride_id = $1`,
+        [rideId],
+      );
+      expect(Number(after.fare)).toBe(Math.round(asked.shared_fare_tk * 100));
+      expect(after.snap).toMatchObject({ sharePromptId: asked.id, soloFarePaisa: Number(before.fare) });
+      await expectCall(409, 'post', `/share-prompts/${asked.id}/accept`, riderId);
+    });
+
+    it('no answer in 60 s is a no: nothing changes', async () => {
+      const { riderId, driverId, rideId } = await soloRide('E2E Share Late');
+      const asked = (await expectCall(201, 'post', `/rides/${rideId}/share-prompt`, driverId)).data;
+      await db.query(
+        `UPDATE share_prompts SET created_at = now() - interval '2 minutes', expires_at = now() - interval '1 second' WHERE id = $1`,
+        [asked.id],
+      );
+      await expectCall(409, 'post', `/share-prompts/${asked.id}/accept`, riderId);
+      expect((await expectCall(200, 'get', `/rides/${rideId}/share-prompt`, driverId)).data.status).toBe('EXPIRED');
+      const ride = await one<{ is_shared: boolean }>(`SELECT is_shared FROM rides WHERE id = $1`, [rideId]);
+      expect(ride.is_shared).toBe(false);
+    });
+  });
 });

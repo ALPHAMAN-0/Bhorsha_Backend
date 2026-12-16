@@ -619,6 +619,35 @@ export class RidesService {
     await tx.rows('UPDATE rides SET seats_free = seats_free - $2 WHERE id = $1', [rideId, seats]);
   }
 
+  /**
+   * R9 (FR-SH-4): the solo rider agreed to share. The ride becomes shared with the rest of the
+   * vehicle's seats free, and the seat's fare drops to the shared fare (never up: LEAST). The caller
+   * holds the ride's lock. A bKash payment above the new fare is refunded at drop-off (OVERPAID).
+   */
+  async openForSharing(
+    tx: Tx,
+    rideId: number,
+    passengerId: number,
+    farePaisa: number,
+    snapshot: Record<string, unknown>,
+  ): Promise<void> {
+    const seat = await tx.one<{ seats: number }>(
+      `UPDATE ride_passengers
+          SET locked_fare_paisa = LEAST(locked_fare_paisa, $3::bigint),
+              pricing_snapshot = pricing_snapshot || $4::jsonb
+        WHERE id = $2 AND ride_id = $1 AND status IN ('CONFIRMED', 'PICKED_UP')
+       RETURNING seats`,
+      [rideId, passengerId, farePaisa, JSON.stringify(snapshot)],
+    );
+    if (!seat) {
+      throw new ConflictException('This seat is no longer on the ride');
+    }
+    await tx.rows(
+      `UPDATE rides SET is_shared = true, seats_free = seats_total - $2 WHERE id = $1 AND NOT is_shared`,
+      [rideId, seat.seats],
+    );
+  }
+
   // ---------------------------------------------------------------- helpers
 
   private async passengersOf(rideIds: number[]): Promise<PassengerRow[]> {
