@@ -15,7 +15,8 @@ import { HandoverService } from '../src/modules/trips/handover.service.js';
 /**
  * Roshni's driver features against the real database: documents (R6, FR-DR-1), heading home
  * (R8, FR-DR-4), sharing a solo ride (R9, FR-SH-4), automatic matching (R10, FR-SH-2), flood
- * reports (R11, FR-FL-1/3), complaint evidence (R12, FR-TS-1/2) and breakdown handover (R13, FR-HO-1..5).
+ * reports (R11, FR-FL-1/3), complaint evidence (R12, FR-TS-1/2), breakdown handover (R13, FR-HO-1..5)
+ * and the ride chat with masked contact (R14, FR-TR-4).
  * Callers are named with the development x-user-id header, like dispatch.e2e-spec.ts. Every place
  * sits in a random spot of north Dhaka so earlier runs' drivers and rides are not "nearby".
  */
@@ -616,6 +617,38 @@ describe('Driver features (e2e)', () => {
       );
       expect(cash.n).toBe(1);
       expect((await expectCall(200, 'get', `/rides/${rideId}/handover`, riderId)).data.handover_status).toBe('FAILED');
+    });
+  });
+
+  describe('ride chat (R14)', () => {
+    it('the rider and the driver talk with phone numbers hidden, and the chat closes with the ride', async () => {
+      const { riderId, driverId, rideId } = await soloRide('E2E Chat');
+      const stranger = await user('RIDER', 'E2E Chat Stranger');
+      const otherDriver = (await driver('E2E Chat Other Driver')).id;
+      const support = await user('ADMIN', 'E2E Chat Admin');
+
+      const asked = (await expectCall(201, 'post', `/rides/${rideId}/chat`, riderId, { text: 'At gate 2, call 01712-345678' })).data;
+      expect(asked).toMatchObject({ from: 'RIDER', rider_id: riderId, text: 'At gate 2, call [number hidden]', masked: true });
+      await expectCall(400, 'post', `/rides/${rideId}/chat`, driverId, { text: 'Coming' }); // which rider?
+      const answered = (await expectCall(201, 'post', `/rides/${rideId}/chat`, driverId, { text: 'Coming in 3 minutes', rider_id: riderId })).data;
+      expect(answered).toMatchObject({ from: 'DRIVER', masked: false });
+
+      await expectCall(404, 'post', `/rides/${rideId}/chat`, stranger, { text: 'hi' });
+      await expectCall(403, 'post', `/rides/${rideId}/chat`, otherDriver, { text: 'hi', rider_id: riderId });
+      await expectCall(403, 'post', `/rides/${rideId}/chat`, support, { text: 'hi', rider_id: riderId });
+      await expectCall(400, 'post', `/rides/${rideId}/chat`, riderId, { text: 'x'.repeat(501) });
+
+      const thread = (await expectCall(200, 'get', `/rides/${rideId}/chat`, riderId)).data;
+      expect(thread.map((m: Body) => m.from)).toEqual(['RIDER', 'DRIVER']);
+      expect((await expectCall(200, 'get', `/rides/${rideId}/chat?after_id=${asked.id}`, riderId)).data).toHaveLength(1);
+      expect((await expectCall(200, 'get', `/rides/${rideId}/chat?rider_id=${riderId}`, support)).data).toHaveLength(2);
+      const raw = await one<{ n: number }>(`SELECT count(*)::int AS n FROM ride_messages WHERE ride_id = $1 AND body LIKE '%345678%'`, [rideId]);
+      expect(raw.n).toBe(0); // the number was never stored
+      await expect(db.query(`UPDATE ride_messages SET body = 'edited' WHERE id = $1`, [asked.id])).rejects.toThrow('append-only');
+
+      await expectCall(201, 'post', `/rides/${rideId}/cancel`, riderId);
+      await expectCall(409, 'post', `/rides/${rideId}/chat`, riderId, { text: 'sorry' });
+      expect((await expectCall(200, 'get', `/rides/${rideId}/chat`, riderId)).data).toHaveLength(2); // still readable
     });
   });
 });

@@ -30,6 +30,8 @@ SELECT r.status, r.driver_id AS "driverId",
 export const DEFAULT_CITY = 'dhaka';
 export const rideRoom = (rideId: number) => `ride:${rideId}`;
 export const driverRoom = (driverId: number) => `driver:${driverId}`;
+/** A rider's own room: what is for them alone, like their chat thread (R14). */
+export const riderRoom = (riderId: number) => `rider:${riderId}`;
 export const opsRoom = (city: string = DEFAULT_CITY) => `ops:${city}`;
 
 export interface RideUpdatedEvent {
@@ -171,6 +173,18 @@ export class RealtimeService {
    */
   handoverToDriver(driverId: number, payload: Record<string, unknown>): void {
     this.emit('driver', driverRoom(driverId), 'ride:handover', payload);
+  }
+
+  /**
+   * `chat:message` to the two people of a chat thread (R14): the rider's own room and the driver's.
+   * Never to the ride's room, so co-riders on a shared ride do not see it. A hint: GET
+   * /rides/:id/chat is the record.
+   */
+  chatMessage(riderId: number, driverId: number | null, payload: Record<string, unknown>): void {
+    this.emit('rider', riderRoom(riderId), 'chat:message', payload);
+    if (driverId !== null) {
+      this.emit('driver', driverRoom(driverId), 'chat:message', payload);
+    }
   }
 
   private emit(kind: SocketKind, room: string, event: string, payload: unknown): void {

@@ -7,7 +7,7 @@ import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
 import { JoinRideDto } from './dto/join-ride.dto.js';
-import { RealtimeService, type SocketKind, driverRoom, opsRoom, rideRoom } from './realtime.service.js';
+import { RealtimeService, type SocketKind, driverRoom, opsRoom, rideRoom, riderRoom } from './realtime.service.js';
 import { RideAccessService } from './ride-access.service.js';
 import { SocketAuthService } from './socket-auth.service.js';
 
@@ -119,6 +119,8 @@ export class SocketHubService implements OnModuleInit, OnModuleDestroy {
     const user = socket.data.user as AuthUser;
     if (kind === 'driver') {
       void socket.join(driverRoom(user.id)); // the offers of S10 arrive here
+    } else if (kind === 'rider') {
+      void socket.join(riderRoom(user.id)); // their chat messages (R14) arrive here
     } else if (kind === 'ops') {
       void socket.join(opsRoom());
       return; // ops sees every ride through ops:{city}; it has no ride rooms to join
