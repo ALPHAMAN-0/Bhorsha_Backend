@@ -5,6 +5,8 @@ import { NotifyModule } from '../notify/notify.module.js';
 import { SupportCase } from './entities/support-case.entity.js';
 import { Strike } from './entities/strike.entity.js';
 import { Appeal } from './entities/appeal.entity.js';
+import { CaseEvidenceController } from './case-evidence.controller.js';
+import { CaseEvidenceService } from './case-evidence.service.js';
 import { CasesController } from './cases.controller.js';
 import { CasesService } from './cases.service.js';
 import { StrikesController } from './strikes.controller.js';
@@ -15,7 +17,7 @@ import { SuspensionsController } from './suspensions.controller.js';
 import { SuspensionsService } from './suspensions.service.js';
 @Module({
  imports: [TypeOrmModule.forFeature([SupportCase, Strike, Appeal]), AuditModule, NotifyModule],
- controllers: [CasesController, StrikesController, AppealsController, SuspensionsController],
- providers: [CasesService, StrikesService, AppealsService, SuspensionsService],
+ controllers: [CasesController, CaseEvidenceController, StrikesController, AppealsController, SuspensionsController],
+ providers: [CasesService, CaseEvidenceService, StrikesService, AppealsService, SuspensionsService],
 })
 export class TrustModule {}

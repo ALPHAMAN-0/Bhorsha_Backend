@@ -16,6 +16,7 @@ import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { PricingService } from '../pricing/pricing.service.js';
 import { RidesService } from '../trips/rides.service.js';
+import { WomenOnlyService } from '../trips/women-only.service.js';
 import {
   type PassengerView,
   type RideRow,
@@ -48,15 +49,16 @@ SELECT COALESCE(r.vehicle_type, o.vehicle_type) AS "vehicleType",
 const NEARBY_SQL = `
 SELECT 'RIDE' AS kind, r.id AS ride_id, NULL::int AS route_offer_id, r.driver_id,
        r.vehicle_type, r.seats_free AS seats_available, r.status::text AS status,
-       dp.last_lat AS lat, dp.last_lng AS lng, NULL::timestamptz AS expires_at
+       dp.last_lat AS lat, dp.last_lng AS lng, NULL::timestamptz AS expires_at, r.women_only
   FROM rides r
   JOIN driver_profiles dp ON dp.user_id = r.driver_id
  WHERE r.is_shared AND r.status IN ('ACCEPTED', 'ARRIVED', 'IN_PROGRESS')
    AND r.seats_free > 0 AND dp.last_lat IS NOT NULL
+   AND (NOT r.women_only OR $1::boolean) -- R16: women-only rides are listed to women only
 UNION ALL
 SELECT 'ROUTE_OFFER', NULL, o.id, o.driver_id,
        o.vehicle_type, o.seats_offered, o.status::text,
-       o.from_lat, o.from_lng, o.expires_at
+       o.from_lat, o.from_lng, o.expires_at, false
   FROM route_offers o
  WHERE o.status = 'OPEN' AND o.expires_at > now() AND o.ride_id IS NULL`;
 
@@ -71,6 +73,7 @@ interface NearbyRow {
   lat: string;
   lng: string;
   expires_at: Date | null;
+  women_only: boolean;
 }
 
 interface RouteOfferRow {
@@ -101,6 +104,7 @@ export class JoinRequestsService {
     config: ConfigService,
     private readonly floodCheck: FloodRouteCheck,
     private readonly realtime: RealtimeService,
+    private readonly womenOnly: WomenOnlyService,
   ) {
     const ttl = Number(config.get('RIDER_REQUEST_TTL_SECONDS', DEFAULT_REQUEST_TTL_SECONDS));
     this.requestTtlSeconds = Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_REQUEST_TTL_SECONDS;
@@ -110,11 +114,12 @@ export class JoinRequestsService {
    * Running shared rides with a free seat (located at their driver) and open
    * "going this way" route offers, nearest first, within radiusKm.
    */
-  async getNearbyOffers(lat = 23.8103, lng = 90.4125, radiusKm = 5.0) {
+  async getNearbyOffers(lat = 23.8103, lng = 90.4125, radiusKm = 5.0, viewerId?: number) {
     if (![lat, lng, radiusKm].every(Number.isFinite) || radiusKm <= 0) {
       throw new BadRequestException('lat, lng and radius_km must be numbers (radius above 0)');
     }
-    const rows: NearbyRow[] = await this.dataSource.query(NEARBY_SQL);
+    const woman = viewerId !== undefined && (await this.womenOnly.genderOf(viewerId)) === 'FEMALE';
+    const rows: NearbyRow[] = await this.dataSource.query(NEARBY_SQL, [woman]);
     const here = { lat, lng };
     return rows
       .map((row) => ({
@@ -125,6 +130,7 @@ export class JoinRequestsService {
         vehicle_type: row.vehicle_type,
         seats_available: row.seats_available,
         status: row.status,
+        women_only: row.women_only,
         distance_km:
           Math.round(straightLineMeters(here, { lat: Number(row.lat), lng: Number(row.lng) }) / 10) /
           100,
@@ -165,11 +171,20 @@ export class JoinRequestsService {
     if (target.driverId === user.id) {
       throw new BadRequestException('You cannot join your own ride');
     }
+    if (target.womenOnly) {
+      await this.womenOnly.assertMayJoin(user.id); // R16: 403 unless a woman (the seat trigger backs it)
+    }
 
     const liveSeat = await this.ridesService.findLiveSeat(user.id);
     if (liveSeat && !(liveSeat.rideStatus === 'REQUESTED' && liveSeat.joinRequestId === null)) {
       throw new ConflictException(`You already have an active ride (ride ${liveSeat.rideId})`);
     }
+    // R10: what the rider asks for themselves replaces what the matcher asked on their behalf.
+    await this.dataSource.query(
+      `UPDATE join_requests SET status = 'EXPIRED'
+        WHERE rider_id = $1 AND status = 'PENDING' AND booking_ride_id IS NOT NULL`,
+      [user.id],
+    );
     const [open] = await this.dataSource.query(
       `SELECT id FROM join_requests
         WHERE rider_id = $1 AND status = 'PENDING' AND expires_at > now()
@@ -279,6 +294,11 @@ export class JoinRequestsService {
       if (liveSeat && !waiting) {
         throw new ConflictException('This rider already has an active ride');
       }
+      // R10: a matcher's request moves the rider off the booking it was made for, and only that one:
+      // a rider who cancelled it, or was found a driver meanwhile, is not seated.
+      if (request.booking_ride_id && (!waiting || liveSeat.rideId !== request.booking_ride_id)) {
+        throw new ConflictException("The rider's booking is no longer waiting: seat no longer available");
+      }
       const lockIds = waiting ? [targetRideId, liveSeat.rideId] : [targetRideId];
       const locked = await this.ridesService.lockRides(tx, lockIds);
       const target = locked.find((r) => r.id === targetRideId);
@@ -291,6 +311,14 @@ export class JoinRequestsService {
         target.seats_free < request.seats
       ) {
         throw new ConflictException('Seat no longer available');
+      }
+
+      // R16: a women-only booking makes the ride it joins women-only. trg_rides_women_only refuses
+      // if a rider on it is not a woman; trg_ride_passengers_women_only refuses step 5 for anyone
+      // but a woman on a women-only ride.
+      const booking = waiting ? locked.find((r) => r.id === liveSeat.rideId) : undefined;
+      if (booking?.women_only && !target.women_only) {
+        await tx.rows('UPDATE rides SET women_only = true WHERE id = $1', [targetRideId]);
       }
 
       // 4. Cancel the rider's waiting booking: their seat first, then their ride.
@@ -421,14 +449,19 @@ export class JoinRequestsService {
     if (!ride.is_shared || !RUNNING_RIDE_STATUSES.includes(ride.status) || ride.driver_id === null) {
       throw new ConflictException("This ride is not a driver's running shared ride");
     }
-    return { driverId: ride.driver_id, vehicleType: ride.vehicle_type, seatsFree: ride.seats_free };
+    return {
+      driverId: ride.driver_id,
+      vehicleType: ride.vehicle_type,
+      seatsFree: ride.seats_free,
+      womenOnly: ride.women_only ?? false,
+    };
   }
 
   private async joinableOffer(offerId: number) {
-    const [offer]: (RouteOfferRow & { ride_seats_free: number | null; ride_status: string | null })[] =
+    const [offer]: (RouteOfferRow & { ride_seats_free: number | null; ride_status: string | null; ride_women_only: boolean })[] =
       await this.dataSource.query(
         `SELECT o.*, o.expires_at <= now() AS expired, r.seats_free AS ride_seats_free,
-                r.status AS ride_status
+                r.status AS ride_status, coalesce(r.women_only, false) AS ride_women_only
            FROM route_offers o LEFT JOIN rides r ON r.id = o.ride_id
           WHERE o.id = $1`,
         [offerId],
@@ -446,6 +479,7 @@ export class JoinRequestsService {
       driverId: offer.driver_id,
       vehicleType: offer.vehicle_type,
       seatsFree: offer.ride_seats_free ?? offer.seats_offered,
+      womenOnly: offer.ride_women_only,
     };
   }
 }

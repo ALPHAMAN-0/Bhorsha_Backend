@@ -35,6 +35,7 @@ export class JoinRequestsController {
   @ApiQuery({ name: 'lng', type: Number, required: false, example: 90.4125 })
   @ApiQuery({ name: 'radius_km', type: Number, required: false, example: 5.0 })
   getNearbyOffers(
+    @CurrentUser() user: AuthUser,
     @Query('lat') lat?: string,
     @Query('lng') lng?: string,
     @Query('radius_km') radiusKm?: string,
@@ -43,6 +44,7 @@ export class JoinRequestsController {
       lat ? parseFloat(lat) : undefined,
       lng ? parseFloat(lng) : undefined,
       radiusKm ? parseFloat(radiusKm) : undefined,
+      user.id,
     );
   }
 

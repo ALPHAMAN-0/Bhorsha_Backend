@@ -15,7 +15,9 @@ import { LedgerService } from '../ledger/ledger.service.js';
 import { LocationService } from '../realtime/location.service.js';
 import type { NearbyDriver } from '../realtime/location-store.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { headsHome } from '../fleet/heading-home.js';
 import type { VehicleType } from '../fleet/vehicle-type.js';
+import type { GeoPoint } from '../flood/geometry.js';
 import { type Candidate, searchCandidates, toCandidate } from './candidates.js';
 import { DispatchSettings } from './dispatch-settings.js';
 import { type AttemptState, nextStep } from './dispatch-plan.js';
@@ -42,6 +44,22 @@ export interface Effects {
   offered: number[];
   withdrawn: Withdrawn[];
   rideChanged: boolean;
+}
+
+/** Where the booking starts and ends: what "heading home" (R8) is checked against. */
+export interface Trip {
+  pickup: GeoPoint;
+  drop: GeoPoint;
+}
+
+interface EligibleRow {
+  driverId: number;
+  idleSince: Date;
+  rating: number | null;
+  reserved: boolean;
+  /** Set while the driver's "heading home" filter is on (R8). */
+  homeLat?: string | null;
+  homeLng?: string | null;
 }
 
 const noEffects = (): Effects => ({ offered: [], withdrawn: [], rideChanged: false });
@@ -77,9 +95,9 @@ SELECT r.id, r.status, r.vehicle_type AS "vehicleType", r.dispatch_status AS "di
  LIMIT 1
    FOR UPDATE OF r SKIP LOCKED`;
 
-/** The booking's own seat: where the rider is picked up. */
+/** The booking's own seat: where the rider is picked up, and where they go (for "heading home", R8). */
 const BOOKING_PICKUP_SQL = `
-SELECT pickup_lat AS lat, pickup_lng AS lng
+SELECT pickup_lat AS lat, pickup_lng AS lng, drop_lat AS "dropLat", drop_lng AS "dropLng"
   FROM ride_passengers
  WHERE ride_id = $1 AND join_request_id IS NULL
  ORDER BY id
@@ -123,7 +141,8 @@ UPDATE rides SET dispatch_status = $2, dispatch_finished_at = now()
 /**
  * Drivers near the pickup who may take the ride: verified, ONLINE, in good standing, owning a
  * vehicle of the type, with no active ride, and not excluded. A driver holding an open offer is returned flagged `reserved`:
- * not offerable now, but free again within seconds.
+ * not offerable now, but free again within seconds. homeLat/homeLng are set while the driver's
+ * "heading home" filter is on (R8); eligible() then keeps them only for a ride towards home.
  */
 const ELIGIBLE_SQL = `
 SELECT dp.user_id AS "driverId",
@@ -133,9 +152,12 @@ SELECT dp.user_id AS "driverId",
                   ORDER BY r.id DESC LIMIT 1), dp.created_at) AS "idleSince",
        (SELECT round(avg(rt.stars), 2)::float8 FROM ratings rt WHERE rt.to_user_id = dp.user_id) AS rating,
        EXISTS (SELECT 1 FROM dispatch_attempts a
-                WHERE a.driver_id = dp.user_id AND a.status = 'OFFERED' AND a.expires_at > clock_timestamp()) AS reserved
+                WHERE a.driver_id = dp.user_id AND a.status = 'OFFERED' AND a.expires_at > clock_timestamp()) AS reserved,
+       hh.dest_lat AS "homeLat", hh.dest_lng AS "homeLng"
   FROM driver_profiles dp
   JOIN users u ON u.id = dp.user_id
+  LEFT JOIN heading_home_sessions hh
+    ON hh.driver_id = dp.user_id AND hh.ended_at IS NULL AND hh.expires_at > clock_timestamp()
  WHERE dp.user_id = ANY ($1::int[])
    AND dp.verification = 'VERIFIED' AND dp.status = 'ONLINE'
    AND u.is_active AND (u.suspended_until IS NULL OR u.suspended_until <= now())
@@ -381,18 +403,39 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     ride: Pick<LockedRide, 'id' | 'vehicleType'>,
     excluded: number[],
   ): Promise<{ candidates: Candidate[]; reservedInRange: number }> {
-    const pickup = await tx.one<{ lat: string; lng: string }>(BOOKING_PICKUP_SQL, [ride.id]);
+    const pickup = await tx.one<{ lat: string; lng: string; dropLat?: string; dropLng?: string }>(BOOKING_PICKUP_SQL, [
+      ride.id,
+    ]);
     if (!pickup) {
       return { candidates: [], reservedInRange: 0 };
     }
     const lat = Number(pickup.lat);
     const lng = Number(pickup.lng);
+    const trip: Trip | null =
+      pickup.dropLat != null && pickup.dropLng != null
+        ? { pickup: { lat, lng }, drop: { lat: Number(pickup.dropLat), lng: Number(pickup.dropLng) } }
+        : null;
+    return this.findCandidatesNear(tx, ride.vehicleType, { lat, lng }, excluded, trip);
+  }
+
+  /**
+   * The eligible drivers near a point, best first: a booking's pickup, or where a ride broke down
+   * (R13 handover, FR-HO-1: the same search and filters). `trip`, when given, keeps a driver heading
+   * home only for a ride towards home.
+   */
+  async findCandidatesNear(
+    tx: Tx,
+    vehicleType: VehicleType,
+    point: { lat: number; lng: number },
+    excluded: number[],
+    trip: Trip | null = null,
+  ): Promise<{ candidates: Candidate[]; reservedInRange: number }> {
     let reservedInRange = 0; // of the widest search made
     const candidates = await searchCandidates(
       this.settings,
-      (radiusKm, limit) => this.locations.nearbyDrivers(ride.vehicleType, lat, lng, radiusKm, limit),
+      (radiusKm, limit) => this.locations.nearbyDrivers(vehicleType, point.lat, point.lng, radiusKm, limit),
       async (nearby) => {
-        const { candidates: found, reserved } = await this.eligible(tx, ride.vehicleType, nearby, excluded);
+        const { candidates: found, reserved } = await this.eligible(tx, vehicleType, nearby, excluded, trip);
         reservedInRange = reserved;
         return found;
       },
@@ -405,15 +448,15 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     vehicleType: VehicleType,
     nearby: NearbyDriver[],
     excluded: number[],
+    trip: Trip | null = null,
   ): Promise<{ candidates: Candidate[]; reserved: number }> {
     if (nearby.length === 0) {
       return { candidates: [], reserved: 0 };
     }
-    const facts = await tx.rows<{ driverId: number; idleSince: Date; rating: number | null; reserved: boolean }>(ELIGIBLE_SQL, [
-      nearby.map((n) => n.driverId),
-      vehicleType,
-      excluded,
-    ]);
+    const rows = await tx.rows<EligibleRow>(ELIGIBLE_SQL, [nearby.map((n) => n.driverId), vehicleType, excluded]);
+    // R8: a driver heading home is offered only rides that take them towards home.
+    const facts = rows.filter((f) => !trip || f.homeLat == null || f.homeLng == null ||
+      headsHome(trip.pickup, trip.drop, { lat: Number(f.homeLat), lng: Number(f.homeLng) }));
     const byId = new Map(facts.map((f) => [f.driverId, f]));
     const reserved = facts.filter((f) => f.reserved).length;
     const found = nearby.flatMap((near) => {

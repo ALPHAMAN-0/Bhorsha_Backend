@@ -39,10 +39,11 @@ import {
   toRideView,
   tripMeters,
 } from './trip-views.js';
+import { WomenOnlyService } from './women-only.service.js';
 
 const INSERT_RIDE_SQL = `
-INSERT INTO rides (vehicle_type, is_shared, seats_total, seats_free)
-VALUES ($1, $2, $3, $4)
+INSERT INTO rides (vehicle_type, is_shared, seats_total, seats_free, women_only)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *`;
 
 const INSERT_PASSENGER_SQL = `
@@ -167,6 +168,7 @@ export class RidesService {
     private readonly realtime: RealtimeService,
     private readonly floodCheck: FloodRouteCheck,
     private readonly dispatch: DispatchService,
+    private readonly womenOnly: WomenOnlyService,
   ) {}
 
   private readonly logger = new Logger(RidesService.name);
@@ -204,6 +206,7 @@ export class RidesService {
     assertNotSuspended(user);
     const vehicleType = dto.vehicle_type ?? VehicleType.CAR;
     const isShared = dto.is_shared ?? false;
+    const womenOnly = dto.women_only ?? false;
     const pickup = { lat: dto.origin_lat, lng: dto.origin_lng };
     const drop = { lat: dto.dest_lat, lng: dto.dest_lng };
     const distanceM = tripMeters(dto.distance_km, pickup, drop);
@@ -223,12 +226,16 @@ export class RidesService {
     };
 
     const view = await inTransaction(this.dataSource, async (tx) => {
+      if (womenOnly) {
+        await this.womenOnly.assertCanBook(tx, user.id, isShared); // R16: 400 when off or solo, 403 unless a woman
+      }
       await this.releaseWaitingBooking(tx, user.id, 'NO_DRIVER_FOUND', true);
       const ride = (await tx.one<RideRow>(INSERT_RIDE_SQL, [
         vehicleType,
         isShared,
         seatsTotal,
         seatsFree,
+        womenOnly,
       ]))!;
       await this.insertSeat(tx, {
         rideId: ride.id,
@@ -617,6 +624,35 @@ export class RidesService {
   /** Step 6: takes the seats (ck_rides_seats_free backstops a race). */
   async takeSeats(tx: Tx, rideId: number, seats: number): Promise<void> {
     await tx.rows('UPDATE rides SET seats_free = seats_free - $2 WHERE id = $1', [rideId, seats]);
+  }
+
+  /**
+   * R9 (FR-SH-4): the solo rider agreed to share. The ride becomes shared with the rest of the
+   * vehicle's seats free, and the seat's fare drops to the shared fare (never up: LEAST). The caller
+   * holds the ride's lock. A bKash payment above the new fare is refunded at drop-off (OVERPAID).
+   */
+  async openForSharing(
+    tx: Tx,
+    rideId: number,
+    passengerId: number,
+    farePaisa: number,
+    snapshot: Record<string, unknown>,
+  ): Promise<void> {
+    const seat = await tx.one<{ seats: number }>(
+      `UPDATE ride_passengers
+          SET locked_fare_paisa = LEAST(locked_fare_paisa, $3::bigint),
+              pricing_snapshot = pricing_snapshot || $4::jsonb
+        WHERE id = $2 AND ride_id = $1 AND status IN ('CONFIRMED', 'PICKED_UP')
+       RETURNING seats`,
+      [rideId, passengerId, farePaisa, JSON.stringify(snapshot)],
+    );
+    if (!seat) {
+      throw new ConflictException('This seat is no longer on the ride');
+    }
+    await tx.rows(
+      `UPDATE rides SET is_shared = true, seats_free = seats_total - $2 WHERE id = $1 AND NOT is_shared`,
+      [rideId, seat.seats],
+    );
   }
 
   // ---------------------------------------------------------------- helpers

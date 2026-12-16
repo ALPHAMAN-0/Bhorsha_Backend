@@ -113,6 +113,7 @@ function setup(scene: Scene = {}) {
     { rideChanged: vi.fn() } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     { enabled: false, closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off: the pull model
+    { enabled: false } as never, // women-only sharing (R16): off
   );
   const ranWith = (part: string) =>
     query.mock.calls.find(([sql]) => sql.includes(part))?.[1] as unknown[] | undefined;

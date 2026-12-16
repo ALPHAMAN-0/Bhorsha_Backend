@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DataSource,
@@ -18,6 +19,8 @@ import { DispatchService, type Withdrawn } from '../dispatch/dispatch.service.js
 import type { OfferView } from '../dispatch/offer-view.js';
 import { DriversService } from '../fleet/drivers.service.js';
 import { DriverAvailability } from '../fleet/entities/driver-profile.entity.js';
+import { headsHome } from '../fleet/heading-home.js';
+import { HeadingHomeService } from '../fleet/heading-home.service.js';
 import { VehiclesService } from '../fleet/vehicles.service.js';
 import { TransferKind } from '../ledger/accounts.js';
 import { LedgerService } from '../ledger/ledger.service.js';
@@ -27,6 +30,7 @@ import { type Breadcrumb, reachedDropoffAt } from './jam-arrival.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { toSettlementView } from '../ledger/payment-views.js';
 import { CancellationPolicy } from './cancellation-policy.js';
+import { fareLegsAtDropOff } from './ride-legs.queries.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import { TripReceiptService } from './trip-receipt.service.js';
 import { RUNNING_RIDE_STATUSES } from './trip-views.js';
@@ -54,7 +58,8 @@ SELECT r.id AS "rideId",
        r.is_shared AS "isShared",
        r.seats_free AS "seatsFree",
        p.locked_fare_paisa AS "farePaisa",
-       round(d.km::numeric, 2) AS "distanceKm"
+       round(d.km::numeric, 2) AS "distanceKm",
+       p.pickup_lat AS "pickupLat", p.pickup_lng AS "pickupLng", p.drop_lat AS "dropLat", p.drop_lng AS "dropLng"
   FROM rides r
   JOIN ride_passengers p
     ON p.ride_id = r.id AND p.status = 'CONFIRMED' AND p.join_request_id IS NULL
@@ -140,6 +145,7 @@ UPDATE ride_passengers
  WHERE id = $1 AND status = 'PICKED_UP'
 RETURNING id AS "passengerId", status AS "passengerStatus", seats, rider_id AS "riderId",
           locked_fare_paisa AS "farePaisa", pricing_snapshot AS "pricingSnapshot",
+          pickup_lat AS "pickupLat", pickup_lng AS "pickupLng",
           drop_lat AS "dropLat", drop_lng AS "dropLng",
           picked_up_at AS "pickedUpAt", dropped_at AS "droppedAt"`;
 
@@ -212,6 +218,10 @@ interface OpenRideRow {
   seatsFree: number;
   farePaisa: string;
   distanceKm: string;
+  pickupLat: string;
+  pickupLng: string;
+  dropLat: string;
+  dropLng: string;
 }
 
 export interface OpenRide {
@@ -275,6 +285,8 @@ interface DroppedPassenger {
   riderId: number;
   farePaisa: string;
   pricingSnapshot: Record<string, unknown>;
+  pickupLat: string | number;
+  pickupLng: string | number;
   dropLat: string | number;
   dropLng: string | number;
   pickedUpAt: Date;
@@ -366,6 +378,7 @@ export class DriverRidesService {
     private readonly cancellationPolicy: CancellationPolicy,
     private readonly realtime: RealtimeService,
     private readonly dispatch: DispatchService,
+    @Optional() private readonly headingHome?: HeadingHomeService,
   ) {}
 
   async findOpen(userId: number): Promise<OpenRide[]> {
@@ -398,7 +411,19 @@ export class DriverRidesService {
       MAX_RESULTS,
     ]);
 
-    return rows.map(({ farePaisa, ...row }) => ({
+    // R8: with "heading home" on, only the requests that take the driver towards home.
+    const home = (await this.headingHome?.destinationOf(userId)) ?? null;
+    const fitting = home
+      ? rows.filter((r) =>
+          headsHome(
+            { lat: Number(r.pickupLat), lng: Number(r.pickupLng) },
+            { lat: Number(r.dropLat), lng: Number(r.dropLng) },
+            home,
+          ),
+        )
+      : rows;
+
+    return fitting.map(({ farePaisa, pickupLat: _pl, pickupLng: _pg, dropLat: _dl, dropLng: _dg, ...row }) => ({
       ...row,
       fareTk: paisaToTk(farePaisa),
       distanceKm: Number(row.distanceKm),
@@ -511,12 +536,23 @@ export class DriverRidesService {
         dropped.pricingSnapshot,
         this.ledger.defaultCommissionBps,
       );
+      // R13: after a breakdown handover the fare is split by the metres each driver drove.
+      const legs = await fareLegsAtDropOff(
+        new Tx(runner),
+        rideId,
+        {
+          pickup: { lat: Number(dropped.pickupLat), lng: Number(dropped.pickupLng) },
+          pickedUpAt: dropped.pickedUpAt,
+        },
+        { lat: Number(dropped.dropLat), lng: Number(dropped.dropLng) },
+        userId,
+      );
       const settlement = await this.ledger.settleFare(new Tx(runner), {
         passengerId: dropped.passengerId,
         riderId: dropped.riderId,
         farePaisa: Number(dropped.farePaisa),
         commissionBps,
-        legs: [{ driverId: userId, weight: 1 }],
+        legs,
       });
       // Jam protection (FR-PR-5): the platform pays the driver for a trip far slower than predicted.
       const jamPaisa = await this.payJamProtection(

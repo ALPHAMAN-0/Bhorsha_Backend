@@ -100,6 +100,7 @@ docker compose down -v
 | `LOGIN_FAILURES_PER_PHONE`, `LOGIN_FAILURES_PER_IP` | `5`, `30` | Wrong passwords allowed in 15 minutes per phone and per network before a wait (429) |
 | `OTP_SENDS_PER_PHONE_HOUR`, `OTP_SENDS_PER_IP_HOUR` | `5`, `30` | Phone codes allowed in an hour per phone and per network (and one a minute per phone) |
 | `SMS_PROVIDER` | `console` | Where texts go. `console` writes them to the API log and to Mailpit; it is the only provider so far |
+| `PUBLIC_API_URL` | `http://localhost:3000` | This API's public address: the fake checkout page, and the SOS live-tracking link texted to the emergency contact (R15). https in production |
 | `ALLOW_CONSOLE_SMS` | `false` | Production refuses the console provider unless this is `true`: only for a closed demo, as anyone who can read the log can log in as anyone |
 | `ALLOW_X_USER_ID` | `false` | **Dev only.** `true` lets a request without a token use the `x-user-id` header ([details](#the-x-user-id-header-dev-only)) |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
@@ -115,6 +116,7 @@ docker compose down -v
 | `REDIS_URL` | empty | Optional. `redis://` or `rediss://` URL (e.g. a free Upstash database). Set: live driver locations and socket tickets live in Redis and several API instances share them. Empty: they stay in memory (local development, tests, one free Render instance) |
 | `REALTIME_STALE_SECONDS` | `15` | A driver silent this long leaves the available-drivers sets (swept every 5 s) |
 | `DISPATCH_ENABLED` | `true` | `true`: a booked ride is offered to nearby drivers one by one, then to a wave ([Dispatch](#dispatch-siam-srcmodulesdispatch)). `false`: the old pull model, every driver sees the open rides within 3 km and any of them can accept |
+| `WOMEN_ONLY_SHARING_ENABLED` | `false` | `true`: women may say so (`PUT /users/me/gender`) and book a shared ride for women only (R16, FR-SH-9). Off until the team's policy review; while off, no gender is collected |
 | `DISPATCH_OFFER_SECONDS` | `12` | How long one offer stays open before it expires and the next driver is asked (3 to 120) |
 | `DISPATCH_SEQUENTIAL_OFFERS`, `DISPATCH_WAVE_SIZE` | `3`, `3` | Offers made one at a time, then how many drivers the wave asks together |
 | `DISPATCH_RADIUS_KM`, `DISPATCH_WIDE_RADIUS_KM` | `3`, `5` | Drivers are searched within the radius; with fewer than 5 eligible drivers, within the wide radius. The pickup ETA uses `PICKUP_ETA_SPEED_KMH` |
@@ -293,13 +295,22 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/fare-rules/history` | Admin | Every version of the fare rules, newest first (`?vehicleType=` for one type) |
 | PATCH | `/fare-rules/:id` | Admin | Change `baseTk`, `perKmTk`, `perMinTk` or `shareDiscountPercent` (amounts in Tk). The change closes the current rule and starts a new version (new `id`); an older id → 409. Above the legal ceiling → 409; the ceiling itself can't be changed → 400 |
 
-### Driver: Sumaiya Akter Roshni (`src/modules/fleet`, `trips`, `sharing`)
+### Driver: Sumaiya Akter Roshni (`src/modules/fleet`, `trips`, `sharing`, flood reports in `flood`, case evidence in `trust`)
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
 | GET | `/drivers/me` | Driver | Own driver profile |
 | PATCH | `/drivers/me/status` | Driver | Go `ONLINE` or `OFFLINE`; only a verified driver can go online |
 | PUT | `/drivers/me/location` | Driver | Post the current location |
+| GET | `/drivers/me/documents` | Driver | My papers: a checklist (licence, NID, and registration, fitness and tax token per vehicle), each `MISSING`, `PENDING`, `APPROVED` or `REJECTED` with the reason |
+| POST | `/drivers/me/documents` | Driver | Upload a paper (multipart `file` + `type`, `vehicle_id` for vehicle papers): JPEG, PNG or PDF up to 2 MB, checked by content; 20 an hour |
+| GET | `/drivers/:id/documents` | Admin, Support | A driver's checklist and every upload, before `PATCH /drivers/:id/verify` |
+| GET | `/driver-documents` | Admin, Support | The review queue (`status`, default `PENDING`), oldest first |
+| GET | `/driver-documents/:id/file` | Owner driver, Admin, Support | Download the file (another driver gets 404) |
+| PATCH | `/driver-documents/:id` | Admin | `APPROVED` or `REJECTED` (a note is required to reject) |
+| GET | `/drivers/me/heading-home` | Driver | Is "heading home" on, and how many of today's 2 uses are left |
+| POST | `/drivers/me/heading-home` | Driver | Turn it on with `lat`, `lng` (and a `label`): only rides towards there are offered. 409 when it is already on or both uses of today are spent |
+| DELETE | `/drivers/me/heading-home` | Driver | Turn it off (the use still counts) |
 | POST | `/vehicles` | Driver | Add a vehicle; seats come from the type |
 | GET | `/vehicles/my` | Driver | Own vehicles |
 | GET | `/vehicles/:id` | Owner driver | One vehicle |
@@ -317,13 +328,35 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/route-offers` | Driver | Publish a going-this-way route with free seats |
 | DELETE | `/route-offers/:id` | Owner driver | Withdraw an offer |
 | POST | `/rides/:id/invites` | Assigned driver | Invite a waiting rider going the same way (core feature) |
+| POST | `/rides/:id/share-prompt` | Assigned driver | Ask my solo rider to open the ride for sharing (CAR or CNG, once per ride, only when the shared fare is lower) |
+| GET | `/rides/:id/share-prompt` | The ride's driver and rider | The question: `PENDING` with `seconds_left`, `ACCEPTED`, `DECLINED` or `EXPIRED` |
+| POST | `/share-prompts/:id/accept` | The asked rider | Yes within 60 s: the ride becomes shared and my fare drops to the shared fare at once |
+| POST | `/share-prompts/:id/decline` | The asked rider | No: nothing changes and nothing counts against me |
+| POST | `/flood-reports` | Rider, Driver | Report deep water where I am (`lat`, `lng`, an optional `note`). 409 when a live report is within 100 m (vote on it instead); 5 an hour |
+| GET | `/flood-reports/nearby?lat=&lng=&radius_km=` | Logged in | Live reports nearest first: `confirmed`, net `confirmations` of 3 needed, `voting_open`, my vote, distance; no reporter details |
+| POST | `/flood-reports/:id/votes` | Rider, Driver | `CONFIRM` or `DENY` with where I am: once, within 500 m (403 beyond), in the report's first 60 minutes, not on my own report |
+| GET | `/flood-reports?active=` | Admin, Support | Every report newest first, with the reporter, the counts and any removal |
+| DELETE | `/flood-reports/:id` | Admin | Remove a false report with a `reason`: it stops blocking at once and stays on record (409 when already removed) |
+| POST | `/cases/:id/evidence` | The case's reporter, Support, Admin | Attach a photo or document (multipart `file`, optional `caption`): JPEG, PNG or PDF up to 2 MB, checked by content; only while the case is open, at most 10 a case; 20 an hour |
+| GET | `/cases/:id/evidence` | The case's reporter, Support, Admin | The case's files, oldest first, each with its SHA-256 |
+| GET | `/cases/:id/evidence/:evidenceId/file` | The case's reporter, Support, Admin | Download one file |
+| GET | `/cases/:id/evidence-pack` | Support, Admin | The whole case as one PDF: parties, ride and passengers, strikes, audit history and every file (pictures drawn in) |
+| POST | `/rides/:id/breakdown` | Driver of the ride | My vehicle broke down (`lat`, `lng`, optional `note`): only in progress with someone on board; the ride waits for another driver and nearby drivers get `ride:handover`; 3 a day |
+| GET | `/handovers/open` | Driver (online) | Broken-down rides near me that I may take over |
+| POST | `/rides/:id/handover/accept` | Driver | Take the ride over: the first driver wins, at the same fares, with every passenger (409 for the others) |
+| GET | `/rides/:id/handover` | Its riders and drivers, Support, Admin | `NONE`, `WAITING` (with `seconds_left`), `TAKEN` or `FAILED`, and each driver's leg |
+| POST | `/rides/:id/chat` | The ride's riders and driver | Write in the chat (`text`; the driver adds `rider_id`): phone numbers and emails are hidden; only while the ride is under way; 20 a minute |
+| GET | `/rides/:id/chat` | The rider; the driver and staff with `rider_id` | One seat's thread, oldest first (`after_id` for newer ones only) |
+| GET | `/track/:token` | Public (the link in the SOS text) | Where the person who sent an SOS is: the driver's live position while the ride is under way, else where the SOS was sent; the vehicle; 999. 410 after 2 hours |
+| GET | `/users/me/gender` | Logged in | Your self-declared gender and whether you can choose women-only sharing (`available`, `eligible`) |
+| PUT | `/users/me/gender` | Rider | Say your gender (`FEMALE`, `MALE`, `OTHER` or `null`), only for women-only sharing; never shown to anyone. 400 while switched off; 409 while on a women-only ride |
 
 ### Rider: Numman (`src/modules/trips`, `sharing`, `pricing`, `safety`, `notify`)
 
 | Method | Path | Access | What it does |
 |---|---|---|---|
 | GET | `/rides/quote` | Rider | Fare for a trip before booking, with `predicted_minutes`, `per_min_bdt`, `surge_multiplier` and `surge_label`; nothing is stored. Send `origin_lat` and `origin_lng` to measure surge around the pickup; add `dest_lat` and `dest_lng` to run the flood check (`vehicle_types_offered`, `blocked`) |
-| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare. 422 with the reason when the vehicle type is banned on the route ([flood check](#flood-route-check-and-zone-rules)). With dispatch on the search for a driver starts at once (`dispatch_status` `SEARCHING`) |
+| POST | `/rides` | Rider | Book a solo or shared ride with a locked fare. 422 with the reason when the vehicle type is banned on the route ([flood check](#flood-route-check-and-zone-rules)). With dispatch on the search for a driver starts at once (`dispatch_status` `SEARCHING`). `women_only: true` with `is_shared` books a ride only women may join (R16, when switched on) |
 | POST | `/rides/:id/dispatch/retry` | Rider who booked | Search again after "no drivers" (`dispatch_status` `NO_DRIVERS`); 403 for anyone else, 409 when the ride is not in that state |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
@@ -337,8 +370,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/join-requests/:id/accept` | Other party | Accept; runs the seat transaction |
 | POST | `/join-requests/:id/decline` | Other party | Decline |
 | POST | `/ratings` | Passenger or driver | Rate the driver or a co-rider |
-| POST | `/rides/:id/sos` | Passenger or driver | Alert support by email |
-| POST | `/sos` | Any user | General SOS (extra, not in §26) |
+| POST | `/rides/:id/sos` | Passenger or driver | Alert ops live, the safety inbox by email and your emergency contact by SMS with a live-tracking link; the answer has the link and the 999 shortcut (R15) |
+| POST | `/sos` | Any user | General SOS (extra, not in §26), with the same alerts |
 
 ### Support: Anyka (`src/modules/trust`, `src/modules/audit`)
 
@@ -424,7 +457,7 @@ README §15, FR-FL-2 and FR-FL-4. A **zone rule** bans some vehicle types in an 
 - `GET /rides/quote` with `origin_*` and `dest_*` returns `route_checked`, `vehicle_types_offered` and `blocked` (for example `{ "BIKE": "Deep water reported on the route near Moghbazar crossing" }`). Without a drop-off nothing is checked and every type is offered.
 - `POST /rides` and `POST /join-requests` refuse a blocked vehicle type with 422 and the same reason (logged at info). Route offers are not checked (no rider route yet); invites and accepts are (above).
 
-**Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules, the only source today) and `ReportedFloodHazardSource`, an empty stub. **R11's user flood reports and voting plug in there**: R11 only has to implement `ReportedFloodHazardSource.confirmedHazards()` (reports confirmed by 3 votes in 60 minutes or one trusted reporter, not older than 3 hours) and the quote and booking checks pick them up. Nothing notifies riders or drivers yet.
+**Hazard sources.** `FloodHazardSource` is the port for "confirmed, unexpired deep water". The bound `CompositeFloodHazardSource` merges `ZoneRuleHazardSource` (active `DEEP_WATER` zone rules) and `ReportedFloodHazardSource`, the riders' and drivers' confirmed flood reports (R11, Roshni: see the [Driver endpoints](#driver-sumaiya-akter-roshni-srcmodulesfleet-trips-sharing-flood-reports-in-flood-case-evidence-in-trust)), so the quote and booking checks pick both up. Nothing notifies riders or drivers yet.
 
 ### Dispatch: Siam (`src/modules/dispatch`)
 
@@ -547,7 +580,7 @@ bhorsha/
 │       │                        open requests, accept, arrive, pickup, drop-off (Roshni)
 │       ├── sharing/             route_offers, join_requests: nearby, join requests, the seat transaction
 │       │                        (Numman); route offers, invites (Roshni)
-│       ├── safety/              no table yet: SOS, emailed to the safety inbox (Numman)
+│       ├── safety/              sos_events: SOS to ops, the safety inbox and the emergency contact (Numman; SMS and tracking link: Roshni, R15)
 │       ├── trust/               support_cases, strikes, appeals (Anyka)
 │       ├── audit/               audit_logs (Anyka); request_logs, saved by RequestLogMiddleware (Siam)
 │       ├── notify/              no table: email through SMTP (Numman)
@@ -645,6 +678,38 @@ Built from the old "not built yet" list:
 Each seat pays its own fee, so on a shared ride only the rider who cancels is charged. The fee is posted in the cancel's transaction (`cancel-fee:<seat id>`, `cancellationFee()` in `postings.ts`). A seat paid by bKash pays it from the held fare and the rest is refunded; a cash seat (or what the payment doesn't hold) becomes the rider's unpaid dues, collected with their next cash fare. The seat keeps the fee, the part taken from the payment and, when free, the reason (`cancel_fee_paisa`, `cancel_fee_from_held_paisa`, `cancel_fee_waived_reason`). `GET /rides/:id/cancel-fee` answers the same question without cancelling.
 
 When a driver cancels after accepting, the rider pays nothing and the ride gets `cancelled_by_driver_id`: a metric, not a strike. With dispatch on, the ride goes back to the search with priority (see [Dispatch](#dispatch-siam-srcmodulesdispatch)); with `DISPATCH_ENABLED=false` it ends CANCELLED. A no-show fee is not built.
+
+**In this repo: driver documents (Roshni, R6, FR-DR-1).** A driver uploads the licence and NID, and the registration, fitness certificate and tax token of each vehicle (`driver_documents`, migration `1796630014000-DriverDocuments`). The API reads the first bytes of the file to tell JPEG, PNG and PDF apart and refuses anything else; the Content-Type the app sends is not trusted. The Admin approves each paper or rejects it with a note the driver sees. A new upload replaces the driver's PENDING copy (`SUPERSEDED`), while an APPROVED copy stays valid until its replacement is approved, so a driver is never left without an approved licence while a new photo waits. The files are kept in the row (`bytea`, 2 MB at most) and are sent only to their driver and to staff, with `Cache-Control: private, no-store`; moving them to private object storage with signed links (README §17) is still to do. Verifying a driver (`PATCH /drivers/:id/verify`) does not check the documents yet: the Admin looks at `GET /drivers/:id/documents` first.
+
+**In this repo: heading home (Roshni, R8, FR-DR-4).** A driver going home names the place (`POST /drivers/me/heading-home`). Until the use ends, dispatch offers them only rides that take them there, and with `DISPATCH_ENABLED=false` the open-ride list shows only those. A ride fits when its drop-off is within 1 km of home, or when it brings the driver at least 1 km closer and at least half of the trip is progress towards home (`headsHome()` in `fleet/heading-home.ts`; straight lines, like the rest of matching). A driver gets 2 uses a Dhaka day (`heading_home_sessions.service_day`, migration `1796630015000-HeadingHome`); a use ends when the driver turns it off or goes offline, or by itself after 2 hours, so a forgotten filter can't keep a driver idle. Dispatch reads the open use in the same query as the other driver checks (`ELIGIBLE_SQL`), with the real clock like the offers.
+
+**In this repo: share a solo ride (Roshni, R9, FR-SH-4).** On a running solo CAR or CNG ride the driver can ask the rider to open it for sharing (`share_prompts`, migration `1796630016000-SharePrompts`). The API asks only when the shared fare (`priceTrip(..., true)`, the same fare a join request is quoted) is lower than the rider's locked fare, and only once per ride (`uq_share_prompts_ride`), so a rider who said no is not asked again. The rider has 60 s: no answer is a no, shown as `EXPIRED`, and nothing counts against the rider. A yes runs one transaction that locks the ride, then the prompt, and calls `RidesService.openForSharing()`: the ride gets `is_shared = true` with the vehicle's other seats free for joins, and the seat's `locked_fare_paisa` drops to the shared fare (the snapshot keeps `soloFarePaisa` and `sharePromptId`). A bKash payment made at the solo fare is not touched at once: the drop-off settles the lower fare and refunds the rest (`OVERPAID`).
+
+**In this repo: women-only sharing (Roshni, R16, FR-SH-9).** The spec puts this in Phase 2, "after a policy review", so it ships switched off (`WOMEN_ONLY_SHARING_ENABLED=false`): the team turns it on once the review is done. When on, a rider may say she is a woman (`PUT /users/me/gender`, self-declared, optional, never shown to anyone) and book a shared ride with `women_only: true`. The database keeps the rule (migration `1796630023000-WomenOnlySharing`): a women-only ride never gets a seat for anyone else, whatever the path (a join request, an invite, the matcher or a direct insert); a ride turns women-only only when every rider on it is a woman; and a woman on a women-only ride cannot change her answer until her seat closes. On top, the app answers clearly: the booking is 403 for anyone but a woman and 400 for a solo ride; a join request or an invite to a women-only ride is 403 for anyone else; `GET /route-offers/nearby` lists women-only rides to women only. The matcher (R10) offers a women-only booking only rides with women only on them (the ride becomes women-only when she joins), and never offers anyone else a women-only ride. A woman without the preference may still share any ride. Open for the policy review: self-declaration can be abused (verifying it, for example from the NID, is the review's call), and the driver's gender is not part of it.
+
+**In this repo: SOS by SMS (Roshni, R15, FR-TR-5).** Every SOS is now kept in `sos_events` (migration `1796630022000-SosEvents`). Ops sees it at once (`sos:alert` in the ops room), the safety inbox still gets the email, and the sender's emergency contact gets an SMS: who needs help, a live-tracking link and "call 999". The link (`GET /track/:token`, no login) shows the driver's live position while the ride is under way, otherwise where the SOS was sent, plus the vehicle and its registration: first names only, never a phone number. The token is 32 random bytes; only its SHA-256 is stored, so the table cannot open anyone's page, and the link stops working after 2 hours (410). The answer to the SOS carries the link, how the SMS went (`SENT`, `FAILED` or `NO_CONTACT`) and a `tel:999` shortcut for the app's call button. It is a 503 only when neither the email nor the SMS got through. SMS still goes through the console provider (the API log and Mailpit): a real gateway needs an account.
+
+**In this repo: ride chat with masked contact (Roshni, R14, FR-TR-4, ADR-012).** Each seat has its own thread between its rider and whoever drives the ride now (`ride_messages`, migration `1796630021000-RideMessages`), so co-riders on a shared ride never read each other's messages. Anything that looks like a phone number (8 or more digits, Western or Bangla, however spaced) or an email address becomes `[number hidden]` / `[email hidden]` before the message is stored (`trips/chat-text.ts`): the raw contact is never kept, so no fare is haggled outside the app. Messages are append-only. Both sides write while the ride is under way and the seat is live; afterwards the thread is read-only, and Support / Admin can read it for a complaint. Sending is a REST call; the other side gets `chat:message` in their own socket room (`rider:{id}`, which riders now join on connect, or `driver:{id}`), never in the ride's room.
+
+**In this repo: breakdown handover (Roshni, R13, FR-HO-1..5).** A driver whose vehicle breaks down mid-trip reports it (`trips/handover.service.ts`): the ride goes to `AWAITING_HANDOVER` and `ride_legs` (migration `1796630020000-RideLegs`) records the first driver's leg up to the breakdown point. The drivers told are the ones dispatch would offer a ride at that point (`DispatchService.findCandidatesNear`: verified, online, free, in good standing, below the dues limit), keeping only those with a seat for every passenger of the ride (a smaller vehicle shrinks the ride's free seats). Taking over locks the ride row, then the driver row; the ride's own database guards and `uq_rides_one_active_per_driver` make sure exactly one driver wins and none holds two trips. Every passenger moves with the ride at their locked fare, and at drop-off each fare is split between the drivers by the metres each drove that passenger (straight lines, like the pickup ETA). If nobody takes over within 10 minutes, a job (`HANDOVER_TIMEOUT_ENABLED`) ends the ride as `HANDOVER_FAILED`: a passenger on board is dropped at the breakdown and pays only the share of the trip they rode (their full fare stays in `pricing_snapshot.handoverFailed`), and a passenger still waiting is cancelled without a fee. The database keeps every fare above zero, so a breakdown right at the pickup charges Tk 0.01. A leg is written once and ended at most once: the `ride_legs_guard` trigger refuses any other change and every delete.
+
+**In this repo: complaint evidence and the evidence pack (Roshni, R12, FR-TS-1/2).** The reporter of a support case, or Support / Admin, attach photos and documents to it while it is open (`case_evidence`, migration `1796630019000-CaseEvidence`). Files follow the same rules as driver papers (`common/files/stored-file.ts`: JPEG, PNG or PDF judged by content, 2 MB, a safe file name) and live in Postgres until object storage exists. Evidence is append-only (the `forbid_update_delete` trigger that guards `audit_logs`) and keeps each file's SHA-256. An officer exports the case as one PDF (`trust/evidence-pack.ts`, pdfkit): the case and its parties, the ride with each passenger's pickup, drop-off and fare, strikes from the case, its audit history, and every file with its hash, pictures drawn in. Each export is written to `audit_logs` with the PDF's own SHA-256 before the file is sent. The built-in PDF fonts have Latin letters only, so Bangla text prints as `?` in the pack (it stays readable in the case itself); a Unicode font file would fix that.
+
+**In this repo: flood reports (Roshni, R11, FR-FL-1/3).** Riders and drivers report deep water where they are (`flood_reports`, migration `1796630018000-FloodReports`) and confirm or deny it (`flood_votes`). The README §15 rule, decided in `flood/flood-report.ts`:
+
+- a report is confirmed by 3 distinct people net of denials, the reporter counting as the first, or at once when the reporter is trusted: a driver with no active strike and 100 or more completed trips (worked out when they report);
+- votes are taken once per person, only from within 500 m of the water (the position the phone sends), only in the report's first 60 minutes, and not on one's own report;
+- a report lasts 3 hours and an Admin can remove a false one with a reason; both are checked in the query, so nothing has to run on a timer;
+- a second report within 100 m of a live one is refused, to gather votes on one report.
+
+`ReportedFloodHazardSource.confirmedHazards()` turns each confirmed, live report into a bike ban at its point, so a BIKE quote or booking whose route passes within the 50 m corridor is refused with the reporter's note (or the coordinates) as the place. A denial that drops a report below 3 lifts the ban.
+
+**In this repo: automatic matching (Roshni, R10, FR-SH-2).** A Share booking first tries to join a ride already under way (README §12 "Matching"), with straight-line travel times at `PICKUP_ETA_SPEED_KMH` until a road-routing matrix exists. A job (`SharedMatchingService`, every 2 s, `SHARED_MATCHING_ENABLED`) takes each waiting Share booking of the last 15 minutes and scores:
+
+- running shared rides of the same vehicle type with enough free seats whose driver is online and within 2 km of the pickup. Their stops (pickups still to make, then drop-offs) are put in nearest-first order, since no stop order is stored yet;
+- open route offers of the same type that pass within 500 m of both the pickup and the drop-off, in that order, and end at the offer's destination.
+
+The new pickup and drop-off are tried at every place in the plan (pickup first, the other stops keep their order). A place is refused when the pickup is more than 10 minutes away, or anyone, the new rider included, would arrive later than min(10 min, 40% of their solo trip time) allows. The least added time wins, then the better rated driver (`matching.ts`). The winner's driver gets an ordinary join request with the fare the rider booked and 12 s to answer (FR-SH-5), plus what both sides are shown (`join_requests.match_info`: added minutes, pickup and arrival ETA, co-riders; migration `1796630017000-SharedMatching`). If the driver accepts, the seat transaction moves the rider and cancels the booking (`JOINED_ANOTHER_RIDE`). Meanwhile dispatch keeps searching, so when nothing fits or the driver says no, the booking becomes a new shared ride (step 5). A driver is asked once per booking (`booking_ride_id`); a rider who cancelled the booking or got a driver meanwhile is never seated by an old request, and a rider's own join request replaces the matcher's.
 
 Logins and phone codes are limited per phone and per network ([limits](#limits-on-logins-and-codes-readme-18)). Not built yet: a general rate limit in front of the API. The request log saves at most 120 requests a minute from users who aren't logged in, but nothing else slows a flood of requests.
 

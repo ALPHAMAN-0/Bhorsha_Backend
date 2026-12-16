@@ -45,6 +45,7 @@ function setup() {
     { rideChanged: vi.fn() } as never,
     floodCheck as unknown as FloodRouteCheck,
     { enabled: false, startRun: vi.fn(), closeRun: vi.fn().mockResolvedValue([]), notifyWithdrawn: vi.fn() } as never, // dispatch off
+    { enabled: false } as never, // women-only sharing (R16): off
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();

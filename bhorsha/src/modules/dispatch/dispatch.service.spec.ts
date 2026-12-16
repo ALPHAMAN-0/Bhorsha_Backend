@@ -23,7 +23,15 @@ interface Attempt {
  * ride, its attempts and a list of drivers near the pickup, so the engine's decisions can be
  * followed without Postgres (the e2e specs run the real SQL).
  */
-function world(opts: { drivers?: Record<number, number>; env?: Record<string, string>; blocked?: number[] } = {}) {
+function world(
+  opts: {
+    drivers?: Record<number, number>;
+    env?: Record<string, string>;
+    blocked?: number[];
+    /** Drivers with "heading home" on (R8): driverId -> where they are going. */
+    home?: Record<number, { lat: string; lng: string }>;
+  } = {},
+) {
   const drivers = opts.drivers ?? { 1: 0.5, 2: 0.8, 3: 1.1, 4: 1.4, 5: 1.7, 6: 2, 7: 2.4 }; // driverId -> km
   const ride = { id: 10, status: 'REQUESTED', vehicleType: 'CAR', dispatchStatus: 'SEARCHING', round: 1, ageSeconds: 1 };
   const attempts: Attempt[] = [];
@@ -57,7 +65,7 @@ function world(opts: { drivers?: Record<number, number>; env?: Record<string, st
       return attempts.filter((a) => a.status === 'ACCEPTED').map((a) => ({ driverId: a.driverId }));
     }
     if (sql.includes('FROM ride_passengers') && sql.includes('pickup_lat')) {
-      return [{ lat: '23.78', lng: '90.4' }];
+      return [{ lat: '23.78', lng: '90.4', dropLat: '23.83', dropLng: '90.4' }]; // about 5.6 km north
     }
     if (sql.includes('FROM driver_profiles dp')) {
       const [ids, , excluded] = p as [number[], string, number[]];
@@ -65,6 +73,7 @@ function world(opts: { drivers?: Record<number, number>; env?: Record<string, st
         .filter((id) => !excluded.includes(id) && !(opts.blocked ?? []).includes(id))
         .map((driverId) => ({
           driverId, idleSince: new Date('2026-12-08T08:00:00Z'), rating: 4.5, reserved: reserved.has(driverId),
+          homeLat: opts.home?.[driverId]?.lat ?? null, homeLng: opts.home?.[driverId]?.lng ?? null,
         }));
     }
     if (sql.includes('INSERT INTO dispatch_attempts')) {
@@ -494,5 +503,20 @@ describe('DispatchService: off (DISPATCH_ENABLED=false)', () => {
   it('reports itself off, so trips keep the pull model', () => {
     expect(world({ env: { DISPATCH_ENABLED: 'false' } }).service.enabled).toBe(false);
     expect(world().service.enabled).toBe(true);
+  });
+});
+
+describe('DispatchService: heading home (R8)', () => {
+  it('skips a driver heading home when the ride goes the other way', async () => {
+    // Driver 1 is going south; the ride goes north, so driver 2 gets the offer.
+    const w = world({ drivers: { 1: 0.5, 2: 0.9 }, home: { 1: { lat: '23.70', lng: '90.40' } } });
+    await w.service.advance(10);
+    expect(w.status()).toEqual(['S1:d2:OFFERED']);
+  });
+
+  it('offers to a driver heading home when the ride takes them there', async () => {
+    const w = world({ drivers: { 1: 0.5, 2: 0.9 }, home: { 1: { lat: '23.835', lng: '90.40' } } });
+    await w.service.advance(10);
+    expect(w.status()).toEqual(['S1:d1:OFFERED']);
   });
 });

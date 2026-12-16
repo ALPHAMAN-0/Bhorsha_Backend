@@ -29,6 +29,15 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /vehicles/:id': 'Looked at a vehicle',
   'PATCH /vehicles/:id': "Changed a vehicle's registration",
   'DELETE /vehicles/:id': 'Removed a vehicle',
+  'GET /drivers/me/documents': 'Looked at their driver papers',
+  'POST /drivers/me/documents': 'Uploaded a driver paper',
+  'GET /drivers/:id/documents': "Looked at a driver's papers",
+  'GET /driver-documents': 'Looked at the papers waiting for review',
+  'GET /driver-documents/:id/file': 'Opened a driver paper',
+  'PATCH /driver-documents/:id': 'Approved or rejected a driver paper',
+  'GET /drivers/me/heading-home': 'Checked their heading-home filter',
+  'POST /drivers/me/heading-home': 'Turned on heading home',
+  'DELETE /drivers/me/heading-home': 'Turned off heading home',
 
   // pricing
   'GET /fare-rules': 'Looked at the fare rules',
@@ -42,6 +51,11 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /zone-rules/:id': 'Looked at a zone rule',
   'PATCH /zone-rules/:id': 'Changed a zone rule',
   'DELETE /zone-rules/:id': 'Removed a zone rule',
+  'POST /flood-reports': 'Reported deep water',
+  'GET /flood-reports/nearby': 'Looked for flood reports nearby',
+  'POST /flood-reports/:id/votes': 'Confirmed or denied a flood report',
+  'GET /flood-reports': 'Looked at all flood reports',
+  'DELETE /flood-reports/:id': 'Removed a false flood report',
 
   // trips
   'GET /rides/quote': 'Checked a fare',
@@ -60,6 +74,15 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /rides/:id/passengers/:pid/no-show': 'Marked a rider as a no-show',
   'POST /rides/:id/passengers/:pid/change': "Recorded change they couldn't give",
   'POST /ratings': 'Rated the trip',
+  'POST /rides/:id/breakdown': 'Reported a breakdown on the ride',
+  'GET /handovers/open': 'Looked for broken-down rides to take over',
+  'POST /rides/:id/handover/accept': 'Took over a broken-down ride',
+  'GET /rides/:id/handover': "Looked at the ride's handover",
+  'POST /rides/:id/chat': 'Wrote in the ride chat',
+  'GET /rides/:id/chat': 'Read the ride chat',
+  'GET /track/:token': 'Opened an SOS live-tracking link',
+  'GET /users/me/gender': 'Looked at their gender for women-only sharing',
+  'PUT /users/me/gender': 'Set their gender for women-only sharing',
 
   // sharing
   'GET /route-offers/nearby': 'Looked for shared rides nearby',
@@ -70,6 +93,10 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'POST /join-requests/:id/accept': 'Accepted a join request',
   'POST /join-requests/:id/decline': 'Declined a join request',
   'POST /rides/:id/invites': 'Invited a rider to share the ride',
+  'POST /rides/:id/share-prompt': 'Asked their rider to share the ride',
+  'GET /rides/:id/share-prompt': "Looked at the ride's share question",
+  'POST /share-prompts/:id/accept': 'Agreed to share the ride',
+  'POST /share-prompts/:id/decline': 'Said no to sharing the ride',
 
   // safety
   'POST /rides/:id/sos': 'Pressed SOS on the ride',
@@ -82,6 +109,10 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /cases/:id/logs': "Read a case's activity",
   'PATCH /cases/:id': 'Updated a case',
   'DELETE /cases/:id': 'Withdrew a case',
+  'POST /cases/:id/evidence': 'Attached evidence to a case',
+  'GET /cases/:id/evidence': "Looked at a case's evidence",
+  'GET /cases/:id/evidence/:evidenceId/file': 'Opened a piece of evidence',
+  'GET /cases/:id/evidence-pack': 'Exported a case as a PDF',
   'POST /strikes': 'Gave a strike',
   'GET /strikes': 'Looked at strikes',
   'GET /strikes/:id': 'Looked at a strike',

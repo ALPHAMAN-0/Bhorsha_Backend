@@ -56,6 +56,7 @@ function setup(dispatchOn = false) {
     { rideChanged } as never,
     { assertOffered: vi.fn(), availability: vi.fn() } as never,
     dispatch as never,
+    { enabled: false } as never, // women-only sharing (R16): off
   );
   const internals = service as unknown as Record<string, unknown>;
   internals.releaseWaitingBooking = vi.fn();

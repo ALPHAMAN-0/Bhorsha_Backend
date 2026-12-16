@@ -11,11 +11,15 @@ import { RideInvitesController } from './ride-invites.controller.js';
 import { RideInvitesService } from './ride-invites.service.js';
 import { RouteOffersController } from './route-offers.controller.js';
 import { RouteOffersService } from './route-offers.service.js';
+import { SharePromptsController } from './share-prompts.controller.js';
+import { SharePromptsService } from './share-prompts.service.js';
+import { SharedMatchingService } from './shared-matching.service.js';
 
 /**
- * Owns route_offers and join_requests: the driver's "going this way" offers and
- * invites, the rider's join requests, and the seat transaction that turns an
- * accepted request into a seat.
+ * Owns route_offers, join_requests and share_prompts: the driver's "going this way" offers and
+ * invites, the rider's join requests, the seat transaction that turns an accepted request into a
+ * seat, the driver's question to a solo rider to open the ride for sharing (R9), and the matcher
+ * that offers a waiting Share booking to a ride already under way (R10).
  */
 @Module({
   imports: [
@@ -25,7 +29,7 @@ import { RouteOffersService } from './route-offers.service.js';
     FloodModule, // a join request is refused when its vehicle type is banned on the route (S12)
     TripsModule, // the seat transaction writes rides and ride_passengers through RidesService
   ],
-  controllers: [RouteOffersController, RideInvitesController, JoinRequestsController],
-  providers: [RouteOffersService, RideInvitesService, JoinRequestsService],
+  controllers: [RouteOffersController, RideInvitesController, JoinRequestsController, SharePromptsController],
+  providers: [RouteOffersService, RideInvitesService, JoinRequestsService, SharePromptsService, SharedMatchingService],
 })
 export class SharingModule {}

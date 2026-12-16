@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { VehicleType } from '../fleet/vehicle-type.js';
 import type { Area } from './geometry.js';
 import { DEFAULT_DEEP_WATER_BANS, rowArea, ZoneRuleKind } from './zone-rule.js';
+import { toFloodHazard } from './flood-report.js';
+import { FloodReportsService } from './flood-reports.service.js';
 import { ZoneRulesService } from './zone-rules.service.js';
 
 /** A confirmed, unexpired deep-water spot (or area) that a route may pass. */
@@ -43,17 +45,18 @@ export class ZoneRuleHazardSource extends FloodHazardSource {
 }
 
 /**
- * The second source, for the riders' and drivers' flood reports (README §15 "Confirmation rule").
- *
- * TODO(R11): user flood reports and voting are task R11. Implement confirmedHazards here: return
- * the reports that reached confirmation (3 distinct votes within 60 minutes net of denials, or one
- * trusted reporter) and have not expired (3 hours), as FloodHazard with bans [BIKE]. Until then it
- * returns nothing, so only zone rules block routes.
+ * The second source, the riders' and drivers' flood reports (R11, README §15 "Confirmation rule"):
+ * reports confirmed by 3 people within their first hour net of denials, or by one trusted driver,
+ * not removed and not older than 3 hours. Each bans bikes within the corridor of its point.
  */
 @Injectable()
 export class ReportedFloodHazardSource extends FloodHazardSource {
-  async confirmedHazards(): Promise<FloodHazard[]> {
-    return [];
+  constructor(private readonly reports: FloodReportsService) {
+    super();
+  }
+
+  async confirmedHazards(at: Date = new Date()): Promise<FloodHazard[]> {
+    return (await this.reports.confirmedAt(at)).map(toFloodHazard);
   }
 }
 

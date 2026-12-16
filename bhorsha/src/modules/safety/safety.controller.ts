@@ -19,10 +19,12 @@ export class SafetyController {
   @Audit('SOS_SENT', 'rides')
   @Post('rides/:id/sos')
   @ApiOperation({
-    summary: 'Send an SOS for a ride you are on (emailed to the safety inbox)',
+    summary: 'Send an SOS for a ride you are on (ops, the safety inbox and your emergency contact)',
     description:
+      'Ops sees it live (sos:alert); the safety inbox gets an email; your emergency contact gets an SMS with a ' +
+      'live-tracking link (valid 2 hours). The answer has the link, how the SMS went and the 999 shortcut. ' +
       '404 if the ride does not exist, 403 if you are not its driver or one of its riders, ' +
-      '503 if the email could not be sent.',
+      '503 if neither the email nor the SMS could be sent.',
   })
   @ApiHeader({ name: 'x-user-id', description: 'Passenger User ID', required: false, example: '3' })
   async triggerRideSos(
@@ -37,10 +39,10 @@ export class SafetyController {
   @Audit('SOS_SENT', 'users')
   @Post('sos')
   @ApiOperation({
-    summary: 'Send an SOS, with or without a ride (emailed to the safety inbox)',
+    summary: 'Send an SOS, with or without a ride (ops, the safety inbox and your emergency contact)',
     description:
       'ride_id is optional. When given, it must be a ride you are on (404 / 403 otherwise). ' +
-      '503 if the email could not be sent.',
+      'Same alerts as POST /rides/:id/sos. 503 if neither the email nor the SMS could be sent.',
   })
   @ApiBody({ type: TriggerSosDto, examples: SOS_EXAMPLES })
   @ApiHeader({ name: 'x-user-id', description: 'Passenger User ID', required: false, example: '3' })

@@ -9,6 +9,7 @@ import {
   ReportedFloodHazardSource,
   ZoneRuleHazardSource,
 } from './flood-hazard-source.js';
+import type { FloodReportsService } from './flood-reports.service.js';
 import { FloodRouteCheck } from './flood-route-check.service.js';
 import { StraightLineRoutePlanner } from './route-planner.js';
 import { ZoneRuleKind, type ZoneRuleRow } from './zone-rule.js';
@@ -183,8 +184,19 @@ describe('hazard sources', () => {
     ]);
   });
 
-  it('the R11 source returns nothing until it is built, and the composite merges both', async () => {
-    expect(await new ReportedFloodHazardSource().confirmedHazards()).toEqual([]);
+  it('the R11 source turns confirmed flood reports into bike bans, and the composite merges both', async () => {
+    const at = new Date('2026-07-01T10:00:00Z');
+    const confirmedAt = vi.fn(async () => [{ id: 7, lat: '23.780000', lng: '90.410000', note: 'Shantinagar' }]);
+    const source = new ReportedFloodHazardSource({ confirmedAt } as unknown as FloodReportsService);
+    expect(await source.confirmedHazards(at)).toEqual([
+      {
+        source: 'report:7',
+        area: { kind: 'circle', center: { lat: 23.78, lng: 90.41 }, radiusM: 0 },
+        bans: [VehicleType.BIKE],
+        description: 'Shantinagar',
+      },
+    ]);
+    expect(confirmedAt).toHaveBeenCalledWith(at);
     const zones = { confirmedHazards: async () => [pond(0)] } as unknown as ZoneRuleHazardSource;
     const reported = { confirmedHazards: async () => [pond(10)] } as unknown as ReportedFloodHazardSource;
     expect(await new CompositeFloodHazardSource(zones, reported).confirmedHazards()).toHaveLength(2);

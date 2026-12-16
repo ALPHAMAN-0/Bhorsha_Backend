@@ -80,6 +80,7 @@ function setup(
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     { assertOffered } as never,
     { rideChanged } as unknown as RealtimeService,
+    { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
   );
   return { service, ridesService, rideChanged, runner, query, assertOffered, preflight };
 }

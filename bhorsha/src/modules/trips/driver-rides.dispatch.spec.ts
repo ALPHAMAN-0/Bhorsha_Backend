@@ -15,7 +15,7 @@ const offer: OfferView = {
   fareTk: 185.5, pickupDistanceKm: 1.23, pickupEtaSeconds: 222,
 };
 
-function setup(opts: { dispatchOn?: boolean; hasOffer?: boolean; profile?: object } = {}) {
+function setup(opts: { dispatchOn?: boolean; hasOffer?: boolean; profile?: object; home?: { lat: number; lng: number } } = {}) {
   const { dispatchOn = true, hasOffer = true, profile = {} } = opts;
   const query = vi.fn((sql: string, _params?: unknown[]) => {
     if (sql.includes('FROM rides') && sql.includes('FOR UPDATE')) {
@@ -53,6 +53,7 @@ function setup(opts: { dispatchOn?: boolean; hasOffer?: boolean; profile?: objec
     new CancellationPolicy({ get: () => undefined } as unknown as ConfigService),
     { rideChanged: vi.fn() } as never,
     dispatch as never,
+    { destinationOf: vi.fn().mockResolvedValue(opts.home ?? null) } as never,
   );
   return { service, dispatch, query, dataSource };
 }
@@ -125,5 +126,29 @@ describe('DriverRidesService.findOpen with dispatch on (S10)', () => {
     await withLocation.service.findOpen(20);
     expect(withLocation.dataSource.query).toHaveBeenCalledTimes(1);
     expect(dataSource.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('DriverRidesService.findOpen with heading home on (R8)', () => {
+  const north = {
+    rideId: 8, vehicleType: 'CAR', isShared: false, seatsFree: 0, farePaisa: '18550', distanceKm: '0.50',
+    pickupLat: '23.780000', pickupLng: '90.400000', dropLat: '23.830000', dropLng: '90.400000',
+  };
+  const south = { ...north, rideId: 9, dropLat: '23.730000' };
+  const pull = (home?: { lat: number; lng: number }) => {
+    const ctx = setup({ dispatchOn: false, profile: { lastLat: 23.78, lastLng: 90.4 }, home });
+    ctx.dataSource.query.mockResolvedValue([north, south]);
+    return ctx;
+  };
+
+  it('lists every nearby request while heading home is off, without the coordinates', async () => {
+    const open = await pull().service.findOpen(20);
+    expect(open.map((r) => r.rideId)).toEqual([8, 9]);
+    expect(open[0]).toEqual({ rideId: 8, vehicleType: 'CAR', isShared: false, seatsFree: 0, distanceKm: 0.5, fareTk: 185.5 });
+  });
+
+  it('keeps only the requests towards home while it is on', async () => {
+    const open = await pull({ lat: 23.9, lng: 90.4 }).service.findOpen(20);
+    expect(open.map((r) => r.rideId)).toEqual([8]);
   });
 });

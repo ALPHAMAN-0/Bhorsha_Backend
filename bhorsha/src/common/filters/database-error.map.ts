@@ -103,6 +103,21 @@ const CONSTRAINT_MESSAGES: Record<
     status: HttpStatus.BAD_REQUEST,
     message: 'The emergency contact phone must look like +8801712345678',
   },
+  uq_driver_documents_one_pending: {
+    message: 'Another upload of this document arrived at the same time: try again',
+  },
+  uq_driver_documents_one_approved: {
+    message: 'This document was approved by someone else at the same time',
+  },
+  uq_flood_votes_one_per_user: { message: 'You have already voted on this flood report' },
+  uq_ride_legs_one_open: { message: 'This ride was handed over at the same time: try again' },
+  uq_ride_legs_ride_leg: { message: 'This ride was handed over at the same time: try again' },
+  ck_ride_legs_frozen: { message: 'A leg of a ride is never changed once it ended' },
+  ck_ride_passengers_women_only: { message: 'This ride is for women only', status: HttpStatus.FORBIDDEN },
+  ck_rides_women_only: { message: 'This ride has a rider who is not a woman: it cannot take a women-only booking' },
+  ck_rides_women_only_shared: { message: 'women_only needs a shared ride' },
+  ck_users_gender: { message: 'gender must be FEMALE, MALE or OTHER', status: HttpStatus.BAD_REQUEST },
+  ck_users_gender_women_only: { message: 'You are on a women-only ride: change your gender after it ends' },
 };
 
 /** unique_violation, foreign_key_violation, check_violation */

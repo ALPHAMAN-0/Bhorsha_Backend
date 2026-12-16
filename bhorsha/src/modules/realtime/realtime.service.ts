@@ -30,6 +30,8 @@ SELECT r.status, r.driver_id AS "driverId",
 export const DEFAULT_CITY = 'dhaka';
 export const rideRoom = (rideId: number) => `ride:${rideId}`;
 export const driverRoom = (driverId: number) => `driver:${driverId}`;
+/** A rider's own room: what is for them alone, like their chat thread (R14). */
+export const riderRoom = (riderId: number) => `rider:${riderId}`;
 export const opsRoom = (city: string = DEFAULT_CITY) => `ops:${city}`;
 
 export interface RideUpdatedEvent {
@@ -163,6 +165,31 @@ export class RealtimeService {
    */
   offerWithdrawn(driverId: number, payload: Record<string, unknown>): void {
     this.emit('driver', driverRoom(driverId), 'ride:offer:withdrawn', payload);
+  }
+
+  /**
+   * `ride:handover` to the driver's own room: a ride broke down nearby and they may take it over
+   * (R13). A hint: GET /handovers/open lists what is still open, and the first to accept wins.
+   */
+  handoverToDriver(driverId: number, payload: Record<string, unknown>): void {
+    this.emit('driver', driverRoom(driverId), 'ride:handover', payload);
+  }
+
+  /** `sos:alert` to ops the moment an SOS is sent (R15, FR-TR-5): before the email and the SMS go out. */
+  sosAlert(alert: { id: number; userId: number; rideId: number | null; lat: number | null; lng: number | null; at: string }): void {
+    this.emit('ops', opsRoom(), 'sos:alert', alert);
+  }
+
+  /**
+   * `chat:message` to the two people of a chat thread (R14): the rider's own room and the driver's.
+   * Never to the ride's room, so co-riders on a shared ride do not see it. A hint: GET
+   * /rides/:id/chat is the record.
+   */
+  chatMessage(riderId: number, driverId: number | null, payload: Record<string, unknown>): void {
+    this.emit('rider', riderRoom(riderId), 'chat:message', payload);
+    if (driverId !== null) {
+      this.emit('driver', driverRoom(driverId), 'chat:message', payload);
+    }
   }
 
   private emit(kind: SocketKind, room: string, event: string, payload: unknown): void {

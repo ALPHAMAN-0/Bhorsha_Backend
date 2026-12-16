@@ -1639,20 +1639,26 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
   });
 
   // ------------------------------------------------------------------------------------------
-  // Last: its 2-second sweep also sets this run's other drivers offline.
   describe('Driver heartbeat (FR-DR-3)', () => {
     it('(heartbeat) a driver whose location stops arriving goes offline', async () => {
       const silent = await signUp('DRIVER', 'E2E Silent Driver');
       await expectCall(200, 'patch', `/drivers/${silent.id}/verify`, admin, { verification: 'VERIFIED' });
       await expectCall(200, 'patch', '/drivers/me/status', silent, { status: 'ONLINE' });
-      // The app's own sweep with a 2-second limit instead of 2 minutes, so the test need not wait.
-      const quick = new DriverHeartbeatService(app.get(DataSource), app.get(AuditLogsService), {
-        get: () => 2,
+      // The app's own sweep with a 5-minute limit. Only this driver is made silent (by moving their
+      // clock back), so the drivers of the suites running alongside stay online.
+      const sweeper = new DriverHeartbeatService(app.get(DataSource), app.get(AuditLogsService), {
+        get: () => 300,
       } as unknown as ConfigService);
-      expect(await quick.sweep()).not.toContain(silent.id); // just went online: the clock starts now
+      expect(await sweeper.sweep()).not.toContain(silent.id); // just went online: the clock starts now
 
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      expect(await quick.sweep()).toContain(silent.id);
+      await app.get(DataSource).transaction(async (m) => {
+        await m.query(`SET LOCAL session_replication_role = replica`); // set_updated_at would undo it
+        await m.query(
+          `UPDATE driver_profiles SET updated_at = now() - interval '10 minutes', last_location_at = NULL WHERE user_id = $1`,
+          [silent.id],
+        );
+      });
+      expect(await sweeper.sweep()).toContain(silent.id);
       expect((await expectCall(200, 'get', '/drivers/me', silent)).data.status).toBe('OFFLINE');
       const entries = (await expectCall(200, 'get', '/audit-logs?entity=driver_profiles&limit=20', admin)).data;
       const offline = entries.find((e: Body) => e.action === 'DRIVER_AUTO_OFFLINE' && e.entity_id === String(silent.id));
