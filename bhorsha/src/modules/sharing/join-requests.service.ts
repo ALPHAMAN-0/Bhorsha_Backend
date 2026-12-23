@@ -128,7 +128,7 @@ export class JoinRequestsService {
     const woman = viewerId !== undefined && (await this.womenOnly.genderOf(viewerId)) === 'FEMALE';
     const rows: NearbyRow[] = await this.dataSource.query(NEARBY_SQL, [woman]);
     const here = { lat, lng };
-    return rows
+    const nearest = rows
       .map((row) => ({
         kind: row.kind,
         ride_id: row.ride_id,
@@ -146,6 +146,20 @@ export class JoinRequestsService {
       .filter((item) => item.distance_km <= radiusKm)
       .sort((a, b) => a.distance_km - b.distance_km)
       .slice(0, MAX_NEARBY_RESULTS);
+    const drivers = await this.peopleById(nearest.map((item) => item.driver_id));
+    return nearest.map((item) => ({
+      ...item,
+      driver_first_name: drivers.get(item.driver_id)?.first_name,
+      driver_rating: drivers.get(item.driver_id)?.rating ?? null,
+    }));
+  }
+
+  private async peopleById(ids: number[]): Promise<Map<number, PersonRow>> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const people: PersonRow[] = await this.dataSource.query(PEOPLE_SQL, [[...new Set(ids)]]);
+    return new Map(people.map((person) => [person.id, person]));
   }
 
   /**
@@ -243,14 +257,9 @@ export class JoinRequestsService {
       `SELECT * FROM join_requests WHERE rider_id = $1 OR driver_id = $1 ORDER BY id DESC LIMIT 50`,
       [user.id],
     );
-    if (rows.length === 0) {
-      return [];
-    }
-    const ids = [...new Set(rows.flatMap((row) => [row.rider_id, row.driver_id]))];
-    const people: PersonRow[] = await this.dataSource.query(PEOPLE_SQL, [ids]);
-    const byId = new Map(people.map((person) => [person.id, person]));
+    const people = await this.peopleById(rows.flatMap((row) => [row.rider_id, row.driver_id]));
     const now = new Date();
-    return rows.map((row) => toJoinRequestView(row, now, byId));
+    return rows.map((row) => toJoinRequestView(row, now, people));
   }
 
   /**

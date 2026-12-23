@@ -412,6 +412,8 @@ describe('Driver features (e2e)', () => {
       const old = await one<{ status: string }>(`SELECT status FROM join_requests WHERE id = $1`, [matched.id]);
       expect(old.status).toBe('EXPIRED');
       expect(await matcher.matchBooking(bookingE)).toBeNull(); // the rider has a pending invite now
+      // Left waiting, it could take the seat another test counts on (also in the next run of this file).
+      await expectCall(201, 'post', `/rides/${bookingE}/cancel`, riderE);
     });
 
     it('a booking going the other way is left to dispatch, and a cancelled booking is never seated', async () => {
@@ -849,6 +851,7 @@ describe('Driver features (e2e)', () => {
       const m5 = await rider('E2E Match M5', 'MALE');
       const bookingM5 = (await expectCall(201, 'post', '/rides', m5, trip(base, 0.3, 4))).data.id as number;
       expect((await matchedRequest(bookingM5)).ride_id).toBe(mixed.rideId); // never the women-only one
+      await expectCall(201, 'post', `/rides/${bookingM5}/cancel`, m5);
     });
   });
 });
