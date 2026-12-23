@@ -1,9 +1,10 @@
 # Bhorsha Database v2.0.0: Architecture, Tables and Connections
 
 PostgreSQL 16 database for the Bhorsha course release (Architecture v3.1, section 26). The schema lives in
-`db/init/01_schema.sql` of the `bhorsha-db` kit. The Docker image `siam001/bhorsha-db:2.0.0` runs it on first start,
-and the TypeORM baseline migration `SchemaBaseline1794441600000` runs the same file, so `migration:run` on an empty
-database builds an identical schema. TypeORM runs with `synchronize: false` and only maps to it.
+`db/init/01_schema.sql` of the `bhorsha-db` kit. The Docker image `siam001/bhorsha-db:2.0.0` runs it on first start.
+It is not in this repository, so a new database needs the image: the migrations in `src/database/migrations/` only add
+to it (`pnpm migration:run`), and the counts below are those of the image. TypeORM runs with `synchronize: false` and
+only maps to the tables.
 
 | What | Count |
 | --- | --- |

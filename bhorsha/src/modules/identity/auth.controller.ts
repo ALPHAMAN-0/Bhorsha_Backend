@@ -28,7 +28,8 @@ export class AuthController {
     description:
       'The code is valid 5 minutes and allows 5 tries; only the newest code counts. One code a minute per ' +
       'phone, a few an hour per phone and per network (429 with retryAfterSeconds). Locally the code is in the ' +
-      'API log and in Mailpit (http://localhost:8025). SIGN_UP for a phone with an account is 409.',
+      'API log and in Mailpit (http://localhost:8025). The answer never tells whether the phone has an account: ' +
+      'a sign-up for one that has gets a text that says so instead of a code, and a reset for one without gets no text.',
   })
   requestOtp(@Body() dto: RequestOtpDto, @Ip() ip: string) {
     return this.auth.requestOtp(dto, ip ?? null);

@@ -77,7 +77,9 @@ export class DriverDocumentsController {
   @Get(':id/documents')
   @ApiOperation({
     summary: "A driver's documents, old uploads too (Admin / Support)",
-    description: 'What the Admin checks before PATCH /drivers/:id/verify.',
+    description:
+      'What the Admin checks before PATCH /drivers/:id/verify. vehicles has the type and registration number of ' +
+      'each vehicle, to compare with its papers.',
   })
   listForDriver(@Param('id', ParseIntPipe) driverId: number) {
     return this.documents.listForDriver(driverId);

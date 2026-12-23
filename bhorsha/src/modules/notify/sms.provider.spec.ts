@@ -41,6 +41,11 @@ describe('ConsoleSmsProvider in production (ALLOW_CONSOLE_SMS)', () => {
     expect(notify.sendEmail).not.toHaveBeenCalled();
   });
 
+  it('says that its texts only go to the log, unlike in development, where the mail catcher gets them', () => {
+    expect(new ConsoleSmsProvider({ sendEmail: vi.fn() }, false).logOnly).toBe(true);
+    expect(new ConsoleSmsProvider({ sendEmail: vi.fn() }).logOnly).toBe(false);
+  });
+
   it('survives a mail catcher that fails in development', async () => {
     vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const notify = { sendEmail: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')) };

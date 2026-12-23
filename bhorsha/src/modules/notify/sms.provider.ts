@@ -8,6 +8,8 @@ export const SMS_PROVIDER = Symbol('SMS_PROVIDER');
 /** The port every SMS gateway implements: sign-up and password codes now, SOS alerts next (R15). */
 export interface SmsProvider {
   readonly name: string;
+  /** True when a text only goes to the log. Nobody gets it, so an SOS must not call it sent. */
+  readonly logOnly?: boolean;
   /** Sends one text message; throws when the gateway did not take it. */
   send(to: string, text: string): Promise<void>;
 }
@@ -29,12 +31,15 @@ const escapeHtml = (text: string) =>
  */
 export class ConsoleSmsProvider implements SmsProvider {
   readonly name = 'console';
+  readonly logOnly: boolean;
   private readonly logger = new Logger('SMS');
 
   constructor(
     private readonly notify: Pick<NotifyService, 'sendEmail'>,
     private readonly mailCopy = true,
-  ) {}
+  ) {
+    this.logOnly = !mailCopy;
+  }
 
   async send(to: string, text: string): Promise<void> {
     if (!this.mailCopy) {

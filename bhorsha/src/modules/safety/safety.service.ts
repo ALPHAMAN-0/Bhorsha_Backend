@@ -55,14 +55,27 @@ export interface SosAlert {
   emergency: typeof EMERGENCY_CALL;
 }
 
+/** The person who sent the SOS, in their ride now: its driver, waiting for the pickup, picked up, or off it. */
+export type PersonInRide = 'DRIVING' | 'WAITING' | 'ON_BOARD' | 'LEFT';
+
 export interface TrackingView {
   status: 'LIVE';
   person_first_name: string;
   sos_at: Date;
   expires_at: Date;
-  /** The driver's live position while the ride is under way, otherwise where the SOS was sent. */
+  /** The driver's live position while the person is on the ride, otherwise where the SOS was sent. */
   position: { lat: number; lng: number; at: Date; source: 'DRIVER_LIVE' | 'SOS' } | null;
-  ride: { id: number; status: string; vehicle_type: string; vehicle_reg_no: string | null; driver_first_name: string | null } | null;
+  /** Where the SOS was sent; null when the phone gave no location. */
+  sos_position: { lat: number; lng: number } | null;
+  ride: {
+    id: number;
+    status: string;
+    person: PersonInRide;
+    vehicle_type: string;
+    /** The vehicle and the driver of now; after a driver's cancel, those the ride had at the SOS. */
+    vehicle_reg_no: string | null;
+    driver_first_name: string | null;
+  } | null;
   emergency: typeof EMERGENCY_CALL;
 }
 
@@ -110,12 +123,19 @@ SELECT s.ride_id, s.lat::float8 AS lat, s.lng::float8 AS lng, s.created_at, s.tr
        s.tracking_expires_at <= now() AS expired,
        split_part(u.full_name, ' ', 1) AS person_first_name,
        r.status AS ride_status, r.vehicle_type, r.driver_id, v.reg_no AS vehicle_reg_no,
-       split_part(d.full_name, ' ', 1) AS driver_first_name
+       split_part(d.full_name, ' ', 1) AS driver_first_name,
+       CASE WHEN r.status IN ('COMPLETED', 'CANCELLED') THEN 'LEFT'
+            WHEN r.driver_id = s.user_id THEN 'DRIVING'
+            WHEN seat.status = 'PICKED_UP' THEN 'ON_BOARD'
+            WHEN seat.status = 'CONFIRMED' THEN 'WAITING'
+            ELSE 'LEFT' END AS person
   FROM sos_events s
   JOIN users u ON u.id = s.user_id
   LEFT JOIN rides r ON r.id = s.ride_id
-  LEFT JOIN vehicles v ON v.id = r.vehicle_id
-  LEFT JOIN users d ON d.id = r.driver_id
+  LEFT JOIN vehicles v ON v.id = COALESCE(r.vehicle_id, s.vehicle_id)
+  LEFT JOIN users d ON d.id = COALESCE(r.driver_id, s.driver_id)
+  LEFT JOIN LATERAL (SELECT status FROM ride_passengers
+                      WHERE ride_id = s.ride_id AND rider_id = s.user_id ORDER BY id DESC LIMIT 1) seat ON true
  WHERE s.tracking_token_hash = $1`;
 
 const LIST_SQL = `
@@ -147,6 +167,7 @@ interface TrackRow extends PlaceRow {
   tracking_expires_at: Date;
   expired: boolean;
   person_first_name: string;
+  person: PersonInRide;
   vehicle_type: string | null;
   vehicle_reg_no: string | null;
   driver_first_name: string | null;
@@ -187,11 +208,8 @@ export class SafetyService {
     private readonly locations: LocationService,
     config: ConfigService,
   ) {
-    const publicApiUrl = config.get<string>('PUBLIC_API_URL');
-    if (!publicApiUrl && config.get<string>('NODE_ENV') === 'production') {
-      this.logger.warn('PUBLIC_API_URL is not set: SOS tracking links will point to localhost');
-    }
-    this.publicApiUrl = publicApiUrl || `http://localhost:${config.get<string>('PORT') || 3000}`;
+    // Production does not start without it (config/env.validation.ts).
+    this.publicApiUrl = config.get<string>('PUBLIC_API_URL') || `http://localhost:${config.get<string>('PORT') || 3000}`;
   }
 
   async triggerSos(userId: number, ride: SosRide | null, lat?: number, lng?: number): Promise<SosAlert> {
@@ -265,7 +283,10 @@ export class SafetyService {
     return { data, meta: { page, limit, total } };
   }
 
-  /** The public live-tracking page of an SOS, for whoever holds the link (R15). */
+  /**
+   * What the live-tracking link of an SOS shows whoever holds it (R15). Once the person has left the
+   * ride, its driver and the other riders are not followed any more.
+   */
   async track(token: string): Promise<TrackingView> {
     const [row]: TrackRow[] = looksLikeToken(token) ? await this.dataSource.query(TRACK_SQL, [tokenHash(token)]) : [];
     if (!row) {
@@ -279,13 +300,15 @@ export class SafetyService {
       person_first_name: row.person_first_name,
       sos_at: row.created_at,
       expires_at: row.tracking_expires_at,
-      position: await this.positionOf(row),
+      position: await this.positionOf(row.person === 'LEFT' ? { ...row, driver_id: null } : row),
+      sos_position: row.lat === null || row.lng === null ? null : { lat: Number(row.lat), lng: Number(row.lng) },
       ride:
         row.ride_id === null
           ? null
           : {
               id: Number(row.ride_id),
               status: row.ride_status ?? 'UNKNOWN',
+              person: row.person,
               vehicle_type: row.vehicle_type ?? 'UNKNOWN',
               vehicle_reg_no: row.vehicle_reg_no,
               driver_first_name: row.driver_first_name,
@@ -310,6 +333,10 @@ export class SafetyService {
     const phone = sender?.contact_phone;
     if (!phone) {
       return { status: 'NO_CONTACT', to: null };
+    }
+    if (this.sms.logOnly) {
+      this.logger.error(`SOS SMS to ${maskPhone(phone)} not sent: the ${this.sms.name} SMS provider only writes to the log`);
+      return { status: 'FAILED', to: maskPhone(phone) };
     }
     try {
       await this.sms.send(phone, sosSmsText(sender.first_name, rideId, url));
@@ -340,8 +367,8 @@ export class SafetyService {
       priority: 'high',
       html: `
         <div style="font-family: Arial, sans-serif; padding: 20px; border: 3px solid #d9534f; border-radius: 8px;">
-          <h2 style="color: #d9534f; margin-top: 0;">🚨 BHORSHA EMERGENCY DISPATCH ALERT</h2>
-          <p>An emergency SOS distress signal was triggered from the passenger application:</p>
+          <h2 style="color: #d9534f; margin-top: 0;">🚨 SOS from a Bhorsha user</h2>
+          <p>User #${userId} pressed SOS in the app:</p>
           <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
             <tr><td style="padding: 6px; font-weight: bold; width: 140px;">User ID:</td><td style="padding: 6px;">#${userId}</td></tr>
             <tr><td style="padding: 6px; font-weight: bold;">Ride ID:</td><td style="padding: 6px;">${rideLabel}</td></tr>${rideRows}
@@ -350,7 +377,8 @@ export class SafetyService {
             <tr><td style="padding: 6px; font-weight: bold;">Timestamp (Dhaka):</td><td style="padding: 6px;">${dhakaTime}</td></tr>
           </table>
           <div style="margin-top: 15px; padding: 10px; background-color: #f9f2f4; border-left: 4px solid #d9534f;">
-            <strong>Immediate Protocol:</strong> Emergency control center notified. 999 Police dispatch bridge alerted.
+            <strong>What to do now:</strong> call the person. Their phone number is with this alert in the ops console, under SOS.
+            Nobody has called 999: if they may be in danger, call 999 yourself.
           </div>
         </div>
       `,

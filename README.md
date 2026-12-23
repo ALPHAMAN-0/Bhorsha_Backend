@@ -102,7 +102,7 @@ These are architecture drivers, not paperwork:
 | Database | PostgreSQL + PostGIS |
 | ORM and migrations | TypeORM: entities, QueryRunner transactions, migrations only (`synchronize` off) |
 | Auth and validation | `@nestjs/jwt` with `passport-jwt`, bcrypt; class-validator and class-transformer DTOs behind a global ValidationPipe |
-| API docs and email | `@nestjs/swagger` at `/api/docs`; `@nestjs-modules/mailer`, with Mailpit locally |
+| API docs and email | `@nestjs/swagger` at `/api/docs`; our own `NotifyService` for email: SMTP to Mailpit locally, Resend when hosted |
 | Hot state and queues | Redis (GEO, pub/sub, BullMQ) |
 | Real-time | Socket.IO (websocket transport, Redis adapter) |
 | Frontend | Next.js: ops console (SSR), rider PWA, driver app (static export + Capacitor) |
@@ -112,7 +112,7 @@ These are architecture drivers, not paperwork:
 | Observability | OpenTelemetry → Grafana (Prometheus, Loki, Tempo) · Sentry |
 | Monorepo | Turborepo + pnpm |
 
-> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the schema and demo data. Locations are plain latitude and longitude, so there is no PostGIS. The code is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, not a Turborepo. Redis (optional: `REDIS_URL`, with an in-memory twin), Socket.IO (live driver location and ride hints, S9), the ledger with bKash tokenized checkout (and a fake provider for tests) and the nightly payment reconciliation are built. Next.js, Barikoi, OSRM, AWS and the observability stack are out of scope.
+> **In this repo:** the course release (§26) uses only the backend rows: NestJS 12 and TypeORM 1.x on PostgreSQL 16, which runs from a Docker image that already holds the base schema and demo data. Migrations add the rest. Locations are plain latitude and longitude, so there is no PostGIS. The API is one NestJS app in `bhorsha/` with pnpm, Vitest and oxlint, and the driver app is a Next.js static export in `driver-app/`. They are two separate pnpm projects, not a Turborepo. Redis (optional: `REDIS_URL`, with an in-memory twin), Socket.IO (live driver location and ride hints, S9), the ledger with bKash tokenized checkout (and a fake provider for tests) and the nightly payment reconciliation are built. The rider pages and the ops console are in a separate repository, `Bhorsha_Frontend`. There is no Capacitor build, and Barikoi, OSRM, AWS and the observability stack are out of scope.
 
 ## 5. Architecture Decision Records
 
@@ -336,7 +336,7 @@ stateDiagram-v2
 
 Transitions are conditional updates (`WHERE id=$1 AND status=$expected AND version=$v`); if zero rows change, the API returns 409. Handover locks the ride row, then the driver row, always in that order. If no driver takes over within 10 minutes, the ride moves from AWAITING_HANDOVER to CANCELLED with reason HANDOVER_FAILED, and passengers pay only for the distance already travelled. On a shared ride the ride stays IN_PROGRESS until the last passenger is dropped off; each passenger also has their own state ([§12](#12-shared-rides)).
 
-> **In this repo:** a database trigger allows exactly these edges; any other change fails with a 409. The course release has no dispatch offers and no handover, so it never uses OFFERING or AWAITING_HANDOVER: a ride goes REQUESTED → ACCEPTED → ARRIVED → IN_PROGRESS → COMPLETED, or to CANCELLED ([databaseSQL.md §7](bhorsha/doc/databaseSQL.md#7-enums-and-state-machines)).
+> **In this repo:** a database trigger allows these edges and three more: REQUESTED → ACCEPTED, ACCEPTED → REQUESTED and ARRIVED → REQUESTED. Any other change fails with a 409. The API never uses OFFERING: while drivers get offers, the ride stays REQUESTED, and `rides.dispatch_status` says how the search goes. When a driver cancels and the rider who booked is alone on the ride, the ride goes back to REQUESTED and a new search starts. After a breakdown a ride waits in AWAITING_HANDOVER for up to 10 minutes. [databaseSQL.md §7](bhorsha/doc/databaseSQL.md#7-enums-and-state-machines) describes the statuses of the database image; the migration `1796630010000-Dispatch` added the two edges back to REQUESTED.
 
 ### API conventions
 
@@ -376,42 +376,51 @@ bhorsha/
 
 ### In this repo
 
-The course release is backend only (§26), so this repository holds just the `apps/api` part, as one NestJS app in `bhorsha/`. The driver, rider and ops apps, `packages/` and `infra/` are out of scope, so they don't exist here. How to run the API, every endpoint and how login works are in [bhorsha/README.md](bhorsha/README.md).
+The course release is backend only (§26). This repository holds the `apps/api` part, as one NestJS app in `bhorsha/`, and the driver app in `driver-app/`. The rider and ops apps are in a separate repository, `Bhorsha_Frontend`. `packages/` and `infra/` are out of scope, so they don't exist here. How to run the API, every endpoint and how login works are in [bhorsha/README.md](bhorsha/README.md). The driver app has its own [README](driver-app/README.md), and the architecture documentation starts in [docs/README.md](docs/README.md).
 
 ```text
 Bhorsha_Backend/
 ├── README.md                    this file (Architecture v3.1)
+├── render.yaml                  free hosting of the API on Render
+├── .github/workflows/ci.yml     lint, types, tests and builds on every push and pull request
+├── docs/                        architecture documentation: arc42, C4, ADRs, traceability matrix
+├── driver-app/                  Next.js driver app: "apps/driver" in the tree above
 └── bhorsha/                     NestJS 12 API: "apps/api" in the tree above
     ├── README.md                how to run, configure and extend the API
     ├── src/
     │   ├── main.ts              /api/v1 prefix, ValidationPipe, interceptors, Swagger
     │   ├── app.module.ts        config, TypeORM (synchronize off), every module, the global filter
-    │   ├── common/              decorators, guards, exception filter, interceptors, pagination, transactions
-    │   ├── config/              env validation
+    │   ├── common/              decorators, guards, exception filter, interceptors, limits, transactions
+    │   ├── config/              env validation, CORS
+    │   ├── database/            data-source.ts, migrations/ (on top of the image's schema)
     │   └── modules/             one module per group of tables
-    │       ├── identity/        users: auth, users, driver verification
-    │       ├── fleet/           driver_profiles, vehicles: driver profile, status, location, vehicles
-    │       ├── pricing/         fare_rules: fare rules and the fare quote
-    │       ├── trips/           rides, ride_passengers, ratings: booking, the driver's ride steps, ratings
-    │       ├── sharing/         route_offers, join_requests: route offers, invites, join requests
-    │       ├── safety/          SOS (an email; there is no sos_events table yet)
-    │       ├── trust/           support_cases, strikes, appeals
-    │       ├── audit/           audit_logs
-    │       └── notify/          email over SMTP (caught by Mailpit)
+    │       ├── identity/        users, sessions, phone codes: auth, users, driver verification
+    │       ├── fleet/           driver_profiles, vehicles, driver_documents: status, location, vehicles, papers
+    │       ├── pricing/         fare_rules: fare rules, the fare quote, surge
+    │       ├── flood/           zone_rules, flood_reports: flood reports and the check of a route
+    │       ├── dispatch/        dispatch_attempts: offers of a ride to nearby drivers
+    │       ├── trips/           rides, ride_passengers, ratings: booking, the driver's ride steps, handover, chat
+    │       ├── sharing/         route_offers, join_requests: route offers, invites, join requests, matching
+    │       ├── ledger/          ledger_transfers, payment_intents: fares, dues, bKash payments, refunds
+    │       ├── realtime/        ride_breadcrumbs: Socket.IO, live locations
+    │       ├── safety/          sos_events: SOS by email and SMS, with a tracking link
+    │       ├── trust/           support_cases, strikes, appeals, suspensions
+    │       ├── audit/           audit_logs, request_logs
+    │       └── notify/          email over SMTP (Mailpit) or Resend, SMS (written to the log)
     ├── test/                    end-to-end tests (Vitest + Supertest)
-    ├── doc/                     databaseSQL.md (database reference), draw.io diagrams, setup photos
+    ├── doc/                     databaseSQL.md (database reference), DEPLOY.md, draw.io diagrams, setup photos
     ├── docker-compose.yml       PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit
     ├── .env.example             copy to .env
     └── package.json             scripts (pnpm)
 ```
 
-All the code uses the document's layout (`src/modules/<module>`), with the modules from [§8](#8-system-architecture) that the course release needs, and follows the boundary rules there. A module writes only its own tables. Other modules call it through the services it exports. The seat transaction is the one place where two modules, `sharing` and `trips`, write in the same transaction.
+All the code uses the document's layout (`src/modules/<module>`), with modules from [§8](#8-system-architecture), and aims at the boundary rules there: a module writes only its own tables, and other modules call it through the services it exports. Five modules still write a table of another module with direct SQL ([R29](docs/02-arc42/11-risks-and-technical-debt.md) lists them). Modules share one transaction where their rows must change together, for example `sharing` and `trips` for a seat, and `trips` and `ledger` for a fare.
 
-The course-release modules exist, plus `ledger`, `realtime` (location and sockets, S9), `pricing`, `flood` and `trust`. Dispatch and geo are not built yet: drivers pull open requests instead of receiving dispatch offers (S10 adds them), distances are straight-line, and SOS is an email.
+The course-release modules exist, plus `ledger`, `realtime` (location and sockets, S9), `dispatch` (offers to drivers, S10) and `flood`. There is no `geo` module: distances are straight-line. With `DISPATCH_ENABLED=false`, drivers pull open requests instead of receiving offers. An SOS is saved, emailed to the safety team and texted to the emergency contact, but the only SMS provider writes the text to the log.
 
 Each module keeps its own entities, DTOs, controllers and services and registers its entities with `TypeOrmModule.forFeature()`.
 
-**Who built what** (from the [§26 work plan](#work-plan)):
+**Who built what** (from the [§26 work plan](#work-plan), and for the later parts from the git history):
 
 | Folder in `bhorsha/src/` | Tables | Built by |
 |---|---|---|
@@ -420,15 +429,21 @@ Each module keeps its own entities, DTOs, controllers and services and registers
 | `modules/pricing/` | fare_rules | Siam: fare rules. Numman: the fare quote |
 | `modules/trips/` | rides, ride_passengers, ratings | Numman: booking, own and all rides, cancel, ratings. Roshni: open requests, accept, arrive, pickup, drop-off |
 | `modules/sharing/` | route_offers, join_requests | Numman: nearby offers, join requests, accept and decline (seat transaction). Roshni: route offers, invites |
-| `modules/safety/` | — | Numman: SOS |
+| `modules/safety/` | sos_events | Numman: SOS by email. Roshni: the saved SOS, the SMS and the tracking link (R15). Siam: the list for staff |
 | `modules/notify/` | — | Numman: the mailer |
 | `modules/trust/` | support_cases, strikes, appeals | Anyka: cases, strikes, appeals |
-| `modules/audit/` | audit_logs | Anyka: the audit-log reads |
+| `modules/audit/` | audit_logs, request_logs | Anyka: the audit-log reads. Siam: the request log (S1) |
+| `modules/dispatch/` | dispatch_attempts | Siam: ranking and offers (S10) |
+| `modules/flood/` | zone_rules, flood_reports, flood_votes | Siam: zone rules and the check of a route (S12). Roshni: flood reports and votes (R11) |
+| `modules/ledger/` | ledger and payment tables | Siam: the ledger, bKash payments, refunds and the nightly check (S3, S8) |
+| `modules/realtime/` | ride_breadcrumbs | Siam: Socket.IO and live locations (S9) |
 | `common/decorators/`, `common/guards/`, `common/filters/` | — | Siam (`guards/support-auth.ts` and `common/input.ts`: Anyka) |
-| `common/interceptors/`, `common/dto/` | — | Roshni: timing, the response envelope, pagination. Anyka: the audit interceptor (not built yet) |
-| `common/middleware/` | — | Anyka: request logging and the request ID (not built yet) |
+| `common/interceptors/`, `common/dto/` | — | Roshni: timing, the response envelope, pagination, the audit interceptor. Siam: idempotency keys |
+| `common/middleware/` | — | Roshni: request logging and the request ID. Siam: the header that names a visitor of the web app |
 | `config/` | — | Numman: env validation |
-| `database/` | — | Siam: `data-source.ts` and migrations (not built yet) |
+| `database/` | the tables of the migrations | Siam: `data-source.ts` and the migrations of the S tasks. Roshni: the migrations of the R tasks |
+
+The rows of `identity`, `fleet`, `pricing`, `trips`, `sharing`, `trust` and `notify` name the work of the course release only. `git log` shows who built their later parts, such as sessions, suspensions, handover, chat and automatic matching.
 
 ## 10. Real-Time Layer
 
@@ -650,7 +665,7 @@ shared = min(locked × (1 − share_discount),
 | Add `rides.is_shared`, `seats_total`, `seats_free` (check 0 ≤ seats_free ≤ seats_total); new tables `ride_stops`, `route_offers`, `join_requests` | Seat locking and going-this-way offers |
 | Add `users.password_hash` (bcrypt) | Password login |
 
-> **In this repo:** the course-release database is the Docker image `siam001/bhorsha-db:2.0.0`: PostgreSQL 16 with the 13 tables of §26 and demo data. [bhorsha/doc/databaseSQL.md](bhorsha/doc/databaseSQL.md) has every column, foreign key, constraint and trigger, the transactions the API must run, and the error map for the global exception filter.
+> **In this repo:** the database starts from the Docker image `siam001/bhorsha-db:2.0.0`: PostgreSQL 16 with the 13 tables of §26 and demo data. The migrations in `bhorsha/src/database/migrations/` add 26 more tables. For the 13 tables, [bhorsha/doc/databaseSQL.md](bhorsha/doc/databaseSQL.md) has every column, foreign key, constraint and trigger, the transactions the API must run, and the error map for the global exception filter.
 
 ## 18. Security and Compliance
 
@@ -679,7 +694,7 @@ shared = min(locked × (1 − share_discount),
 
 **SLO dashboards:** time to match, match success rate, offer acceptance rate, cancellation rates, ETA error, location freshness, reconciliation status.
 
-> **In this repo: course-release deployment ($0).** AWS and Terraform are out of scope (§26), and the course release must cost nothing. It runs on a laptop: the API with `pnpm start:dev`, PostgreSQL from the Docker Hub image, and Mailpit for email. If the demo ever has to be online, one Oracle Cloud Always Free VM can run the API, PostgreSQL and Caddy (for HTTPS) with docker compose.
+> **In this repo: course-release deployment ($0).** AWS and Terraform are out of scope (§26), and the course release must cost nothing. It runs on a laptop: the API with `pnpm start:dev`, PostgreSQL from the Docker Hub image, and Mailpit for email. For an online demo, `render.yaml` runs the API on Render's free plan, with the database on Neon and email through Resend. The steps and the limits are in [DEPLOY.md](bhorsha/doc/DEPLOY.md).
 
 ## 20. Getting Started
 
@@ -700,10 +715,11 @@ pnpm install
 cp .env.example .env       # Windows: copy .env.example .env
 openssl rand -base64 32    # put the result in .env as JWT_ACCESS_SECRET
 docker compose up -d       # PostgreSQL 16 with the 13 tables and demo data, plus Mailpit
+pnpm migration:run         # the tables and columns that the image does not have
 pnpm start:dev             # the API on http://localhost:3000
 ```
 
-Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)` before you start the API. If your machine ran the older v1 database image, run `docker compose down -v` once first, because the tables are created only when the data volume is empty. Step-by-step setup, the Windows commands and fixes for common errors are in [bhorsha/README.md](bhorsha/README.md#quick-start).
+Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)` before you run the migrations. If your machine ran the older v1 database image, run `docker compose down -v` once first, because the tables are created only when the data volume is empty. Step-by-step setup, the Windows commands and fixes for common errors are in [bhorsha/README.md](bhorsha/README.md#quick-start).
 
 | What | Where |
 |---|---|
@@ -735,7 +751,7 @@ Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)` before you star
 | Demo | Try this |
 |---|---|
 | Ride 4: shared car in progress, one seat left | Accept join request 4 (Tanvir's request, as Jamal) and join request 5 (Jamal's invite, as Nusrat). The first accept gets the seat; the second gets 409 |
-| Ride 5: Nusrat's shared booking, REQUESTED | As Karim, `GET /rides/open` lists it; accept it |
+| Ride 5: Nusrat's shared booking, REQUESTED | Needs `DISPATCH_ENABLED=false` in `.env`; with dispatch on, a driver sees only the rides offered to them. As Karim, `GET /rides/open` lists it; accept it |
 | Ride 7: solo bike, ACCEPTED | As Rafiq: arrive, pick up Imran with PIN 9150, drop off |
 | Route offer 2: Abul is heading home in a CNG | As Abul, accept join request 6 (Tanvir); the seat transaction creates the ride |
 | Appeal 2, on a strike Mahmud issued | Mahmud deciding it gets 403; Farhana or the admin can |
@@ -785,7 +801,7 @@ These are validated at boot with Joi; the API refuses to start on invalid config
 | `SMTP_URL` | Email |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_DSN` | Observability |
 
-> **In this repo:** `bhorsha/.env.example` holds every setting the course release uses, with working local values. Copy it to `.env` and set your own `JWT_ACCESS_SECRET`. The API checks the database settings at start-up (a custom validator instead of Joi) and refuses to start without them.
+> **In this repo:** `bhorsha/.env.example` holds every setting the course release uses, with working local values. Copy it to `.env` and set your own `JWT_ACCESS_SECRET`. The API checks the settings at start-up (a custom validator instead of Joi) and refuses to start when a required one is missing or a value is not valid.
 >
 > | Variable | Purpose |
 > |---|---|
@@ -799,9 +815,9 @@ These are validated at boot with Joi; the API refuses to start on invalid config
 > | `JWT_ACCESS_SECRET`, `JWT_ACCESS_TTL` | Signs access tokens; they last 15 minutes |
 > | `BCRYPT_ROUNDS` | Password hashing cost (12) |
 > | `ALLOW_X_USER_ID` | Development only: lets a request without a token use the `x-user-id` header. Keep `false` for the demo |
-> | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | SMTP for SOS emails (Mailpit on port 1025), in place of `SMTP_URL` |
+> | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | SMTP for all emails (Mailpit on port 1025), in place of `SMTP_URL`. With `MAIL_PROVIDER=resend` they go through Resend |
 >
-> Refresh tokens are future work (§26), so there is no `JWT_REFRESH_*`. The other variables in the table above belong to services that are out of scope. [bhorsha/README.md](bhorsha/README.md#environment-variables) explains each value.
+> This table names the basic settings. Sessions, phone codes, limits, Redis, payments, Resend, SMS, pricing, dispatch and CORS have their own. A refresh token is a random value, so there is a `JWT_REFRESH_TTL_DAYS` but no `JWT_REFRESH_SECRET`. [bhorsha/README.md](bhorsha/README.md#environment-variables) explains each value.
 
 ### Scripts
 
@@ -827,7 +843,7 @@ These are validated at boot with Joi; the API refuses to start on invalid config
 > | `pnpm test:concurrency` | The load test: 50 parallel requests for the last seat |
 > | `pnpm test:cov` | Unit tests with coverage |
 >
-> `migration:generate` and `migration:run` are added with the migrations task.
+> `pnpm migration:run`, `pnpm migration:show` and `pnpm migration:revert` build the API, then apply the migrations, list them or undo the last one. There is no `migration:generate`.
 
 ## 21. Development Workflow
 
@@ -1055,7 +1071,7 @@ The proposal's transaction scenario is joining a shared ride. In the course rele
 |---|---|
 | Middleware | LoggerMiddleware (method, path, status, duration) and a request-ID header |
 | Custom decorators | `@Public()`, `@Roles()`, `@CurrentUser()` |
-| Mailer | `@nestjs-modules/mailer`: SOS alert and trip receipt emails, caught by Mailpit |
+| Mailer | `NotifyService` (`bhorsha/src/modules/notify/`), without a mail library: SOS alert and trip receipt emails, caught by Mailpit |
 | Swagger UI | `/api/docs` with bearer auth and request examples |
 | Interceptors | TimingInterceptor (response time), TransformInterceptor (envelope), AuditInterceptor |
 | Audit log | audit_logs written for every POST, PUT, PATCH and DELETE |

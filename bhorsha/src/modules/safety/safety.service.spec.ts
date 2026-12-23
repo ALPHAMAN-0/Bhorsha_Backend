@@ -12,6 +12,7 @@ interface Fake {
   contactPhone?: string | null;
   emailed?: boolean;
   smsFails?: boolean;
+  smsLogOnly?: boolean;
   track?: Record<string, unknown> | null;
   list?: Record<string, unknown>[];
   live?: { lat: number; lng: number; at: number } | null;
@@ -36,17 +37,18 @@ function setup(fake: Fake = {}) {
     if (text.startsWith('SELECT count(*)')) return [{ total: fake.list?.length ?? 0 }];
     throw new Error(`unexpected SQL: ${text.slice(0, 50)}`);
   });
-  const notify = { sendEmail: vi.fn(async () => fake.emailed ?? true) } as unknown as NotifyService;
+  const sendEmail = vi.fn(async (_mail: { html: string }) => fake.emailed ?? true);
+  const notify = { sendEmail } as unknown as NotifyService;
   const send = vi.fn(async () => {
     if (fake.smsFails) throw new Error('gateway down');
   });
-  const sms: SmsProvider = { name: 'fake', send };
+  const sms: SmsProvider = { name: 'fake', logOnly: fake.smsLogOnly, send };
   const sosAlert = vi.fn();
   const realtime = { sosAlert } as unknown as RealtimeService;
   const locations = { stateOf: vi.fn(async () => fake.live ?? null) } as unknown as LocationService;
   const config = { get: (key: string) => (key === 'PUBLIC_API_URL' ? 'https://api.bhorsha.test' : undefined) } as unknown as ConfigService;
   const service = new SafetyService(notify, { query } as unknown as DataSource, sms, realtime, locations, config);
-  return { service, outcome, saved, send, sosAlert };
+  return { service, outcome, saved, send, sosAlert, sendEmail };
 }
 
 const ride = { id: 42, status: 'IN_PROGRESS', driver_id: 4, vehicle_id: 9 };
@@ -90,12 +92,28 @@ describe('SafetyService.triggerSos (R15)', () => {
     await expect(failed).rejects.toThrow('Call 999');
     expect(outcome[0]).toEqual([77, 'FAILED', 'FAILED', MASKED]);
   });
+
+  it('does not call a text sent that only reached the log', async () => {
+    const { service, outcome, send } = setup({ smsLogOnly: true });
+    await expect(service.triggerSos(30, ride)).resolves.toMatchObject({ sms: { status: 'FAILED', to: MASKED } });
+    expect(send).not.toHaveBeenCalled(); // the link stays out of the log too
+    expect(outcome[0]).toEqual([77, 'SENT', 'FAILED', MASKED]);
+    await expect(setup({ smsLogOnly: true, emailed: false }).service.triggerSos(30, ride)).rejects.toThrow('Call 999');
+  });
+
+  it('tells the safety inbox what to do, and that nobody has called 999', async () => {
+    const { service, sendEmail } = setup();
+    await service.triggerSos(30, ride);
+    const { html } = sendEmail.mock.calls[0][0];
+    expect(html).toContain('Nobody has called 999');
+    expect(html).not.toMatch(/dispatch|notified|alerted/i);
+  });
 });
 
 describe('SafetyService.track (R15)', () => {
   const row = {
     ride_id: 42, lat: 23.81, lng: 90.41, created_at: new Date(), tracking_expires_at: new Date(), expired: false,
-    person_first_name: 'Nusrat', ride_status: 'IN_PROGRESS', vehicle_type: 'CAR', driver_id: 4,
+    person_first_name: 'Nusrat', person: 'ON_BOARD', ride_status: 'IN_PROGRESS', vehicle_type: 'CAR', driver_id: 4,
     vehicle_reg_no: 'DHAKA-METRO-GA-11-1111', driver_first_name: 'Karim',
   };
 
@@ -103,7 +121,22 @@ describe('SafetyService.track (R15)', () => {
     const { service } = setup({ track: row, live: { lat: 23.9, lng: 90.5, at: Date.now() } });
     await expect(service.track(newTrackingToken())).resolves.toMatchObject({
       status: 'LIVE', person_first_name: 'Nusrat', position: { lat: 23.9, source: 'DRIVER_LIVE' },
-      ride: { id: 42, vehicle_reg_no: 'DHAKA-METRO-GA-11-1111', driver_first_name: 'Karim' },
+      sos_position: { lat: 23.81, lng: 90.41 },
+      ride: { id: 42, person: 'ON_BOARD', vehicle_reg_no: 'DHAKA-METRO-GA-11-1111', driver_first_name: 'Karim' },
+    });
+  });
+
+  it('stops following the driver once the person has left, though a shared ride goes on', async () => {
+    const { service } = setup({ track: { ...row, person: 'LEFT' }, live: { lat: 23.9, lng: 90.5, at: Date.now() } });
+    await expect(service.track(newTrackingToken())).resolves.toMatchObject({
+      position: { lat: 23.81, source: 'SOS' }, ride: { status: 'IN_PROGRESS', person: 'LEFT' },
+    });
+  });
+
+  it('has no position when the phone gave none and there is no ride', async () => {
+    const general = { ...row, ride_id: null, ride_status: null, vehicle_type: null, driver_id: null, person: 'LEFT', lat: null, lng: null };
+    await expect(setup({ track: general }).service.track(newTrackingToken())).resolves.toMatchObject({
+      position: null, sos_position: null, ride: null,
     });
   });
 

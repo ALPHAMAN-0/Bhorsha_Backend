@@ -1,6 +1,8 @@
 # Testing the 55 endpoints
 
-Two ways: one command that checks every endpoint, or a walk through Swagger UI that calls each one by hand.
+Two ways: one command that checks these endpoints, or a walk through Swagger UI that calls each one by hand.
+
+These are the 55 endpoints of the first release. The API has more now: Swagger lists them all, and the newer ones have their own end-to-end tests in `test/` (`pnpm test:e2e` runs everything).
 
 **Contents:** [1. One command](#1-one-command) · [2. By hand in Swagger](#2-by-hand-in-swagger) · [3. Checklist](#3-checklist-of-all-55) · [4. Reading the answers](#4-reading-the-answers)
 

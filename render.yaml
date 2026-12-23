@@ -65,7 +65,7 @@ services:
         value: fake
       - key: ALLOW_FAKE_PAYMENTS
         value: "true"
-      # Required as https when PAYMENT_PROVIDER=fake.
+      # Required, as https: the tracking link of an SOS and the fake checkout page are built from it.
       - key: PUBLIC_API_URL
         value: https://bhorsha-api.onrender.com
       # The web app page the payer comes back to (https): https://<web app>/payments/return

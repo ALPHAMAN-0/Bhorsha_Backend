@@ -192,4 +192,12 @@ describe('Suspensions (S7)', () => {
     await expectCall(200, 'delete', `/strikes/${strikeIds.at(-1)}`, officerA);
     expect((await mine())[0]).toMatchObject({ active: false, liftedReason: 'STRIKE_REVOKED' });
   });
+
+  it('an Admin who frees the account ends the suspension too', async () => {
+    strikeIds.push(await strike());
+    expect((await mine())[0]).toMatchObject({ active: true });
+    await expectCall(200, 'patch', `/users/${subject.id}`, admin, { suspendedUntil: null });
+    expect((await mine())[0]).toMatchObject({ active: false, liftedAt: null });
+    expect((await call('post', '/rides', subject, booking)).status).not.toBe(403);
+  });
 });

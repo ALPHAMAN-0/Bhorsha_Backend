@@ -185,6 +185,7 @@ describe('Driver features (e2e)', () => {
 
       const forAdmin = (await expectCall(200, 'get', `/drivers/${d.id}/documents`, adminId)).data;
       expect(forAdmin.documents).toHaveLength(3); // the superseded first copy too
+      expect(forAdmin.vehicles).toEqual([{ id: d.vehicleId, type: 'CAR', reg_no: expect.any(String) }]);
       expect(forAdmin.checklist).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ type: 'DRIVING_LICENCE', status: 'APPROVED' }),
@@ -698,6 +699,11 @@ describe('Driver features (e2e)', () => {
       expect(alert.sms.to).not.toContain(`${run}99`); // masked
       const token = String(alert.tracking_url).split('/track/')[1];
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const logged = await one<{ text: string }>(
+        `SELECT new_value::text AS text FROM audit_logs WHERE action = 'SOS_SENT' AND user_id = $1 ORDER BY id DESC LIMIT 1`, [riderId],
+      );
+      expect(logged!.text).toContain('"ride_id"');
+      expect(logged!.text).not.toContain(token); // staff read the audit log
 
       const event = await one<{ tracking_token_hash: string; sms_status: string; email_status: string; user_id: number }>(
         `SELECT tracking_token_hash, sms_status, email_status, user_id FROM sos_events WHERE id = $1`, [alert.id],
@@ -709,9 +715,26 @@ describe('Driver features (e2e)', () => {
       expect(page.status).toBe(200);
       expect(page.headers['cache-control']).toBe('no-store');
       expect(page.body.data).toMatchObject({
-        status: 'LIVE', person_first_name: 'E2E', ride: { id: rideId, status: 'ACCEPTED', vehicle_type: 'CAR' },
-        position: { source: 'DRIVER_LIVE' },
+        status: 'LIVE', person_first_name: 'E2E', ride: { id: rideId, status: 'ACCEPTED', vehicle_type: 'CAR', person: 'WAITING' },
+        position: { source: 'DRIVER_LIVE' }, sos_position: { lat: expect.closeTo(spot.lat, 5), lng: expect.closeTo(spot.lng, 5) },
       });
+      const { vehicle_reg_no: plate } = page.body.data.ride;
+      expect(plate).toEqual(expect.any(String));
+
+      // The contact opens the link in a browser, and gets a page.
+      const inBrowser = (t: string) => track(t).set('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+      const opened = await inBrowser(token);
+      expect(opened.status).toBe(200);
+      expect(opened.headers).toMatchObject({
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+        'content-security-policy': expect.stringContaining("default-src 'none'"), vary: expect.stringContaining('Accept'),
+      });
+      expect(opened.text).toMatch(/^<!doctype html>/);
+      for (const text of ['E2E sent an SOS', 'E2E has not been picked up yet', plate, 'href="tel:999"']) expect(opened.text).toContain(text);
+      expect(opened.text).not.toContain('+880');
+      const unknown = await inBrowser('x'.repeat(43));
+      expect(unknown.status).toBe(404);
+      expect(unknown.text).toContain('We do not know this link');
       expect(JSON.stringify(page.body)).not.toContain('+880'); // no phone number on the public page
       expect((await track('x'.repeat(43))).status).toBe(404);
       expect((await track('not-a-token')).status).toBe(404);
@@ -719,6 +742,11 @@ describe('Driver features (e2e)', () => {
       // The contact has no seat on the ride; a driver's general SOS gets a link too, without SMS (no contact saved).
       const general = (await expectCall(201, 'post', '/sos', driverId, {})).data;
       expect(general).toMatchObject({ ride_id: null, sms: { status: 'NO_CONTACT', to: null } });
+      expect((await track(String(general.tracking_url).split('/track/')[1])).body.data).toMatchObject({ ride: null, position: null, sos_position: null });
+
+      // An SOS of the driver about the ride follows them for as long as they drive it.
+      const byDriver = String((await expectCall(201, 'post', `/rides/${rideId}/sos`, driverId, {})).data.tracking_url).split('/track/')[1];
+      expect((await track(byDriver)).body.data).toMatchObject({ ride: { person: 'DRIVING' }, position: { source: 'DRIVER_LIVE' } });
 
       // Staff who open the console later find both, with a phone number to call.
       const officerId = await user('ADMIN', 'E2E SOS Officer');
@@ -744,6 +772,11 @@ describe('Driver features (e2e)', () => {
       expect(after.ride).toMatchObject({ id: rideId, driver_id: driverId, vehicle_reg_no: expect.any(String) });
       expect(after.ride.status).not.toBe('ACCEPTED');
       expect(after.position.source).toBe('SOS');
+      // So does the link: the contact still learns which car and driver to ask about.
+      expect((await track(token)).body.data).toMatchObject({
+        ride: { person: 'WAITING', vehicle_reg_no: plate, driver_first_name: 'E2E' }, position: { source: 'SOS' },
+      });
+      expect((await track(byDriver)).body.data).toMatchObject({ ride: { person: 'LEFT' }, position: null });
 
       // The SOS was 3 hours ago: its 2-hour link has run out.
       await db.query(
@@ -751,6 +784,22 @@ describe('Driver features (e2e)', () => {
         [alert.id],
       );
       expect((await track(token)).status).toBe(410);
+      const ended = await inBrowser(token);
+      expect(ended.status).toBe(410);
+      expect(ended.text).toContain('This link has ended');
+    });
+
+    it('follows the car while the person is in it, and stops when they get out', async () => {
+      const { riderId, driverId, rideId } = await soloRide('E2E SOS Onboard');
+      const [seat] = (await expectCall(200, 'get', `/rides/${rideId}`, riderId)).data.passengers;
+      await expectCall(200, 'post', `/rides/${rideId}/arrive`, driverId);
+      await expectCall(200, 'post', `/rides/${rideId}/passengers/${seat.id}/pickup`, driverId, { pin: seat.pickup_pin });
+      const alert = (await expectCall(201, 'post', `/rides/${rideId}/sos`, riderId, { lat: spot.lat, lng: spot.lng })).data;
+      const token = String(alert.tracking_url).split('/track/')[1];
+      expect((await track(token)).body.data).toMatchObject({ ride: { person: 'ON_BOARD' }, position: { source: 'DRIVER_LIVE' } });
+
+      await expectCall(200, 'post', `/rides/${rideId}/passengers/${seat.id}/dropoff`, driverId);
+      expect((await track(token)).body.data).toMatchObject({ ride: { person: 'LEFT' }, position: { source: 'SOS' } });
     });
   });
 

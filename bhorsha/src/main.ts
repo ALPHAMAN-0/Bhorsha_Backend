@@ -45,7 +45,7 @@ async function bootstrap() {
       'Seed users: `3` and `4` are riders, `5` is driver Karim, `2` and `10` are Support Officers, `1` is the Admin. ' +
       'When you have authorized, the token wins and `x-user-id` is ignored.',
     )
-    .addTag('Rider Domain', '13 Core Endpoints: Quotes, Booking, Join Requests, Ratings, and SOS')
+    .addTag('Rider Domain', 'Quotes, booking, join requests, ratings and SOS')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'bearer')
     // Every endpoint needs the token except the @Public() ones (register, login).
     .addSecurityRequirements('bearer')

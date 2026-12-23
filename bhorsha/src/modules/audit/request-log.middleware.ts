@@ -2,6 +2,7 @@ import { Injectable, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import { safePath } from '../../common/http/safe-path.js';
 import { type RequestLogEntry, RequestLogsService } from './request-logs.service.js';
 
 /** Render's health check calls GET /api/v1 every few seconds. It is nobody's request. */
@@ -21,10 +22,6 @@ const QUERY_IN_TEXT = /\?[^\s?#]*=[^\s#]*/g;
  * saved only when they fail. Thousands of identical rows a day would tell a case nothing.
  */
 const QUIET_WHEN_OK = new Set(['PUT /api/v1/drivers/me/location']);
-/** Path parts kept as they are: words (rides, cancel) and numeric IDs. */
-const WORD = /^[a-z][a-z_-]{0,39}$/i;
-const ID = /^\d{1,9}$/;
-const PREFIX = '/api/v1';
 
 /** Set on a request once this middleware has taken it, so it is never saved twice. */
 const COUNTED = Symbol('request-log');
@@ -185,16 +182,6 @@ function positive(value: unknown): number | null {
   const n =
     typeof value === 'number' ? value : typeof value === 'string' && /^\d{1,10}$/.test(value) ? Number(value) : 0;
   return Number.isSafeInteger(n) && n >= 1 && n <= INT_MAX ? n : null;
-}
-
-/**
- * The path with every part that is not a word or a numeric ID replaced by ":x": a phone
- * number, a token or an email typed into an address is not kept. /api/v1/rides/47/cancel stays.
- */
-export function safePath(path: string): string {
-  const rest = path.startsWith(`${PREFIX}/`) ? path.slice(PREFIX.length) : path;
-  const kept = rest.split('/').map((part) => (part === '' || WORD.test(part) || ID.test(part) ? part : ':x'));
-  return (rest === path ? '' : PREFIX) + kept.join('/');
 }
 
 /**

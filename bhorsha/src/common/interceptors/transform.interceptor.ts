@@ -34,12 +34,16 @@ export class TransformInterceptor implements NestInterceptor {
   intercept(
     context: ExecutionContext,
     next: CallHandler,
-  ): Observable<ApiResponse | undefined> {
+  ): Observable<ApiResponse | string | undefined> {
     const response = context.switchToHttp().getResponse<Response>();
     return next.handle().pipe(
       map((body: unknown) => {
         if (response.statusCode === Number(HttpStatus.NO_CONTENT)) {
           return undefined;
+        }
+        // A page for people (GET /track/:token in a browser) goes out as it is.
+        if (typeof body === 'string' && String(response.getHeader('Content-Type')).startsWith('text/html')) {
+          return body;
         }
         const message =
           response.statusCode === Number(HttpStatus.CREATED) ? 'Created' : 'OK';

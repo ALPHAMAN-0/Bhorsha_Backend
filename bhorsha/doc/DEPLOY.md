@@ -43,7 +43,7 @@ The last line should say `ALL CHECKS PASSED`.
 - **Running it again does nothing.** If the tables are already there, the script stops without changing anything.
 - **Fresh demo data:** the demo join requests and route offers expire 2 hours after loading, the same as locally. Add `--reset` to delete everything and load a fresh seed. It asks you to type `RESET` first.
 
-**Then the migrations.** The image holds only the base schema, and the API needs what the files in `src/database/migrations/` add (today: the request log, idempotency keys, the ledger, payments, phone codes and sessions, suspensions, and new `users` columns). Without them login fails. Run this from the `bhorsha/` folder, with the same Neon values (the direct host, not `-pooler`):
+**Then the migrations.** The image holds only the base schema, and the API needs what the files in `src/database/migrations/` add (among others: the request log, idempotency keys, the ledger, payments, phone codes and sessions, suspensions, dispatch, flood reports, driver papers, chat and SOS alerts). Without them login fails. Run this from the `bhorsha/` folder, with the same Neon values (the direct host, not `-pooler`):
 
 ```bash
 DB_HOST=ep-xxxx.ap-southeast-1.aws.neon.tech DB_PORT=5432 DB_USER=neondb_owner DB_PASSWORD='PASSWORD' DB_NAME=neondb DB_SSL=true pnpm migration:run
@@ -55,7 +55,7 @@ Values in the shell win over your local `.env`, so this goes to Neon, not to Doc
 
 1. Push this repo to GitHub. Render reads `render.yaml` from the branch you pick.
 2. Sign up at [render.com](https://render.com) with GitHub. Go to **New → Blueprint** and pick the `Bhorsha_Backend` repo.
-3. Render asks for four values. Take each one from the Neon connection string:
+3. Render asks for the values marked `sync: false` in `render.yaml`. Take the first four from the Neon connection string:
 
    | Render asks for | Part of the string | Example |
    |---|---|---|
@@ -64,13 +64,33 @@ Values in the shell win over your local `.env`, so this goes to Neon, not to Doc
    | `DB_PASSWORD` | after `:`, up to `@` | `PASSWORD` |
    | `DB_NAME` | after the last `/`, up to `?` | `neondb` |
 
-   `render.yaml` sets everything else. Render generates `JWT_ACCESS_SECRET` itself, so there is no secret to make up.
+   In production the API refuses to start without these four:
+
+   | Render asks for | Value |
+   |---|---|
+   | `RESEND_API_KEY`, `MAIL_FROM` | From [Email (Resend)](#email-resend) below |
+   | `PAYMENT_RETURN_URL` | The page the payer comes back to: `https://<web app>/payments/return` |
+   | `CORS_ORIGINS` | The addresses of the web app and the driver app, separated by a comma |
+
+   The API also runs without these three:
+
+   | Render asks for | Value |
+   |---|---|
+   | `DRIVER_PAYMENT_RETURN_URL` | `https://<driver app>/payments/return`, for dues that a driver pays. Without it, drivers come back to the web app's page |
+   | `WEB_GATEWAY_SECRET` | The same value as in the settings of the web app's server (`openssl rand -hex 32`). With it, the limits per network count each visitor of the web app, not its server |
+   | `REDIS_URL` | The `rediss://` address of a Redis. Without it, live locations stay in the API's memory, which is right for one instance |
+
+   `render.yaml` sets everything else, and Render generates `JWT_ACCESS_SECRET` itself.
+
+   Render asks only when it creates the Blueprint. In a service that already exists it [ignores new `sync: false` values](https://render.com/docs/blueprint-spec), so add the missing ones by hand under **Environment** before the next deploy.
 4. Click **Apply**. The first build takes a few minutes.
 
 When it's live, the URLs are (the name may differ if `bhorsha-api` is taken):
 
 - Health check: `https://bhorsha-api.onrender.com/api/v1` returns `"Hello World!"`
 - Swagger: `https://bhorsha-api.onrender.com/api/docs`
+
+If the name differs, set `PUBLIC_API_URL` to your address (`https://…`, without `/api/v1`). `render.yaml` sets it to `https://bhorsha-api.onrender.com`. The checkout page of the fake payment provider and the tracking link of an SOS are built from it.
 
 Log in with `POST /auth/login` as the seed admin: phone `+8801700000001`, password `Bhorsha@123`.
 
@@ -102,7 +122,7 @@ The request log saves each client's IP address, and the login and phone-code lim
 
 Render doesn't document how many proxies there are (one [community report](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981) found 3), and it adds to `X-Forwarded-For` without clearing what the client sent. A number that is too high lets a client write any address it likes, so find the smallest one that works:
 
-1. In the Render dashboard, add `TRUST_PROXY` = `1` under **Environment**, and let it redeploy.
+1. `render.yaml` sets `TRUST_PROXY` to `1`. For a service made by hand, add it under **Environment** and let it redeploy.
 2. Call any endpoint from your phone or laptop and copy the `X-Request-Id` response header (Swagger shows it).
 3. As the admin, call `GET /request-logs?requestId=` with its first 8 characters, and compare `ip_address` with your public IP (search "what is my IP").
 4. If it shows another address (a `10.x` one, or a proxy's), raise `TRUST_PROXY` by one and repeat. Stop at the first value that shows your own IP.
@@ -123,9 +143,9 @@ The API refuses to start with `MAIL_PROVIDER=resend` and no key or `MAIL_FROM`, 
 ## Things to know
 
 - **The first request after a break is slow.** Open the Swagger URL a minute before a demo. Render's rules don't allow pinging the free service to keep it awake.
-- **SOS doesn't work on the free setup.** `POST /sos` and `POST /rides/:id/sos` email through an SMTP server, which is Mailpit locally. Render has no Mailpit, so both endpoints answer `503 SERVICE_UNAVAILABLE`. Fixing this needs a hosted mail service, and `notify.service.ts` would have to learn SMTP login and TLS first.
+- **An SOS sends no real SMS.** `POST /sos` and `POST /rides/:id/sos` save the alert, show it in the ops consoles that are open, and email the safety inbox through Resend. The address of the inbox is fixed (`SAFETY_INBOX` in `src/modules/safety/safety.service.ts`), so it needs a real mailbox, and Resend needs a verified domain to send to it. No text reaches the emergency contact, because `console` is the only SMS provider. The answer says so (`sms.status` is `FAILED`) and holds the live-tracking link, built from `PUBLIC_API_URL`, for the sender to share. Both endpoints answer `503 SERVICE_UNAVAILABLE` when the email fails.
 - **The demo passwords are public.** Every seed account uses `Bhorsha@123`, including the admin, and the README says so. Anyone who finds the URL can log in as admin. Don't put real data in this database.
 - **Swagger is public too**, the same as locally.
 - **The request log grows with every request.** If Neon's free storage fills up, lower `REQUEST_LOG_RETENTION_DAYS` (for example to `30`) in the Render dashboard. `SELECT pg_size_pretty(pg_total_relation_size('request_logs'));` shows its size.
-- **CORS allows only `CORS_ORIGINS`.** Browser apps may call the API only from the origins listed there, comma-separated (the local driver app, `http://localhost:3003`, by default in development; in production it must be set, or the API refuses to start). Add each hosted frontend's URL in the Render dashboard. The Capacitor build of the driver app calls from `capacitor://localhost` (iOS) and `http://localhost` (Android), so add those too when you ship it.
+- **CORS allows only `CORS_ORIGINS`.** Browser apps may call the API only from the origins listed there, comma-separated (in development the default is the web app on `http://localhost:3001` and the driver app on `http://localhost:3003`; in production it must be set, or the API refuses to start). Add each hosted frontend's URL in the Render dashboard. The Capacitor build of the driver app calls from `capacitor://localhost` (iOS) and `http://localhost` (Android), so add those too when you ship it.
 - **Local development doesn't change.** `.env` keeps `DB_SSL=false` (or leaves it out), and `docker compose` works as before.

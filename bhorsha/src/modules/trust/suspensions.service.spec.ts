@@ -211,6 +211,18 @@ describe('SuspensionsService.reconsider', () => {
     expect(calls('UPDATE users')[0][1]).toEqual([5, day(10)]);
   });
 
+  it('leaves a user free whom an admin has freed meanwhile', async () => {
+    const { service, m, calls } = setup({
+      counted: fresh(1, 2),
+      live: [{ id: 70, ends_at: day(7), previous_until: day(30) }],
+      userUntil: null,
+    });
+
+    await service.reconsider(m, 5, 9, 'STRIKE_REVOKED');
+
+    expect(calls('UPDATE users')[0][1]).toEqual([5, null]);
+  });
+
   it('leaves a later value an admin set by hand alone', async () => {
     const { service, m, calls } = setup({
       counted: fresh(1, 2),
