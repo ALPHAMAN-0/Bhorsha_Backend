@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { clearSession, loadSession, saveSession } from './session';
+import {
+  clearSession,
+  keepLoginNote,
+  loadSession,
+  saveSession,
+  SESSION_KEY,
+  takeLoginNote,
+} from './session';
+import { memoryStore } from './testing';
 
-function memoryStore() {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-    removeItem: (key: string) => void items.delete(key),
-    items,
-  };
-}
+const session = {
+  token: 'jwt',
+  refreshToken: 'refresh',
+  userId: 5,
+  name: 'Karim Uddin',
+};
 
 describe('session', () => {
   it('saves, loads and clears the login', () => {
     const store = memoryStore();
-    const session = { token: 'jwt', userId: 5, name: 'Karim Uddin' };
 
     saveSession(session, store);
     expect(loadSession(store)).toEqual(session);
@@ -23,19 +27,29 @@ describe('session', () => {
     expect(loadSession(store)).toBeNull();
   });
 
-  it('ignores broken or wrong-shaped data', () => {
+  it.each([
+    ['broken data', '{not json'],
+    ['null', 'null'],
+    [
+      'a login from before refresh tokens',
+      JSON.stringify({ token: 'jwt', userId: 5, name: 'Karim' }),
+    ],
+  ])('ignores %s', (_what, raw) => {
     const store = memoryStore();
-    store.items.set('bhorsha.driver.session', '{not json');
-    expect(loadSession(store)).toBeNull();
-
-    store.items.set('bhorsha.driver.session', JSON.stringify({ token: 'jwt' }));
+    store.items.set(SESSION_KEY, raw);
     expect(loadSession(store)).toBeNull();
   });
 
   it('works where there is no storage (the static build)', () => {
     expect(loadSession(null)).toBeNull();
-    expect(() =>
-      saveSession({ token: 't', userId: 1, name: 'n' }, null),
-    ).not.toThrow();
+    expect(() => saveSession(session, null)).not.toThrow();
+  });
+
+  it('gives the note for the login page once', () => {
+    const store = memoryStore();
+    keepLoginNote('Logged out: the password was changed', store);
+
+    expect(takeLoginNote(store)).toBe('Logged out: the password was changed');
+    expect(takeLoginNote(store)).toBeNull();
   });
 });

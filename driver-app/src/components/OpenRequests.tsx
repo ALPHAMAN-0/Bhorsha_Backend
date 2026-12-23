@@ -1,87 +1,61 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { useInterval } from '@/hooks/useInterval';
-import { messageOf } from '@/lib/api';
+import { useAction } from '@/hooks/useAction';
 import { api } from '@/lib/client';
-import { formatTk } from '@/lib/rides';
-import type { OpenRide } from '@/lib/types';
+import { kmWords } from '@/lib/places';
+import { formatTk, seatWords, vehicleWords } from '@/lib/rides';
+import { useDriver } from './DriverProvider';
+import { ErrorText } from './ui';
 
-/** How often the list of nearby requests is refreshed. */
-const REFRESH_MS = 5_000;
-
-/** Ride requests near the driver (GET /rides/open), with Accept. */
-export function OpenRequests({ onAccepted }: { onAccepted: () => void }) {
-  const [rides, setRides] = useState<OpenRide[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [accepting, setAccepting] = useState<number | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      setRides(await api.openRides());
-      setError(null);
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  useInterval(() => void refresh(), REFRESH_MS);
+/**
+ * While the driver waits. With dispatch on, a ride comes up as an offer at the bottom of the
+ * screen; with it off, the open rides nearby are listed here to choose from.
+ */
+export function OpenRequests() {
+  const { offers, refresh, say } = useDriver();
+  const { busy, error, run } = useAction();
 
   async function accept(rideId: number) {
-    setAccepting(rideId);
-    setError(null);
-    try {
+    const done = await run(async () => {
       await api.accept(rideId);
-      onAccepted();
-    } catch (err) {
-      setError(messageOf(err));
-      void refresh();
-    } finally {
-      setAccepting(null);
+      await refresh();
+    });
+    if (done) {
+      say('Ride accepted.');
+    } else {
+      void offers.poll();
     }
   }
 
   return (
     <section className="card">
-      <div className="row">
-        <h2>Ride requests near you</h2>
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => void refresh()}
-        >
-          Refresh
-        </button>
-      </div>
-      {error && <p className="error">{error}</p>}
-      {rides.length === 0 ? (
+      <h2>Rides near you</h2>
+      <ErrorText>{error ?? offers.error}</ErrorText>
+      {offers.list.length === 0 ? (
         <p className="muted">
-          No requests right now. This list updates every 5 seconds.
+          No ride yet. When there is one, it comes up here with a few seconds to
+          answer.
         </p>
       ) : (
         <ul className="list">
-          {rides.map((ride) => (
+          {offers.list.map((ride) => (
             <li key={ride.rideId}>
               <div className="row">
-                <strong>
-                  {ride.vehicleType}
-                  {ride.isShared && ' · shared'}
-                </strong>
-                <span>{formatTk(ride.fareTk)}</span>
+                <strong>{formatTk(ride.fareTk)}</strong>
+                <span>Pickup {kmWords(ride.distanceKm)} away</span>
               </div>
               <span className="muted">
-                Pickup {ride.distanceKm} km away ·{' '}
-                {ride.isShared ? `${ride.seatsFree} seat(s) free` : 'solo ride'}
+                {vehicleWords(ride.vehicleType)} ·{' '}
+                {ride.isShared
+                  ? `shared, ${seatWords(ride.seatsFree)} left`
+                  : 'one rider only'}
               </span>
               <button
                 type="button"
-                disabled={accepting !== null}
+                disabled={busy}
                 onClick={() => void accept(ride.rideId)}
               >
-                {accepting === ride.rideId ? 'Accepting…' : 'Accept'}
+                Accept
               </button>
             </li>
           ))}
