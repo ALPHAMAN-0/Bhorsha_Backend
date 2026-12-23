@@ -70,6 +70,38 @@ describe('RateLimiter', () => {
     expect(limiter.size).toBeLessThan(10);
   });
 
+  describe('limitOutcome', () => {
+    const limit = { key: 'pin', max: 2, windowMs: 1_000, message: 'Too many wrong PINs' };
+    const wrong = () => Promise.reject(new Error('Wrong PIN'));
+    const isWrong = (error: unknown) => error instanceof Error && error.message === 'Wrong PIN';
+
+    it('counts only the outcome it is about', async () => {
+      const limiter = new RateLimiter(() => 0);
+      for (let i = 0; i < 5; i++) {
+        await expect(limiter.limitOutcome(limit, () => Promise.resolve('ok'), isWrong)).resolves.toBe('ok');
+        await expect(
+          limiter.limitOutcome(limit, () => Promise.reject(new Error('Arrive first')), isWrong),
+        ).rejects.toThrow('Arrive first');
+      }
+      await expect(limiter.limitOutcome(limit, wrong, isWrong)).rejects.toThrow('Wrong PIN');
+      await expect(limiter.limitOutcome(limit, wrong, isWrong)).rejects.toThrow('Wrong PIN');
+      // The limit is reached: not even the right answer is tried.
+      const work = vi.fn(() => Promise.resolve('ok'));
+      await expect(limiter.limitOutcome(limit, work, isWrong)).rejects.toMatchObject({ status: 429 });
+      expect(work).not.toHaveBeenCalled();
+    });
+
+    it('lets no more than the limit run at once', async () => {
+      const limiter = new RateLimiter(() => 0);
+      const work = vi.fn(wrong);
+      const results = await Promise.allSettled(
+        Array.from({ length: 50 }, () => limiter.limitOutcome(limit, work, isWrong)),
+      );
+      expect(work).toHaveBeenCalledTimes(2);
+      expect(results.every((r) => r.status === 'rejected')).toBe(true);
+    });
+  });
+
   it('reset drops a key', () => {
     const limiter = new RateLimiter(() => 0);
     limiter.hit('k', 1, 1_000);
