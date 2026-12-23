@@ -1051,7 +1051,7 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
 
     it('GET /route-offers/nearby: open offers and shared rides with free seats near a point', async () => {
       const body = await expectCall(200, 'get', `/route-offers/nearby?lat=${spot.lat}&lng=${spot.lng}&radius_km=3`, riderB);
-      expect(body.data).toContainEqual(expect.objectContaining({ kind: 'ROUTE_OFFER', route_offer_id: offerId, driver_id: driver.id }));
+      expect(body.data).toContainEqual(expect.objectContaining({ kind: 'ROUTE_OFFER', route_offer_id: offerId, driver_id: driver.id, driver_first_name: 'E2E' }));
       const far = await expectCall(200, 'get', `/route-offers/nearby?lat=${farAway.lat}&lng=${farAway.lng}&radius_km=1`, riderB);
       expect(far.data.some((o: Body) => o.route_offer_id === offerId)).toBe(false);
       await expectCall(400, 'get', '/route-offers/nearby?lat=abc', riderB);

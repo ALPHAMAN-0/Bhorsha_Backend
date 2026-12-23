@@ -366,7 +366,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/rides/:id/cancel-fee` | Rider on the ride | What cancelling the seat would cost right now: fee or free, and why. Changes nothing |
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
-| GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip |
+| GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip, with the driver's first name and stars |
 | POST | `/join-requests` | Rider | Ask to join a shared ride or route offer (422 when the ride's vehicle type is banned on your route) |
 | GET | `/join-requests/my` | Rider or driver | Requests sent or received, with the first name and stars of both sides |
 | POST | `/join-requests/:id/accept` | Other party | Accept; runs the seat transaction |
