@@ -7,6 +7,8 @@ import { useInterval } from './useInterval';
 /** How often the location is sent: more often on a trip, when riders follow it (README §10). */
 export const IDLE_EVERY_MS = 10_000;
 export const TRIP_EVERY_MS = 4_000;
+/** The API takes one location a second. */
+const AGAIN_MS = 1_100;
 
 export interface Heartbeat {
   point: Point | null;
@@ -75,30 +77,37 @@ export function useHeartbeat({
     return () => navigator.geolocation.clearWatch(watch);
   }, [watching]);
 
+  const again = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(again.current), []);
+
   const beat = useCallback(async () => {
     const current = latest.current;
     if (!current) {
       return;
     }
+    clearTimeout(again.current);
     try {
       const profile = await send(current);
       serverClock.sync(profile.lastLocationAt);
       setLastSentAt(new Date());
       setSendError(null);
     } catch (error) {
-      // 429: the last one was a moment ago (two tabs, or the status just changed).
-      if (!(error instanceof ApiError && error.status === 429)) {
+      if (error instanceof ApiError && error.status === 429) {
+        again.current = setTimeout(() => void beat(), AGAIN_MS); // the last one was a moment ago
+      } else {
         setSendError(messageOf(error));
       }
     }
   }, [send]);
 
   const hasPoint = point !== null;
+  // Now, not at the next turn: after a ride the API offers the next one only to a driver it has
+  // heard from since.
   useEffect(() => {
     if (sending && hasPoint) {
-      void beat(); // now, not at the next turn
+      void beat();
     }
-  }, [sending, hasPoint, demoPoint, beat]);
+  }, [sending, hasPoint, onTrip, demoPoint, beat]);
   useInterval(
     () => void beat(),
     sending ? (onTrip ? TRIP_EVERY_MS : IDLE_EVERY_MS) : null,
