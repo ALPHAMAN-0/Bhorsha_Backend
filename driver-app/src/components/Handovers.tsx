@@ -6,10 +6,12 @@ import { useLoad } from '@/hooks/useLoad';
 import { useNow } from '@/hooks/useNow';
 import { api } from '@/lib/client';
 import { secondsUntil, serverClock } from '@/lib/clock';
+import { seatsEndedSince } from '@/lib/finished';
 import { areaWords, distanceWords } from '@/lib/places';
-import { formatTk, mapLink, riderName, vehicleWords } from '@/lib/rides';
+import { mapLink, vehicleWords } from '@/lib/rides';
 import type { Handover, Point } from '@/lib/types';
 import { useDriver } from './DriverProvider';
+import { CashToTake } from './FinishedSeats';
 import { ErrorText, TimeLeft } from './ui';
 
 /** Kept on the phone: the ride this driver could not finish. */
@@ -114,6 +116,8 @@ export function HandoverWatch({
     everyMs: over ? null : 5_000,
   });
   const status = handover?.handover_status;
+  const failed = status === 'FAILED';
+  const brokeDownAt = handover?.legs.at(-1)?.broke_down_at;
 
   useEffect(() => {
     if (status && status !== 'WAITING') {
@@ -129,22 +133,19 @@ export function HandoverWatch({
     return <Waiting handover={handover} told={told} />;
   }
   return (
-    <section className="card" role="status">
-      {status === 'FAILED' ? (
-        <>
-          <h2>No driver could come</h2>
-          <p>
-            Ride {rideId} ended here. Riders pay only for the part they rode.
-          </p>
-          <FaresAtBreakdown rideId={rideId} />
-        </>
-      ) : (
-        <>
-          <h2>Another driver took your ride</h2>
-          <p>
-            Your riders go on with them. You are paid for the part you drove.
-          </p>
-        </>
+    <section className="card">
+      <div role="status">
+        <h2>
+          {failed ? 'No driver could come' : 'Another driver took your ride'}
+        </h2>
+        <p>
+          {failed
+            ? `Ride ${rideId} ended here. Riders pay only for the part they rode.`
+            : 'Your riders go on with them. You are paid for the part you drove.'}
+        </p>
+      </div>
+      {failed && brokeDownAt && (
+        <CashAtBreakdown rideId={rideId} at={brokeDownAt} />
       )}
       <button type="button" onClick={onClose}>
         OK
@@ -179,28 +180,20 @@ function Waiting({
   );
 }
 
-/** The API sends no "cash to collect" for these riders, so the fare is all that can be shown. */
-function FaresAtBreakdown({ rideId }: { rideId: number }) {
-  const { data: rides } = useLoad(() => api.myRides());
-  const dropped = rides?.items
-    .find((ride) => ride.id === rideId)
-    ?.passengers.filter((p) => p.status === 'DROPPED');
-  if (!dropped?.length) {
-    return null;
-  }
+/** What to take from each rider who was on board. */
+function CashAtBreakdown({ rideId, at }: { rideId: number; at: string }) {
+  const { data: rides, error } = useLoad(() => api.myRides());
+  const ride = rides?.items.find((r) => r.id === rideId);
   return (
     <>
-      <ul className="plain-list">
-        {dropped.map((p) => (
-          <li key={p.id} className="row">
-            <span>{riderName(p)}</span>
-            <strong>{formatTk(p.fare_bdt ?? 0)}</strong>
-          </li>
+      <ErrorText>{error}</ErrorText>
+      {ride &&
+        seatsEndedSince(ride, at).map((seat) => (
+          <div key={seat.passengerId}>
+            <h3>{seat.rider}</h3>
+            <CashToTake seat={seat} />
+          </div>
         ))}
-      </ul>
-      <p className="muted">
-        Take this in cash, less anything the rider already paid by bKash.
-      </p>
     </>
   );
 }

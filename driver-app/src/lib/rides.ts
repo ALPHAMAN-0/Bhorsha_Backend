@@ -1,11 +1,5 @@
 import { secondsUntil } from './clock';
-import type {
-  DriverStatus,
-  Passenger,
-  Point,
-  Ride,
-  RideStatus,
-} from './types';
+import type { DriverStatus, Passenger, Point, Ride, RideStatus } from './types';
 
 /** A ride that still holds the driver, a broken-down one waiting for another driver included. */
 export const ACTIVE_STATUSES: readonly RideStatus[] = [
@@ -193,17 +187,22 @@ export function seatWords(seats: number): string {
   return `${seats} ${seats === 1 ? 'seat' : 'seats'}`;
 }
 
-export function riderName(passenger: Passenger): string {
-  return passenger.rider_first_name ?? `Rider #${passenger.rider_id}`;
+/** What a driver knows of a rider: on a seat, or on a request to join. */
+type Rider = Pick<Passenger, 'rider_id' | 'rider_first_name' | 'rider_rating'>;
+
+export function riderName(rider: Rider): string {
+  return rider.rider_first_name ?? `Rider #${rider.rider_id}`;
 }
 
-/** "Nusrat · ★ 4.5", or "new rider" before anyone has rated them. */
-export function riderLabel(passenger: Passenger): string {
-  const rating =
-    passenger.rider_rating == null
-      ? 'new rider'
-      : `★ ${passenger.rider_rating.toFixed(1)}`;
-  return `${riderName(passenger)} · ${rating}`;
+/** "★ 4.5", or "new rider" before anyone has rated them. */
+export function riderStars(rider: Rider): string {
+  return rider.rider_rating == null
+    ? 'new rider'
+    : `★ ${rider.rider_rating.toFixed(1)}`;
+}
+
+export function riderLabel(rider: Rider): string {
+  return `${riderName(rider)} · ${riderStars(rider)}`;
 }
 
 /** A map of the stop, for turn-by-turn in the phone's map app. */

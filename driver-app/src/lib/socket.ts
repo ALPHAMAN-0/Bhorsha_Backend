@@ -16,6 +16,8 @@ export interface DriverEvents {
     version: number;
   }) => void;
   'ride:left': (event: { rideId: number }) => void;
+  /** A rider asks to join, or answered an invite. */
+  'join:updated': (event: { requestId: number }) => void;
   'ride:handover': (event: { rideId: number }) => void;
   'chat:message': (message: ChatMessage) => void;
 }

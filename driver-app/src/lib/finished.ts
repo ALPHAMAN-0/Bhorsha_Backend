@@ -1,6 +1,6 @@
 import type { Api } from './api';
 import { riderName } from './rides';
-import type { DropOff, Passenger } from './types';
+import type { DropOff, Passenger, Ride } from './types';
 
 /** A rider who was dropped off: what to collect, and what is still to do (change, rating). */
 export interface FinishedSeat {
@@ -10,8 +10,7 @@ export interface FinishedSeat {
   rider: string;
   droppedAt: string;
   fareTk: number;
-  /** null: the answer to the drop-off was lost, and the API gives the amount only there. */
-  cashTk: number | null;
+  cashTk: number;
   bkashTk: number;
   creditTk: number;
   feesTk: number;
@@ -43,25 +42,33 @@ export function finishedSeat(
   };
 }
 
-/** The drop-off went through but its answer never arrived: the amount to collect is unknown. */
-export function finishedWithoutAnswer(
-  rideId: number,
-  passenger: Passenger,
-  now: number,
-): FinishedSeat {
+/** The same from the ride itself, or null while the rider is still on board. */
+export function seatFromRide(ride: Ride, seatId: number): FinishedSeat | null {
+  const seat = ride.passengers.find((p) => p.id === seatId);
+  if (!seat?.payment || !seat.dropped_at) {
+    return null;
+  }
   return {
-    rideId,
-    passengerId: passenger.id,
-    riderId: passenger.rider_id,
-    rider: riderName(passenger),
-    droppedAt: new Date(now).toISOString(),
-    fareTk: passenger.fare_bdt ?? 0,
-    cashTk: null,
-    bkashTk: 0,
-    creditTk: 0,
-    feesTk: 0,
-    jamTk: 0,
+    rideId: ride.id,
+    passengerId: seat.id,
+    riderId: seat.rider_id,
+    rider: riderName(seat),
+    droppedAt: seat.dropped_at,
+    fareTk: seat.fare_bdt ?? 0,
+    cashTk: seat.payment.cash_bdt,
+    bkashTk: seat.payment.bkash_bdt,
+    creditTk: seat.payment.credit_used_bdt,
+    feesTk: seat.payment.fees_bdt,
+    jamTk: 0, // only the drop-off's answer has it; the earnings page shows it later
   };
+}
+
+/** The riders whose ride ended at a breakdown, because no other driver came. */
+export function seatsEndedSince(ride: Ride, breakdown: string): FinishedSeat[] {
+  return ride.passengers
+    .map((passenger) => seatFromRide(ride, passenger.id))
+    .filter((seat) => seat !== null)
+    .filter((seat) => Date.parse(seat.droppedAt) >= Date.parse(breakdown));
 }
 
 /**
@@ -77,11 +84,10 @@ export async function dropOff(
     return finishedSeat(passenger, await api.dropoff(rideId, passenger.id));
   } catch (error) {
     const rides = await api.myRides().catch(() => null);
-    const seat = rides?.items
-      .find((ride) => ride.id === rideId)
-      ?.passengers.find((p) => p.id === passenger.id);
-    if (seat?.status === 'DROPPED') {
-      return finishedWithoutAnswer(rideId, seat, Date.now());
+    const ride = rides?.items.find((r) => r.id === rideId);
+    const seat = ride && seatFromRide(ride, passenger.id);
+    if (seat) {
+      return seat;
     }
     throw error;
   }

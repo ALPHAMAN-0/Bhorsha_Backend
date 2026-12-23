@@ -5,11 +5,11 @@ import { type FormEvent, useState } from 'react';
 import { useAction } from '@/hooks/useAction';
 import { useLoad } from '@/hooks/useLoad';
 import { useNow } from '@/hooks/useNow';
-import { ApiError, messageOf } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { api } from '@/lib/client';
 import { secondsUntil, serverClock } from '@/lib/clock';
 import { formatTime } from '@/lib/messages';
-import { kmWords } from '@/lib/places';
+import { areaInSentence, kmWords } from '@/lib/places';
 import {
   canAskToShare,
   formatTk,
@@ -20,15 +20,14 @@ import {
   takesJoinRequests,
   vehicleWords,
 } from '@/lib/rides';
-import {
-  invitable,
-  invitesFor,
-  inviteWords,
-  isOfferOpen,
-  type KeptRouteOffer,
-  openOfferIdIn,
-} from '@/lib/sharing';
-import type { Place, Ride, SharePrompt, Vehicle } from '@/lib/types';
+import { invitable, invitesFor, inviteWords, isOfferOpen } from '@/lib/sharing';
+import type {
+  Place,
+  Ride,
+  RouteOffer,
+  SharePrompt,
+  Vehicle,
+} from '@/lib/types';
 import { useDriver } from './DriverProvider';
 import { PlacePicker } from './PlacePicker';
 import { ErrorText, TimeLeft } from './ui';
@@ -36,7 +35,7 @@ import { ErrorText, TimeLeft } from './ui';
 /** More riders in one car: on the running ride, or on the driver's own way somewhere. */
 export function SharePage() {
   const { ride, routeOffer } = useDriver();
-  const now = useNow(serverClock.now, routeOffer !== null);
+  const now = useNow(serverClock.now, routeOffer != null);
   const mayOffer = !ride || takesJoinRequests(ride);
   return (
     <>
@@ -46,7 +45,7 @@ export function SharePage() {
       {isOfferOpen(routeOffer, now) ? (
         <OpenRouteOffer offer={routeOffer} />
       ) : (
-        mayOffer && <NewRouteOffer />
+        mayOffer && routeOffer !== undefined && <NewRouteOffer />
       )}
       {ride && !ride.is_shared && !canAskToShare(ride) && (
         <p className="muted">This ride cannot be shared.</p>
@@ -181,7 +180,10 @@ function FillSeats({ ride }: { ride: Ride }) {
                     onClick={() =>
                       void run(async () => {
                         const invite = await api.invite(ride.id, rider.rideId);
-                        setSent((all) => ({ ...all, [rider.rideId]: invite.id }));
+                        setSent((all) => ({
+                          ...all,
+                          [rider.rideId]: invite.id,
+                        }));
                         await joins.poll();
                       })
                     }
@@ -227,7 +229,7 @@ const HOW_LONG = [
 ];
 
 function NewRouteOffer() {
-  const { online, heartbeat, setRouteOffer } = useDriver();
+  const { online, heartbeat } = useDriver();
   const { data: vehicles, error: loadError } = useLoad(api.vehicles);
   const shareable = vehicles?.filter((vehicle) => vehicle.type !== 'BIKE');
 
@@ -249,11 +251,7 @@ function NewRouteOffer() {
         </p>
       )}
       {online && shareable && shareable.length > 0 && (
-        <RouteOfferForm
-          vehicles={shareable}
-          from={heartbeat.point}
-          onOpen={setRouteOffer}
-        />
+        <RouteOfferForm vehicles={shareable} from={heartbeat.point} />
       )}
     </section>
   );
@@ -262,12 +260,11 @@ function NewRouteOffer() {
 function RouteOfferForm({
   vehicles,
   from,
-  onOpen,
 }: {
   vehicles: Vehicle[];
   from: { lat: number; lng: number } | null;
-  onOpen: (offer: KeptRouteOffer) => void;
 }) {
+  const { readRouteOffer } = useDriver();
   const [vehicleId, setVehicleId] = useState(vehicles[0].id);
   const [to, setTo] = useState<Place | null>(null);
   const [seats, setSeats] = useState(1);
@@ -281,7 +278,7 @@ function RouteOfferForm({
     }
     void run(async () => {
       try {
-        const offer = await api.publishRoute({
+        await api.publishRoute({
           vehicleId,
           fromLat: from.lat,
           fromLng: from.lng,
@@ -290,18 +287,8 @@ function RouteOfferForm({
           seatsOffered: seats,
           validForMinutes: minutes,
         });
-        onOpen({
-          id: offer.id,
-          to: to.label,
-          seats: offer.seatsOffered,
-          expiresAt: offer.expiresAt,
-        });
-      } catch (err) {
-        const id = openOfferIdIn(messageOf(err));
-        if (id === null) {
-          throw err;
-        }
-        onOpen({ id, to: null, seats: null, expiresAt: null });
+      } finally {
+        await readRouteOffer(); // refused when one is open already: that one comes up then
       }
     });
   }
@@ -359,21 +346,18 @@ function RouteOfferForm({
   );
 }
 
-function OpenRouteOffer({ offer }: { offer: KeptRouteOffer }) {
-  const { setRouteOffer, say } = useDriver();
+function OpenRouteOffer({ offer }: { offer: RouteOffer }) {
+  const { readRouteOffer } = useDriver();
   const { busy, error, run } = useAction();
+  const area = areaInSentence({ lat: offer.toLat, lng: offer.toLng });
 
   function stop() {
     void run(async () => {
       try {
         await api.withdrawRoute(offer.id);
-      } catch (err) {
-        if (!(err instanceof ApiError && [404, 409].includes(err.status))) {
-          throw err;
-        }
-        say(messageOf(err)); // it is gone already: nothing to take down
+      } finally {
+        await readRouteOffer(); // refused when it is over already: then it goes too
       }
-      setRouteOffer(null);
     });
   }
 
@@ -381,17 +365,13 @@ function OpenRouteOffer({ offer }: { offer: KeptRouteOffer }) {
     <section className="card strong">
       <h2>Your offer is open</h2>
       <p>
-        {offer.to && offer.seats
-          ? `${seatWords(offer.seats)} to ${offer.to}`
-          : 'You offered seats before. Stop that offer to make a new one.'}
-        {offer.expiresAt && `, until ${formatTime(offer.expiresAt)}`}
+        {seatWords(offer.seatsOffered)}
+        {area && `, going ${area}`}, until {formatTime(offer.expiresAt)}
       </p>
-      {offer.to && (
-        <p className="muted">
-          When a rider asks to join, you have a few seconds to answer. Keep the
-          app open.
-        </p>
-      )}
+      <p className="muted">
+        When a rider asks to join, you have a few seconds to answer. Keep the
+        app open.
+      </p>
       <ErrorText>{error}</ErrorText>
       <button
         type="button"

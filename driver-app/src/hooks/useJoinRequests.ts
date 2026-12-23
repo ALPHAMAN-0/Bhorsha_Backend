@@ -4,15 +4,17 @@ import { createTurns } from '@/lib/turns';
 import type { JoinRequest } from '@/lib/types';
 import { useInterval } from './useInterval';
 
-/** A rider who asks to join waits only 12 seconds, and the socket doesn't tell of them. */
-const FAST_MS = 3_000;
 const SLOW_MS = 10_000;
 
 /**
  * Riders asking to join this driver, and the driver's own invites. expecting: someone may ask or
- * answer any moment (a shared ride with a free seat, an open route offer).
+ * answer any moment (a shared ride with a free seat, an open route offer), so it asks every fastMs.
  */
-export function useJoinRequests(working: boolean, expecting: boolean) {
+export function useJoinRequests(
+  working: boolean,
+  expecting: boolean,
+  fastMs: number,
+) {
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const answered = useRef(new Set<number>());
   const turns = useRef(createTurns());
@@ -41,7 +43,7 @@ export function useJoinRequests(working: boolean, expecting: boolean) {
   }, [working, poll]);
   useInterval(
     () => void poll(),
-    working ? (expecting || inviting ? FAST_MS : SLOW_MS) : null,
+    working ? (expecting || inviting ? fastMs : SLOW_MS) : null,
   );
 
   /** Takes an answered request off the screen at once. */
