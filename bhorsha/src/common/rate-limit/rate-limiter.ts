@@ -47,6 +47,30 @@ export class RateLimiter {
     }
   }
 
+  /**
+   * A limit on one outcome only: a wrong PIN, or an SOS that went out. The try is counted before
+   * `work` runs, so many at once cannot slip past, and given back when its outcome does not count.
+   * `counts` gets the error `work` ended with, or null when it succeeded.
+   */
+  async limitOutcome<T>(
+    limit: { key: string; max: number; windowMs: number; message: string },
+    work: () => Promise<T>,
+    counts: (error: unknown) => boolean,
+  ): Promise<T> {
+    this.enforce(limit.key, limit.max, limit.windowMs, limit.message);
+    let error: unknown = null;
+    try {
+      return await work();
+    } catch (thrown) {
+      error = thrown;
+      throw thrown;
+    } finally {
+      if (!counts(error)) {
+        this.hits.get(limit.key)?.times.pop();
+      }
+    }
+  }
+
   reset(key: string): void {
     this.hits.delete(key);
   }

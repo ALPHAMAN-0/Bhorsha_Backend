@@ -14,7 +14,8 @@ import {
   type Principal,
   officer,
 } from '../../common/guards/support-auth.js';
-import { jsonBody, nonempty, oneOf } from '../../common/input.js';
+import { jsonBody, limitOf, nonempty, oneOf } from '../../common/input.js';
+import { AppealStatus } from './entities/appeal.entity.js';
 import { lockStrike } from './locks.js';
 import { SuspensionsService, type SuspensionRow, type UserLock } from './suspensions.service.js';
 
@@ -67,6 +68,32 @@ export class AppealsService {
 
       return row;
     });
+  }
+
+  /** The appeals, newest first, each with the strike it is about (officers only; the controller checks). */
+  async list(q: Record<string, unknown>) {
+    const args: unknown[] = [];
+    let where = '';
+
+    if (q.status !== undefined) {
+      args.push(oneOf(q.status, Object.values(AppealStatus), 'status'));
+      where = 'WHERE a.status=$1';
+    }
+
+    args.push(limitOf(q.limit));
+
+    return this.db.query(
+      `SELECT a.*,
+              jsonb_build_object(
+                'id', s.id, 'user_id', s.user_id, 'case_id', s.case_id, 'issued_by', s.issued_by,
+                'reason', s.reason, 'status', s.status,
+                'issued_at', s.issued_at, 'expires_at', s.expires_at) AS strike
+         FROM appeals a
+         JOIN strikes s ON s.id = a.strike_id
+        ${where}
+        ORDER BY a.id DESC LIMIT $${args.length}`,
+      args,
+    );
   }
 
   async decide(

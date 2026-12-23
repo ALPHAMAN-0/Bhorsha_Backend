@@ -105,6 +105,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   // trust
   'POST /cases': 'Reported a problem',
   'GET /cases': 'Looked at the case queue',
+  'GET /cases/my': 'Looked at the problems they reported',
   'GET /cases/:id': 'Looked at a case',
   'GET /cases/:id/logs': "Read a case's activity",
   'PATCH /cases/:id': 'Updated a case',
@@ -115,12 +116,14 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   'GET /cases/:id/evidence-pack': 'Exported a case as a PDF',
   'POST /strikes': 'Gave a strike',
   'GET /strikes': 'Looked at strikes',
+  'GET /strikes/my': 'Looked at their own strikes',
   'GET /strikes/:id': 'Looked at a strike',
   'GET /users/me/suspensions': 'Looked at their own suspensions',
   'GET /users/:id/suspensions': "Looked at a user's suspensions",
   'PATCH /strikes/:id': "Changed a strike's reason",
   'DELETE /strikes/:id': 'Revoked a strike',
   'POST /strikes/:id/appeals': 'Appealed a strike',
+  'GET /appeals': 'Looked at appeals',
   'PATCH /appeals/:id': 'Decided an appeal',
 
   // ledger

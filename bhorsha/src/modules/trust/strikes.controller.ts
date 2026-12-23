@@ -5,7 +5,8 @@ import type { AuthRequest } from '../../common/guards/support-auth.js';
 import { principal, officer } from '../../common/guards/support-auth.js';
 import { auditContext } from './request-context.js';
 import { AppealsService } from './appeals.service.js';
-import { LIMIT_QUERY } from '../../common/dto/page.js';
+import { ApiPagination, LIMIT_QUERY } from '../../common/dto/page.js';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { APPEAL_BODY, CREATE_STRIKE_BODY, STRIKE_STATUS_QUERY, UPDATE_STRIKE_BODY } from './api-docs.js';
 @ApiTags('Support Domain')
 @Controller('strikes')
@@ -19,6 +20,10 @@ export class StrikesController {
  @ApiQuery(STRIKE_STATUS_QUERY)
  @ApiQuery(LIMIT_QUERY)
  @Get() list(@Req() req:AuthRequest,@Query() q:Record<string,unknown>){officer(principal(req));return this.service.list(q);}
+ // Before :id, which would read "my" as an id.
+ @ApiOperation({ summary: 'My strikes, newest first, each with its appeal (any logged-in user)', description: 'appeal is null while there is none. Only an ACTIVE strike can be appealed, and once.' })
+ @ApiPagination()
+ @Get('my') mine(@Req() req:AuthRequest,@Query() q:PaginationQueryDto){return this.service.listMine(principal(req).id,q.page,q.limit);}
  @ApiOperation({ summary: 'One strike (the struck user, or Support / Admin)' })
  @Get(':id') one(@Req() req:AuthRequest,@Param('id',ParseIntPipe) id:number){return this.service.one(principal(req),id);}
  @ApiOperation({ summary: "Change an ACTIVE strike's reason or expiry (Support / Admin)" })

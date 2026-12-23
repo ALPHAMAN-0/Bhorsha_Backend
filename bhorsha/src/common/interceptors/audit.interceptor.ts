@@ -55,7 +55,7 @@ export class AuditInterceptor implements NestInterceptor {
     result: unknown,
   ): Promise<void> {
     try {
-      const newValue = result === undefined ? null : withoutSecrets(result);
+      const newValue = result === undefined || target.hideValues ? null : withoutSecrets(result);
       await this.audit.record(
         this.dataSource.manager,
         {

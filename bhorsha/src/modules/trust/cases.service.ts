@@ -144,6 +144,23 @@ export class CasesService {
     return rows.map(caseView);
   }
 
+  /** The cases this user reported, newest first: how they follow a complaint they opened. */
+  async listMine(userId: number, page: number, limit: number) {
+    const [{ count }]: { count: number }[] = await this.db.query(
+      'SELECT count(*)::int AS count FROM support_cases WHERE reporter_id=$1',
+      [userId],
+    );
+    const rows: Record<string, unknown>[] = await this.db.query(
+      `SELECT c.*,
+              (SELECT count(*)::int FROM case_evidence e WHERE e.case_id = c.id) AS evidence_count
+         FROM support_cases c
+        WHERE c.reporter_id=$1
+        ORDER BY c.id DESC LIMIT $2 OFFSET $3`,
+      [userId, limit, (page - 1) * limit],
+    );
+    return { data: rows.map(caseView), meta: { page, limit, total: count } };
+  }
+
   async one(u: Principal, id: number) {
     const [row] = await this.db.query(
       'SELECT * FROM support_cases WHERE id=$1',

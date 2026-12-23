@@ -130,6 +130,27 @@ export class StrikesService {
     );
   }
 
+  /** This user's strikes, newest first, each with its appeal (null while there is none). */
+  async listMine(userId: number, page: number, limit: number) {
+    const [{ count }]: { count: number }[] = await this.db.query(
+      'SELECT count(*)::int AS count FROM strikes WHERE user_id=$1',
+      [userId],
+    );
+    const data: Record<string, unknown>[] = await this.db.query(
+      `SELECT s.*,
+              CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object(
+                'id', a.id, 'status', a.status, 'statement', a.statement,
+                'decision_reason', a.decision_reason,
+                'created_at', a.created_at, 'decided_at', a.decided_at) END AS appeal
+         FROM strikes s
+         LEFT JOIN appeals a ON a.strike_id = s.id
+        WHERE s.user_id=$1
+        ORDER BY s.id DESC LIMIT $2 OFFSET $3`,
+      [userId, limit, (page - 1) * limit],
+    );
+    return { data, meta: { page, limit, total: count } };
+  }
+
   async one(u: Principal, id: number) {
     const [row] = await this.db.query(
       'SELECT * FROM strikes WHERE id=$1',

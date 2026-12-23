@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { RateLimiter } from '../src/common/rate-limit/rate-limiter.js';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../src/modules/ledger/providers/payment-provider.js';
 import { SMS_PROVIDER, type SmsProvider } from '../src/modules/notify/sms.provider.js';
 import { AuditLogsService } from '../src/modules/audit/audit-logs.service.js';
@@ -15,7 +16,7 @@ import { RequestLogsService } from '../src/modules/audit/request-logs.service.js
 import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.service.js';
 
 /**
- * Every one of the 82 endpoints, called the way a client calls them (real login
+ * The core endpoints, called the way a client calls them (real login
  * tokens, the /api/v1 prefix, validation and the response envelope), as one story:
  * accounts -> driver setup -> a solo ride -> a shared ride -> the ledger ->
  * payments (fake provider) -> support cases -> the driver heartbeat.
@@ -144,6 +145,14 @@ async function pastResendWait(phone: string): Promise<void> {
     .query(`UPDATE otp_codes SET created_at = created_at - interval '2 minutes' WHERE phone = $1`, [phone]);
 }
 
+/** What the audit log saved (new_value) each time this user did this, oldest first. */
+async function auditOf(userId: number, action: string): Promise<unknown[]> {
+  const rows: { newValue: unknown }[] = await app
+    .get(DataSource)
+    .query('SELECT new_value AS "newValue" FROM audit_logs WHERE user_id = $1 AND action = $2 ORDER BY id', [userId, action]);
+  return rows.map((row) => row.newValue);
+}
+
 /**
  * The doc/databaseSQL.md fare formula, in paisa, from a fare rule as GET /fare-rules shows it (Tk).
  * `minutes` is the predicted trip time (a quote's predicted_minutes). Surge is off (the default).
@@ -159,7 +168,7 @@ function expectedFare(rule: Body, distanceM: number, minutes: number) {
   return { solo: locked / 100, shared: Math.min(shared, ceiling) / 100, ceiling: ceiling / 100 };
 }
 
-describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
+describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
   // A random spot in central Dhaka, so earlier runs' rides and offers are not "nearby".
   const spot: Point = { lat: 23.74 + Math.random() * 0.08, lng: 90.37 + Math.random() * 0.06 };
   const near = (dLat: number, dLng: number): Point => ({ lat: spot.lat + dLat, lng: spot.lng + dLng });
@@ -422,6 +431,7 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(401, 'post', '/auth/refresh', null, { refreshToken: me.refreshToken });
       await expectCall(200, 'get', '/users/me/emergency-contact', otherDevice);
       await expectCall(401, 'post', '/auth/logout', null);
+      expect(await auditOf(me.id, 'LOGGED_OUT')).toHaveLength(1);
     });
 
     it('POST /auth/password/reset: the texted code sets a new password and logs every device out', async () => {
@@ -476,6 +486,11 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       expect((await expectCall(200, 'delete', '/users/me/emergency-contact', riderA)).data).toEqual({ removed: true });
       expect((await expectCall(200, 'delete', '/users/me/emergency-contact', riderA)).data).toEqual({ removed: false });
       await expectCall(200, 'put', '/users/me/emergency-contact', riderA, { name: 'Ayesha Rahman', phone: contactPhone });
+
+      // The audit log says that it changed, never whose name and phone it is.
+      const saves = await auditOf(riderA.id, 'EMERGENCY_CONTACT_SAVED');
+      expect(saves).toEqual([null, null]);
+      expect(await auditOf(riderA.id, 'EMERGENCY_CONTACT_REMOVED')).toEqual([{ removed: true }, { removed: false }]);
     });
 
     it('POST /users: an admin creates Support Officer accounts', async () => {
@@ -817,6 +832,13 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(400, 'post', path, driver, { pin: wrongPin });
       await expectCall(400, 'post', path, driver, { pin: '12' });
       await expectCall(403, 'post', path, otherDriver, { pin: soloSeat.pickup_pin });
+      // 5 wrong PINs and the next try waits, even with the right one: a 4-digit PIN cannot be guessed.
+      for (let wrong = 2; wrong <= 5; wrong += 1) {
+        await expectCall(400, 'post', path, driver, { pin: wrongPin });
+      }
+      const locked = await expectCall(429, 'post', path, driver, { pin: soloSeat.pickup_pin });
+      expect(locked.error).toMatchObject({ code: 'TOO_MANY_REQUESTS', details: { retryAfterSeconds: expect.any(Number) } });
+      app.get(RateLimiter).reset(`pickup-pin:${driver.id}:${soloRideId}:${soloSeat.id}`); // as if 5 minutes passed
       const body = await expectCall(200, 'post', path, driver, { pin: soloSeat.pickup_pin });
       expect(body.data).toMatchObject({ rideStatus: 'IN_PROGRESS', passengerStatus: 'PICKED_UP' });
       await expectCall(409, 'post', path, driver, { pin: soloSeat.pickup_pin });
@@ -836,6 +858,13 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       expect(onRide.data.ride_id).toBe(soloRideId);
       await expectCall(403, 'post', '/sos', riderB, { ride_id: soloRideId });
       await expectCall(400, 'post', '/sos', riderB, { lat: 100 });
+      // NFR-07: 5 alerts in 10 minutes, counting only those that went out (not the 403 and 400 above).
+      for (let sent = 2; sent <= 5; sent += 1) {
+        await expectCall(201, 'post', '/sos', riderB, {});
+      }
+      const limited = await expectCall(429, 'post', '/sos', riderB, {});
+      expect(limited.error.message).toContain('999');
+      app.get(RateLimiter).reset(`sos:${riderB.id}`);
     });
 
     it('POST /rides/:id/passengers/:pid/dropoff: the last drop-off completes the ride', async () => {
@@ -1394,7 +1423,7 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
   });
 
   // ------------------------------------------------------------------------------------------
-  describe('Support: cases, strikes, appeals, the audit log and the request log (16 endpoints)', () => {
+  describe('Support: cases, strikes, appeals, the audit log and the request log (19 endpoints)', () => {
     it('POST /cases: anyone reports; OVERCHARGE needs the amount in Tk', async () => {
       const body = await expectCall(201, 'post', '/cases', riderA, {
         type: 'OVERCHARGE',
@@ -1424,6 +1453,18 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(200, 'get', '/cases', admin);
       await expectCall(403, 'get', '/cases', riderA);
       await expectCall(400, 'get', '/cases?status=LOST', officerA);
+    });
+
+    it('GET /cases/my: the problems I reported, newest first, and nobody else\'s', async () => {
+      const mine = await expectCall(200, 'get', '/cases/my', riderA);
+      expect(mine.data[0]).toMatchObject({ id: caseId, status: 'OPEN', reporter_id: riderA.id, evidence_count: 0 });
+      expect(mine.data.every((c: Body) => c.reporter_id === riderA.id)).toBe(true);
+      // The driver it is about does not see it here: only what they reported themselves.
+      const theirs = await expectCall(200, 'get', '/cases/my', driver);
+      expect(theirs.data.some((c: Body) => c.id === caseId)).toBe(false);
+      expect((await expectCall(200, 'get', '/cases/my?limit=1', riderA)).data).toHaveLength(1);
+      await expectCall(400, 'get', '/cases/my?limit=0', riderA);
+      await expectCall(401, 'get', '/cases/my', null);
     });
 
     it('GET /cases/:id: the reporter or an officer', async () => {
@@ -1536,6 +1577,30 @@ describe('All 82 endpoints (e2e)', { timeout: 30_000 }, () => {
       appealId = body.data.id;
       await expectCall(409, 'post', `/strikes/${strikeId}/appeals`, driver, { statement: 'Again' });
       await expectCall(400, 'post', `/strikes/${strikeId}/appeals`, driver, {});
+    });
+
+    it('GET /strikes/my: my strikes with their appeal', async () => {
+      const mine = await expectCall(200, 'get', '/strikes/my', driver);
+      expect(mine.data).toHaveLength(1);
+      expect(mine.data[0]).toMatchObject({
+        id: strikeId, user_id: driver.id, status: 'ACTIVE', appeal: { id: appealId, status: 'PENDING' },
+      });
+      expect((await expectCall(200, 'get', '/strikes/my', riderA)).data).toEqual([]);
+      await expectCall(401, 'get', '/strikes/my', null);
+    });
+
+    it('GET /appeals: the queue for Support and Admin, each with its strike', async () => {
+      const body = await expectCall(200, 'get', '/appeals?status=PENDING&limit=100', officerB);
+      expect(body.data.every((a: Body) => a.status === 'PENDING')).toBe(true);
+      expect(body.data.find((a: Body) => a.id === appealId)).toMatchObject({
+        strike_id: strikeId,
+        // The officer who gave the strike may not decide the appeal: the page needs to know who that is.
+        strike: { id: strikeId, user_id: driver.id, case_id: caseId, issued_by: officerA.id, status: 'ACTIVE' },
+      });
+      await expectCall(200, 'get', '/appeals', admin);
+      await expectCall(403, 'get', '/appeals', driver);
+      await expectCall(400, 'get', '/appeals?status=MAYBE', officerB);
+      await expectCall(401, 'get', '/appeals', null);
     });
 
     it('PATCH /appeals/:id: another officer decides; accepting overturns the strike', async () => {
