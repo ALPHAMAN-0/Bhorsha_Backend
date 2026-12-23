@@ -31,7 +31,7 @@ export default function DriverHome() {
     try {
       const [me, rides] = await Promise.all([api.me(), api.myRides()]);
       setProfile(me);
-      setRide(activeRideOf(rides, driverId) ?? null);
+      setRide(activeRideOf(rides.items, driverId) ?? null);
       setError(null);
     } catch (err) {
       setError(messageOf(err));

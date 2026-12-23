@@ -3,7 +3,7 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { messageOf } from '@/lib/api';
 import { api } from '@/lib/client';
-import { loadSession, saveSession } from '@/lib/session';
+import { loadSession, saveSession, takeLoginNote } from '@/lib/session';
 
 /** Drivers log in with their phone number and password. */
 export default function LoginPage() {
@@ -18,9 +18,7 @@ export default function LoginPage() {
       window.location.replace('/');
       return;
     }
-    if (new URLSearchParams(window.location.search).has('expired')) {
-      setNotice('Your login has expired. Please log in again.');
-    }
+    setNotice(takeLoginNote());
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -35,6 +33,7 @@ export default function LoginPage() {
       }
       saveSession({
         token: result.accessToken,
+        refreshToken: result.refreshToken,
         userId: result.user.id,
         name: result.user.fullName,
       });

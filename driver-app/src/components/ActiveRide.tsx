@@ -4,13 +4,13 @@ import { useState } from 'react';
 import { useInterval } from '@/hooks/useInterval';
 import { messageOf } from '@/lib/api';
 import { api } from '@/lib/client';
+import { formatWait } from '@/lib/clock';
 import {
   canCancel,
   formatTk,
-  formatWait,
-  hasWaitingPassenger,
   isWaitingAtPickup,
   mapLink,
+  nextPickup,
   noShowSecondsLeft,
   riderLabel,
 } from '@/lib/rides';
@@ -46,9 +46,7 @@ export function ActiveRide({ ride, onChanged }: Props) {
     }
   }
 
-  const nextPickup = ride.passengers.find(
-    (p) => p.status === 'CONFIRMED' && !p.arrived_at,
-  );
+  const pickup = nextPickup(ride);
 
   return (
     <section className="card">
@@ -61,14 +59,14 @@ export function ActiveRide({ ride, onChanged }: Props) {
       </div>
       {error && <p className="error">{error}</p>}
 
-      {hasWaitingPassenger(ride) && nextPickup && (
+      {pickup && (
         <button
           type="button"
           disabled={busy}
           onClick={() => void run(() => api.arrive(ride.id))}
         >
-          {nextPickup.rider_first_name
-            ? `I've arrived to pick up ${nextPickup.rider_first_name}`
+          {pickup.rider_first_name
+            ? `I've arrived to pick up ${pickup.rider_first_name}`
             : "I've arrived at the pickup"}
         </button>
       )}
