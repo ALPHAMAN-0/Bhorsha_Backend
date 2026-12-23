@@ -31,6 +31,7 @@ export interface SosRide {
   id: number;
   status: string;
   driver_id: number | null;
+  vehicle_id: number | null;
 }
 
 export type SmsStatus = 'SENT' | 'FAILED' | 'NO_CONTACT';
@@ -72,8 +73,10 @@ export interface SosListItem {
   person: { id: number; full_name: string; role: string; phone: string };
   ride: {
     id: number;
+    /** Where the ride stands now. */
     status: string;
     vehicle_type: string;
+    /** The vehicle and the driver when the SOS was sent, even if they left the ride since. */
     vehicle_reg_no: string | null;
     driver_id: number | null;
     driver_name: string | null;
@@ -95,8 +98,8 @@ SELECT split_part(full_name, ' ', 1) AS first_name, emergency_contact_phone AS c
   FROM users WHERE id = $1`;
 
 const INSERT_SQL = `
-INSERT INTO sos_events (user_id, ride_id, lat, lng, tracking_token_hash, tracking_expires_at)
-VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6))
+INSERT INTO sos_events (user_id, ride_id, lat, lng, tracking_token_hash, driver_id, vehicle_id, tracking_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(hours => $8))
 RETURNING id, tracking_expires_at`;
 
 const OUTCOME_SQL = `
@@ -119,12 +122,13 @@ const LIST_SQL = `
 SELECT s.id, s.ride_id, s.lat::float8 AS lat, s.lng::float8 AS lng, s.created_at,
        s.email_status, s.sms_status, s.sms_to_masked,
        u.id AS person_id, u.full_name AS person_name, u.role AS person_role, u.phone AS person_phone,
-       r.status AS ride_status, r.vehicle_type, r.driver_id, v.reg_no AS vehicle_reg_no, d.full_name AS driver_name
+       r.status AS ride_status, r.vehicle_type, r.driver_id,
+       s.driver_id AS sos_driver_id, v.reg_no AS vehicle_reg_no, d.full_name AS driver_name
   FROM sos_events s
   JOIN users u ON u.id = s.user_id
   LEFT JOIN rides r ON r.id = s.ride_id
-  LEFT JOIN vehicles v ON v.id = r.vehicle_id
-  LEFT JOIN users d ON d.id = r.driver_id
+  LEFT JOIN vehicles v ON v.id = s.vehicle_id
+  LEFT JOIN users d ON d.id = s.driver_id
  ORDER BY s.id DESC
  LIMIT $1 OFFSET $2`;
 
@@ -135,6 +139,7 @@ interface PlaceRow {
   lng: number | null;
   created_at: Date;
   ride_status: string | null;
+  /** Who drives the ride now: their position is the live one. */
   driver_id: number | null;
 }
 
@@ -157,6 +162,8 @@ interface ListRow extends PlaceRow {
   person_role: string;
   person_phone: string;
   vehicle_type: string | null;
+  /** The driver and the vehicle when the SOS was sent. */
+  sos_driver_id: number | null;
   vehicle_reg_no: string | null;
   driver_name: string | null;
 }
@@ -194,7 +201,8 @@ export class SafetyService {
     const token = newTrackingToken();
     const [sender]: Sender[] = await this.dataSource.query(SENDER_SQL, [userId]);
     const [event]: Array<{ id: number; tracking_expires_at: Date }> = await this.dataSource.query(INSERT_SQL, [
-      userId, rideId, point?.lat ?? null, point?.lng ?? null, tokenHash(token), TRACKING_HOURS,
+      userId, rideId, point?.lat ?? null, point?.lng ?? null, tokenHash(token),
+      ride?.driver_id ?? null, ride?.vehicle_id ?? null, TRACKING_HOURS,
     ]);
     const url = trackingUrl(this.publicApiUrl, token);
     this.logger.warn(`🚨 [SOS ${event.id}] User #${userId} on Ride ${rideId ?? 'N/A'} at [${lat ?? 'N/A'}, ${lng ?? 'N/A'}]`);
@@ -245,7 +253,7 @@ export class SafetyService {
                 status: row.ride_status ?? 'UNKNOWN',
                 vehicle_type: row.vehicle_type ?? 'UNKNOWN',
                 vehicle_reg_no: row.vehicle_reg_no,
-                driver_id: row.driver_id === null ? null : Number(row.driver_id),
+                driver_id: row.sos_driver_id === null ? null : Number(row.sos_driver_id),
                 driver_name: row.driver_name,
               },
         position: await this.positionOf(row),

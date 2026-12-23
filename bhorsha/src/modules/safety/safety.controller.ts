@@ -72,7 +72,7 @@ export class SafetyController {
   @ApiOperation({
     summary: 'SOS alerts, newest first (Support, Admin)',
     description:
-      'Who sent each alert with their phone number, the ride with its driver and plate, whether the email and the SMS ' +
+      'Who sent each alert with their phone number, the ride with its driver and plate at that moment, whether the email and the SMS ' +
       "went out, and the position: the driver's live one while the ride is under way (DRIVER_LIVE), else where the SOS " +
       'was sent (SOS), or null. New ones arrive on the ops socket as sos:alert.',
   })

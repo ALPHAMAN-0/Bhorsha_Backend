@@ -705,6 +705,13 @@ describe('Driver features (e2e)', () => {
       expect(JSON.stringify(list)).not.toContain('tracking');
       await expectCall(403, 'get', '/sos', riderId);
 
+      // The driver leaves the ride: the alert still says who it was.
+      await expectCall(201, 'post', `/rides/${rideId}/cancel`, driverId);
+      const after = (await expectCall(200, 'get', '/sos?limit=50', officerId)).data.find((s: { id: number }) => s.id === alert.id);
+      expect(after.ride).toMatchObject({ id: rideId, driver_id: driverId, vehicle_reg_no: expect.any(String) });
+      expect(after.ride.status).not.toBe('ACCEPTED');
+      expect(after.position.source).toBe('SOS');
+
       // The SOS was 3 hours ago: its 2-hour link has run out.
       await db.query(
         `UPDATE sos_events SET created_at = created_at - interval '3 hours', tracking_expires_at = created_at - interval '1 hour' WHERE id = $1`,
