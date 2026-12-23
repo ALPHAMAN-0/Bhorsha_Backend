@@ -76,3 +76,6 @@ export function distanceWords(metres: number): string {
     ? `${Math.round(metres)} m`
     : `${(metres / 1000).toFixed(1)} km`;
 }
+
+/** The same for the API's kilometres, which have up to three decimals. */
+export const kmWords = (km: number) => distanceWords(km * 1000);

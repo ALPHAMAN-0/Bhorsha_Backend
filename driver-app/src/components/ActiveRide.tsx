@@ -115,7 +115,7 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
               ? 'Cancel this ride for every rider on it?'
               : 'Cancel this ride?'
           }
-          yes="Yes, cancel it"
+          yes="Yes, cancel"
           no="No, keep it"
           disabled={busy}
           onConfirm={() =>
@@ -317,8 +317,8 @@ function NoShowButton({
   return (
     <ConfirmButton
       question={`Leave without ${name}?`}
-      yes={`Yes, ${name} did not come`}
-      no="No, wait more"
+      yes="Yes, leave"
+      no="No, wait"
       disabled={busy}
       onConfirm={onNoShow}
     >

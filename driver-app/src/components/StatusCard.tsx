@@ -46,6 +46,15 @@ export function StatusCard() {
   );
 }
 
+/** With the seconds: it shows that the location keeps going out. */
+const clockTime = (at: Date) =>
+  at.toLocaleTimeString('en-GB', {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+
 function LocationLine({ heartbeat }: { heartbeat: Heartbeat }) {
   const { point, gpsError, sendError, lastSentAt } = heartbeat;
   return (
@@ -54,7 +63,7 @@ function LocationLine({ heartbeat }: { heartbeat: Heartbeat }) {
         <p className="muted">
           {areaWords(point) ??
             `At ${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`}
-          {lastSentAt && ` · sent at ${lastSentAt.toLocaleTimeString()}`}
+          {lastSentAt && ` · sent at ${clockTime(lastSentAt)}`}
         </p>
       ) : (
         <p className="notice">

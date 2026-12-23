@@ -2,6 +2,7 @@
 
 import { useAction } from '@/hooks/useAction';
 import { api } from '@/lib/client';
+import { kmWords } from '@/lib/places';
 import { formatTk, seatWords, vehicleWords } from '@/lib/rides';
 import { useDriver } from './DriverProvider';
 import { ErrorText } from './ui';
@@ -41,7 +42,7 @@ export function OpenRequests() {
             <li key={ride.rideId}>
               <div className="row">
                 <strong>{formatTk(ride.fareTk)}</strong>
-                <span>Pickup {ride.distanceKm} km away</span>
+                <span>Pickup {kmWords(ride.distanceKm)} away</span>
               </div>
               <span className="muted">
                 {vehicleWords(ride.vehicleType)} ·{' '}

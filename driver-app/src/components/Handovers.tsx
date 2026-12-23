@@ -34,7 +34,7 @@ export function BreakdownForm({
   rideId: number;
   onReported: (breakdown: ReportedBreakdown) => void;
 }) {
-  const { heartbeat, refresh } = useDriver();
+  const { heartbeat, refresh, clearNews } = useDriver();
   const { point } = heartbeat;
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -52,6 +52,7 @@ export function BreakdownForm({
         note.trim() || undefined,
       );
       onReported({ rideId, told: handover.drivers_told ?? 0 });
+      clearNews();
       await refresh();
     });
   }
@@ -90,7 +91,7 @@ export function BreakdownForm({
           No, go back
         </button>
         <button type="submit" className="danger" disabled={busy || !point}>
-          Ask for a driver
+          Ask drivers
         </button>
       </div>
     </form>

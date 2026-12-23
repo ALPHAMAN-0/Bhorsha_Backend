@@ -7,7 +7,7 @@ import { messageOf } from '@/lib/api';
 import { api } from '@/lib/client';
 import { secondsUntil, serverClock } from '@/lib/clock';
 import { minutesWords } from '@/lib/offers';
-import { areaInSentence, areaWords } from '@/lib/places';
+import { areaInSentence, kmWords } from '@/lib/places';
 import { formatTk, seatWords, vehicleWords } from '@/lib/rides';
 import { matchWords, requestsToAnswer } from '@/lib/sharing';
 import type { JoinRequest, Offer } from '@/lib/types';
@@ -75,10 +75,10 @@ function OfferCard({
     >
       <p className="big">{formatTk(offer.fareTk)}</p>
       <p>
-        <strong>{pickup}</strong> · {offer.pickupDistanceKm} km
+        <strong>{pickup}</strong> · {kmWords(offer.pickupDistanceKm)}
       </p>
       <p>
-        Trip {offer.tripDistanceKm} km
+        Trip {kmWords(offer.tripDistanceKm)}
         {offer.predictedMinutes !== null &&
           `, about ${offer.predictedMinutes} min`}
         {area && ` · to ${area}`}
@@ -102,8 +102,8 @@ function JoinCard({
 }) {
   const { joins } = useDriver();
   const fare = formatTk(request.quoted_fare_bdt);
-  const from = areaWords(request.pickup);
-  const to = areaWords(request.drop);
+  const from = areaInSentence(request.pickup);
+  const to = areaInSentence(request.drop);
 
   return (
     <AskCard
@@ -123,8 +123,8 @@ function JoinCard({
         </p>
       )}
       <p>
-        {from && to ? `${from} → ${to} · ` : ''}
-        {request.distance_km} km
+        {from && to && `From ${from} to ${to} · `}
+        {kmWords(request.distance_km)}
       </p>
       <p className="muted">{seatWords(request.seats)}</p>
     </AskCard>

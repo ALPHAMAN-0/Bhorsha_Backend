@@ -16,7 +16,7 @@ import {
 } from './money';
 import { heldOffer, minutesWords, splitOpenRides } from './offers';
 import { fitWithin, paperGroups } from './papers';
-import { areaInSentence, areaWords, distanceWords, typedPoint } from './places';
+import { areaInSentence, areaWords, distanceWords, kmWords, typedPoint } from './places';
 import {
   invitable,
   isOfferOpen,
@@ -259,6 +259,7 @@ describe('places', () => {
 
   it('shows metres, then kilometres', () => {
     expect([250.4, 3160].map(distanceWords)).toEqual(['250 m', '3.2 km']);
+    expect([0, 0.181, 9.481].map(kmWords)).toEqual(['0 m', '181 m', '9.5 km']);
   });
 });
 

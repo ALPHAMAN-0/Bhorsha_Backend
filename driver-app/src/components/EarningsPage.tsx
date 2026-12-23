@@ -179,7 +179,7 @@ function OpenPayment({
   return (
     <div className="stack">
       <p className="notice">
-        You started to pay {formatTk(payment.amountTk)} at{' '}
+        You started to pay {formatTk(payment.amountTk)} on{' '}
         {formatDateTime(payment.createdAt)}.
       </p>
       <div className="buttons">

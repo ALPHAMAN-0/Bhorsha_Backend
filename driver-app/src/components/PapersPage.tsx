@@ -110,7 +110,11 @@ function Paper({
           <SeePaper documentId={item.document_id} name={name} />
         )}
         <label className={isSent ? 'button secondary' : 'button'}>
-          {busy ? 'Sending…' : isSent ? 'Send a new one' : 'Send it'}
+          {busy
+            ? 'Sending…'
+            : item.status === 'MISSING'
+              ? 'Send it'
+              : 'Send a new one'}
           <span className="sr-only">: {name}</span>
           <input
             type="file"

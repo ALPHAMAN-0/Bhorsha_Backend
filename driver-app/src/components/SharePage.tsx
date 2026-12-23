@@ -9,6 +9,7 @@ import { ApiError, messageOf } from '@/lib/api';
 import { api } from '@/lib/client';
 import { secondsUntil, serverClock } from '@/lib/clock';
 import { formatTime } from '@/lib/messages';
+import { kmWords } from '@/lib/places';
 import {
   canAskToShare,
   formatTk,
@@ -16,6 +17,7 @@ import {
   livePassengers,
   riderName,
   seatWords,
+  takesJoinRequests,
   vehicleWords,
 } from '@/lib/rides';
 import {
@@ -35,6 +37,7 @@ import { ErrorText, TimeLeft } from './ui';
 export function SharePage() {
   const { ride, routeOffer } = useDriver();
   const now = useNow(serverClock.now, routeOffer !== null);
+  const mayOffer = !ride || takesJoinRequests(ride);
   return (
     <>
       <h1>Share</h1>
@@ -43,7 +46,10 @@ export function SharePage() {
       {isOfferOpen(routeOffer, now) ? (
         <OpenRouteOffer offer={routeOffer} />
       ) : (
-        <NewRouteOffer />
+        mayOffer && <NewRouteOffer />
+      )}
+      {ride && !ride.is_shared && !canAskToShare(ride) && (
+        <p className="muted">This ride cannot be shared.</p>
       )}
     </>
   );
@@ -68,6 +74,8 @@ async function askedOn(
 
 function AskToShare({ ride }: { ride: Ride }) {
   const { refresh } = useDriver();
+  const [rider] = livePassengers(ride);
+  const name = riderName(rider);
   const { busy, error, run } = useAction();
   const [waiting, setWaiting] = useState(false);
   const {
@@ -79,15 +87,13 @@ function AskToShare({ ride }: { ride: Ride }) {
       const asked = await askedOn(ride.id);
       setWaiting(asked.prompt?.status === 'PENDING');
       if (asked.prompt?.status === 'ACCEPTED') {
-        await refresh(); // the ride is shared now
+        await refresh(); // the ride is shared: that is told as news, and this card goes
       }
       return asked;
     },
     { everyMs: waiting ? 2_000 : null },
   );
   const now = useNow(Date.now, waiting);
-  const [rider] = livePassengers(ride);
-  const name = riderName(rider);
 
   function ask() {
     void run(async () => {
@@ -121,8 +127,6 @@ function AskToShare({ ride }: { ride: Ride }) {
         </div>
       )}
       <p role="status">
-        {prompt?.status === 'ACCEPTED' &&
-          `${name} said yes and now pays ${formatTk(prompt.shared_fare_tk)}.`}
         {prompt?.status === 'DECLINED' && `${name} said no. Nothing changes.`}
         {prompt?.status === 'EXPIRED' &&
           `${name} did not answer. Nothing changes.`}
@@ -163,7 +167,7 @@ function FillSeats({ ride }: { ride: Ride }) {
             {waiting.map((rider) => (
               <li key={rider.rideId}>
                 <div className="row">
-                  <strong>{rider.distanceKm} km away</strong>
+                  <strong>{kmWords(rider.distanceKm)} away</strong>
                   <button
                     type="button"
                     disabled={busy}
@@ -356,10 +360,10 @@ function OpenRouteOffer({ offer }: { offer: KeptRouteOffer }) {
       try {
         await api.withdrawRoute(offer.id);
       } catch (err) {
-        if (!(err instanceof ApiError && err.status >= 400)) {
+        if (!(err instanceof ApiError && [404, 409].includes(err.status))) {
           throw err;
         }
-        say(messageOf(err)); // already closed: nothing to take down
+        say(messageOf(err)); // it is gone already: nothing to take down
       }
       setRouteOffer(null);
     });

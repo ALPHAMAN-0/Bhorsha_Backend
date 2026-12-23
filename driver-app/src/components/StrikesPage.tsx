@@ -35,7 +35,10 @@ export function StrikesPage() {
       {cases?.map(({ suspension, strikes }) => (
         <section key={suspension.id} className="card">
           <h2>{endWords(suspension)}</h2>
-          <p>{suspension.reason}</p>
+          <p>
+            {suspension.strikeCount} strikes that count at the same time suspend
+            you.
+          </p>
           <p className="muted">Since {formatDateTime(suspension.startsAt)}</p>
           <h3>Why</h3>
           <ul className="list">

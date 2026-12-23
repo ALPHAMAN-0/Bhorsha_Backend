@@ -18,7 +18,7 @@ export function ChatPanel({ passenger }: { passenger: Passenger }) {
   const { setOpenRider, markRead } = chats;
   const [text, setText] = useState('');
   const { busy, error, run } = useAction();
-  const log = useRef<HTMLOListElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const riderId = passenger.rider_id;
   const name = riderName(passenger);
   const messages = chats.messagesOf(riderId);
@@ -54,22 +54,28 @@ export function ChatPanel({ passenger }: { passenger: Passenger }) {
       {messages.length === 0 ? (
         <p className="muted">No messages yet.</p>
       ) : (
-        <ol
+        <div
           ref={log}
+          className="log"
           role="log"
           aria-label={`Messages with ${name}`}
           tabIndex={0}
         >
-          {messages.map((m) => (
-            <li key={m.id} className={m.from === 'DRIVER' ? 'mine' : undefined}>
-              <span className="sr-only">
-                {m.from === 'DRIVER' ? 'You' : name}:{' '}
-              </span>
-              {m.text}
-              <time dateTime={m.sent_at}>{formatTime(m.sent_at)}</time>
-            </li>
-          ))}
-        </ol>
+          <ol>
+            {messages.map((m) => (
+              <li
+                key={m.id}
+                className={m.from === 'DRIVER' ? 'mine' : undefined}
+              >
+                <span className="sr-only">
+                  {m.from === 'DRIVER' ? 'You' : name}:{' '}
+                </span>
+                {m.text}
+                <time dateTime={m.sent_at}>{formatTime(m.sent_at)}</time>
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
       {messages.some((m) => m.masked) && (
         <p className="muted">Phone numbers and emails are hidden in chats.</p>
