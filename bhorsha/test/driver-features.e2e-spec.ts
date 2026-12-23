@@ -378,6 +378,29 @@ describe('Driver features (e2e)', () => {
       expect(old).toMatchObject({ status: 'CANCELLED', cancel_reason: 'JOINED_ANOTHER_RIDE' });
     });
 
+    it('a route offer ends with the ride riders joined through it, so the driver can make a new one', async () => {
+      const d = await driver('E2E Offer Ends', { live: true });
+      const vehicle = await one<{ id: number }>('SELECT id FROM vehicles WHERE driver_id = $1', [d.id]);
+      const offer = {
+        vehicleId: vehicle.id, fromLat: spot.lat, fromLng: spot.lng, toLat: spot.lat + 5 / 111, toLng: spot.lng, seatsOffered: 2,
+      };
+      const first = (await expectCall(201, 'post', '/route-offers', d.id, offer)).data;
+      const riderId = await user('RIDER', 'E2E Offer Ends Rider');
+      const asked = await expectCall(201, 'post', '/join-requests', riderId, {
+        route_offer_id: first.id, pickup_lat: spot.lat, pickup_lng: spot.lng, dropoff_lat: spot.lat + 4 / 111, dropoff_lng: spot.lng,
+      });
+      await expectCall(201, 'post', `/join-requests/${asked.data.id}/accept`, d.id);
+      const mine = (await expectCall(200, 'get', '/route-offers/my', d.id)).data;
+      expect(mine).toMatchObject({ id: first.id, rideId: expect.any(Number) });
+      await expectCall(409, 'post', '/route-offers', d.id, offer); // still open for one more rider
+
+      await expectCall(201, 'post', `/rides/${mine.rideId}/cancel`, d.id);
+      expect((await expectCall(200, 'get', '/route-offers/my', d.id)).data).toBeNull();
+      const next = (await expectCall(201, 'post', '/route-offers', d.id, offer)).data;
+      expect(next).toMatchObject({ status: 'OPEN', rideId: null });
+      await expectCall(200, 'delete', `/route-offers/${next.id}`, d.id);
+    });
+
     it("the driver's own invite replaces the matcher's request for the same rider", async () => {
       const { driverId, rideId } = await runningSharedRide('E2E Match Invite');
       const riderE = await user('RIDER', 'E2E Match Invite E');
@@ -389,6 +412,8 @@ describe('Driver features (e2e)', () => {
       const old = await one<{ status: string }>(`SELECT status FROM join_requests WHERE id = $1`, [matched.id]);
       expect(old.status).toBe('EXPIRED');
       expect(await matcher.matchBooking(bookingE)).toBeNull(); // the rider has a pending invite now
+      // Left waiting, it could take the seat another test counts on (also in the next run of this file).
+      await expectCall(201, 'post', `/rides/${bookingE}/cancel`, riderE);
     });
 
     it('a booking going the other way is left to dispatch, and a cancelled booking is never seated', async () => {
@@ -619,6 +644,11 @@ describe('Driver features (e2e)', () => {
       );
       expect(cash.n).toBe(1);
       expect((await expectCall(200, 'get', `/rides/${rideId}/handover`, riderId)).data.handover_status).toBe('FAILED');
+      // Nobody answered a drop-off here, so the ride itself says what cash the driver takes.
+      for (const viewer of [driverId, riderId]) {
+        const [passenger] = (await expectCall(200, 'get', `/rides/${rideId}`, viewer)).data.passengers;
+        expect(passenger.payment).toEqual({ cash_bdt: failed.farePaisa / 100, bkash_bdt: 0, credit_used_bdt: 0, fees_bdt: 0 });
+      }
     });
   });
 
@@ -693,7 +723,10 @@ describe('Driver features (e2e)', () => {
       // Staff who open the console later find both, with a phone number to call.
       const officerId = await user('ADMIN', 'E2E SOS Officer');
       const list = (await expectCall(200, 'get', '/sos?limit=50', officerId)).data;
-      expect(list[0].id).toBe(general.id); // newest first
+      // Newest first. Other test files send alerts at the same time, so only the order of these two counts.
+      const ids = list.map((s: { id: number }) => s.id);
+      expect(ids.indexOf(general.id)).toBeGreaterThanOrEqual(0);
+      expect(ids.indexOf(general.id)).toBeLessThan(ids.indexOf(alert.id));
       expect(list.find((s: { id: number }) => s.id === alert.id)).toMatchObject({
         person: { id: riderId, role: 'RIDER', phone: expect.stringMatching(/^\+880/) },
         ride: { id: rideId, status: 'ACCEPTED', driver_id: driverId },
@@ -818,6 +851,7 @@ describe('Driver features (e2e)', () => {
       const m5 = await rider('E2E Match M5', 'MALE');
       const bookingM5 = (await expectCall(201, 'post', '/rides', m5, trip(base, 0.3, 4))).data.id as number;
       expect((await matchedRequest(bookingM5)).ride_id).toBe(mixed.rideId); // never the women-only one
+      await expectCall(201, 'post', `/rides/${bookingM5}/cancel`, m5);
     });
   });
 });

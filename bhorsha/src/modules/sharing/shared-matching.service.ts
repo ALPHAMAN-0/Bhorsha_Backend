@@ -241,11 +241,17 @@ export class SharedMatchingService implements OnModuleInit, OnModuleDestroy {
         booking.ride_id,
         JSON.stringify(matchInfoOf(best)),
       ]);
-      return { requestId: row!.id, rideId: best.kind === 'RIDE' ? best.id : null };
+      return {
+        requestId: row!.id,
+        rideId: best.kind === 'RIDE' ? best.id : null,
+        riderId: booking.rider_id,
+        driverId: best.driverId,
+      };
     });
     if (!made) {
       return null;
     }
+    this.realtime.joinRequestChanged(made.requestId, made.riderId, made.driverId);
     // Hints for the apps: the driver's ride (or none yet, for a route offer) and the rider's booking.
     if (made.rideId !== null) {
       void this.realtime.rideChanged(made.rideId);

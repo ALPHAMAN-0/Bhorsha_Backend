@@ -111,6 +111,14 @@ export interface Passenger {
   distance_km?: number;
   fare_bdt?: number;
   arrived_at?: string | null;
+  dropped_at?: string | null;
+  /** Once dropped off: cash_bdt is what the driver takes by hand. */
+  payment?: {
+    cash_bdt: number;
+    bkash_bdt: number;
+    credit_used_bdt: number;
+    fees_bdt: number;
+  };
 }
 
 export type RideStatus =
@@ -219,6 +227,8 @@ export interface JoinRequest {
   ride_id: number | null;
   route_offer_id: number | null;
   rider_id: number;
+  rider_first_name?: string;
+  rider_rating?: number | null;
   driver_id: number;
   initiated_by: 'RIDER' | 'DRIVER';
   seats: number;

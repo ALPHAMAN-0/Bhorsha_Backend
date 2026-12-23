@@ -33,10 +33,14 @@ SELECT id, driver_id AS "driverId", type, seats
  WHERE id = $1 AND deleted_at IS NULL
    FOR SHARE`;
 
+/** An offer riders joined became a ride: once that ride is over, so is the offer. */
 const FIND_LIVE_OFFER_SQL = `
-SELECT id
+SELECT ${OFFER_COLUMNS}
   FROM route_offers
  WHERE driver_id = $1 AND status = 'OPEN' AND expires_at > now()
+   AND (ride_id IS NULL
+        OR EXISTS (SELECT 1 FROM rides r WHERE r.id = ride_id AND r.status = ANY ($2::ride_status[])))
+ ORDER BY id DESC
  LIMIT 1`;
 
 const FIND_ACTIVE_RIDE_SQL = `
@@ -127,6 +131,17 @@ export interface Withdrawal {
   expiredRequests: number;
 }
 
+/** Coordinates come back from raw SQL as strings. */
+function toRouteOffer(row: RouteOfferRow): RouteOffer {
+  return {
+    ...row,
+    fromLat: Number(row.fromLat),
+    fromLng: Number(row.fromLng),
+    toLat: Number(row.toLat),
+    toLng: Number(row.toLng),
+  };
+}
+
 @Injectable()
 export class RouteOffersService {
   constructor(
@@ -146,6 +161,13 @@ export class RouteOffersService {
       const rideId = await this.findRideToShare(runner, userId, dto);
       return this.insertOffer(runner, userId, rideId, vehicle, dto);
     });
+  }
+
+  /** The driver's open offer, or null: also for one they published on another phone. */
+  async findMine(userId: number): Promise<RouteOffer | null> {
+    await this.driversService.findMe(userId);
+    const [row]: RouteOfferRow[] = await this.dataSource.query(FIND_LIVE_OFFER_SQL, [userId, ACTIVE_RIDE_STATUSES]);
+    return row ? toRouteOffer(row) : null;
   }
 
   async withdraw(userId: number, offerId: number): Promise<Withdrawal> {
@@ -222,6 +244,7 @@ export class RouteOffersService {
   ): Promise<void> {
     const rows: { id: number }[] = await runner.query(FIND_LIVE_OFFER_SQL, [
       userId,
+      ACTIVE_RIDE_STATUSES,
     ]);
     if (rows.length > 0) {
       throw new ConflictException(
@@ -280,14 +303,7 @@ export class RouteOffersService {
       ],
       true,
     );
-    const row = result.records[0];
-    return {
-      ...row,
-      fromLat: Number(row.fromLat),
-      fromLng: Number(row.fromLng),
-      toLat: Number(row.toLat),
-      toLng: Number(row.toLng),
-    };
+    return toRouteOffer(result.records[0]);
   }
 
   private async lockOffer(

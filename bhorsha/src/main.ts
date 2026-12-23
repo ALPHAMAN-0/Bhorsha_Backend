@@ -14,8 +14,8 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
   configureApp(app);
-  // The driver app (driver-app/) calls the API from the browser. It may read X-Request-Id,
-  // the reference code a user quotes to Support.
+  // The driver app (driver-app/) calls the API from the browser, and the web app opens its live
+  // connection there. They may read X-Request-Id, the reference code a user quotes to Support.
   app.enableCors({
     origin: corsOrigins(process.env.CORS_ORIGINS),
     exposedHeaders: ['X-Request-Id'],

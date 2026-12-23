@@ -8,7 +8,13 @@ import { api } from '@/lib/client';
 import { secondsUntil, serverClock } from '@/lib/clock';
 import { minutesWords } from '@/lib/offers';
 import { areaInSentence, kmWords } from '@/lib/places';
-import { formatTk, seatWords, vehicleWords } from '@/lib/rides';
+import {
+  formatTk,
+  riderName,
+  riderStars,
+  seatWords,
+  vehicleWords,
+} from '@/lib/rides';
 import { matchWords, requestsToAnswer } from '@/lib/sharing';
 import type { JoinRequest, Offer } from '@/lib/types';
 import { useDriver } from './DriverProvider';
@@ -101,16 +107,17 @@ function JoinCard({
   secondsLeft: number;
 }) {
   const { joins } = useDriver();
+  const name = riderName(request);
   const fare = formatTk(request.quoted_fare_bdt);
   const from = areaInSentence(request.pickup);
   const to = areaInSentence(request.drop);
 
   return (
     <AskCard
-      title="A rider wants to join"
-      spoken={`A rider wants to join, ${fare}. ${request.match ? matchWords(request.match) : ''}`}
+      title={`${name} wants to join`}
+      spoken={`${name} wants to join, ${fare}. ${request.match ? matchWords(request.match) : ''}`}
       secondsLeft={secondsLeft}
-      accepted="The rider can join."
+      accepted={`${name} can join.`}
       onAccept={() => api.acceptJoin(request.id)}
       onDecline={() => api.declineJoin(request.id)}
       onAnswered={() => joins.close(request.id)}
@@ -126,7 +133,9 @@ function JoinCard({
         {from && to && `From ${from} to ${to} · `}
         {kmWords(request.distance_km)}
       </p>
-      <p className="muted">{seatWords(request.seats)}</p>
+      <p className="muted">
+        {riderStars(request)} · {seatWords(request.seats)}
+      </p>
     </AskCard>
   );
 }

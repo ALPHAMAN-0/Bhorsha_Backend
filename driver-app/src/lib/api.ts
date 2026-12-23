@@ -309,6 +309,7 @@ export function createApi({
       request<JoinRequest>('POST', `/join-requests/${requestId}/accept`),
     declineJoin: (requestId: number) =>
       request<JoinRequest>('POST', `/join-requests/${requestId}/decline`),
+    myRouteOffer: () => request<RouteOffer | null>('GET', '/route-offers/my'),
     publishRoute: (offer: NewRouteOffer) =>
       request<RouteOffer>('POST', '/route-offers', offer),
     withdrawRoute: (offerId: number) =>
@@ -381,7 +382,10 @@ export function createApi({
       };
     },
     settleDues: (amountTk?: number) =>
-      request<Payment>('POST', '/drivers/me/dues/settle', { amountTk }),
+      request<Payment>('POST', '/drivers/me/dues/settle', {
+        amountTk,
+        returnTo: 'DRIVER_APP',
+      }),
     myPayments: async () =>
       (await page<Payment>('/payments/my?limit=50')).items,
     confirmPayment: (paymentId: number, status?: string) =>

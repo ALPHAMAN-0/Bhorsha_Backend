@@ -46,9 +46,10 @@ function world(over: { rides?: Array<Record<string, unknown>>; seats?: Array<Rec
   };
   const dataSource = { createQueryRunner: () => runner, query: (sql: string, p: unknown[]) => query(sql, p) };
   const rideChanged = vi.fn();
+  const joinRequestChanged = vi.fn();
   const config = { get: (_k: string, fallback: unknown) => fallback } as unknown as ConfigService;
-  const service = new SharedMatchingService(dataSource as unknown as DataSource, { rideChanged } as unknown as RealtimeService, config);
-  return { service, inserted, rideChanged };
+  const service = new SharedMatchingService(dataSource as unknown as DataSource, { rideChanged, joinRequestChanged } as unknown as RealtimeService, config);
+  return { service, inserted, rideChanged, joinRequestChanged };
 }
 
 /** A running shared ride whose driver is at `driverAt` north, carrying one rider to `dropAt` north. */
@@ -64,7 +65,7 @@ describe('SharedMatchingService', () => {
   it('asks the driver of the best ride, with the booked fare and what the match costs', async () => {
     const near = ride(1, 2, 40);
     const sideways = ride(2, 0, -20); // going the other way: refused by the caps
-    const { service, inserted, rideChanged } = world({ rides: [near.ride, sideways.ride], seats: [near.seat, sideways.seat] });
+    const { service, inserted, rideChanged, joinRequestChanged } = world({ rides: [near.ride, sideways.ride], seats: [near.seat, sideways.seat] });
     expect(await service.tick()).toBe(1);
     expect(inserted).toHaveLength(1);
     const p = inserted[0];
@@ -75,6 +76,7 @@ describe('SharedMatchingService', () => {
     expect(JSON.parse(p[15] as string)).toMatchObject({ kind: 'RIDE', coRiders: 1 });
     expect(rideChanged).toHaveBeenCalledWith(1);
     expect(rideChanged).toHaveBeenCalledWith(50);
+    expect(joinRequestChanged).toHaveBeenCalledWith(expect.any(Number), 7, 101); // 12 s to answer: told at once
   });
 
   it('prefers the ride that adds less time; a tie goes to the better rated driver', async () => {
@@ -149,7 +151,7 @@ describe('JoinRequestsService with matched requests (R10)', () => {
       { query } as unknown as DataSource,
       { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
       { assertOffered: vi.fn() } as never,
-      { rideChanged: vi.fn() } as never,
+      { rideChanged: vi.fn(), joinRequestChanged: vi.fn() } as never,
       { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
     );
     await service
@@ -178,7 +180,7 @@ describe('JoinRequestsService with matched requests (R10)', () => {
       { createQueryRunner: () => runner, query } as unknown as DataSource,
       { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
       { assertOffered: vi.fn() } as never,
-      { rideChanged: vi.fn() } as never,
+      { rideChanged: vi.fn(), joinRequestChanged: vi.fn() } as never,
       { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
     );
     const driver: AuthUser = { id: 20, role: Role.DRIVER, suspendedUntil: null };

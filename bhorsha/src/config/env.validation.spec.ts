@@ -132,6 +132,10 @@ describe('validateEnv: payments', () => {
     expect(() => validateEnv({ ...production, ...bkash, PAYMENT_RETURN_URL: 'http://app.bhorsha.com/return' })).toThrow(
       'PAYMENT_RETURN_URL must be set to an https URL in production',
     );
+    expect(() => validateEnv({ ...production, ...bkash, DRIVER_PAYMENT_RETURN_URL: 'http://driver.bhorsha.com/return' })).toThrow(
+      'DRIVER_PAYMENT_RETURN_URL must be an https URL in production',
+    );
+    expect(() => validateEnv({ ...production, ...bkash, DRIVER_PAYMENT_RETURN_URL: 'https://driver.bhorsha.com/return' })).not.toThrow();
     const demo = { ...production, PAYMENT_PROVIDER: 'fake', ALLOW_FAKE_PAYMENTS: 'true' };
     expect(() => validateEnv(demo)).toThrow('PUBLIC_API_URL must be set to an https URL');
     expect(() => validateEnv({ ...demo, PUBLIC_API_URL: 'https://api.bhorsha.com' })).not.toThrow();
@@ -140,6 +144,7 @@ describe('validateEnv: payments', () => {
   it.each([
     ['PAYMENT_PROVIDER', 'stripe', 'PAYMENT_PROVIDER must be fake or bkash'],
     ['PAYMENT_RETURN_URL', 'javascript:alert(1)', 'PAYMENT_RETURN_URL must be an http(s) URL'],
+    ['DRIVER_PAYMENT_RETURN_URL', 'localhost:3003', 'DRIVER_PAYMENT_RETURN_URL must be an http(s) URL'],
     ['PUBLIC_API_URL', 'localhost:3000', 'PUBLIC_API_URL must be an http(s) URL'],
     ['PAYMENT_EXPIRE_MINUTES', '2', 'PAYMENT_EXPIRE_MINUTES must be a whole number'],
     ['PAYMENT_EXPIRE_MINUTES', '30.5', 'PAYMENT_EXPIRE_MINUTES must be a whole number'],

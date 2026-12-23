@@ -39,6 +39,7 @@ export function useDriverSocket(
         'ride:offer:withdrawn': call('ride:offer:withdrawn'),
         'ride:updated': call('ride:updated'),
         'ride:left': call('ride:left'),
+        'join:updated': call('join:updated'),
         'ride:handover': call('ride:handover'),
         'chat:message': call('chat:message'),
       },

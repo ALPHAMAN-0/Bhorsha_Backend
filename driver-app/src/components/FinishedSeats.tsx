@@ -47,16 +47,10 @@ export function FinishedSeats({ seats, onChange, onDone }: Props) {
   ));
 }
 
-function CashToTake({ seat }: { seat: FinishedSeat }) {
-  if (seat.cashTk === null) {
-    return (
-      <p className="notice">
-        The amount to take did not reach your phone. The fare is{' '}
-        {formatTk(seat.fareTk)}: take that in cash, less anything the rider paid
-        by bKash.
-      </p>
-    );
-  }
+/** A ride that broke down before it got going costs almost nothing: nobody can hand over Tk 0.01. */
+const SMALLEST_COIN_TK = 1;
+
+export function CashToTake({ seat }: { seat: FinishedSeat }) {
   const parts = [
     `Fare ${formatTk(seat.fareTk)}`,
     seat.bkashTk > 0 && `paid by bKash ${formatTk(seat.bkashTk)}`,
@@ -66,7 +60,7 @@ function CashToTake({ seat }: { seat: FinishedSeat }) {
   return (
     <>
       <p className="big" role="status">
-        {seat.cashTk > 0
+        {seat.cashTk >= SMALLEST_COIN_TK
           ? `Take ${formatTk(seat.cashTk)} cash`
           : 'No cash to take'}
       </p>

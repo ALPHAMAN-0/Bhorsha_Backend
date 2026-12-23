@@ -29,6 +29,7 @@ import { CreateJoinRequestDto } from './dto/create-join-request.dto.js';
 import {
   type JoinRequestRow,
   type JoinRequestView,
+  type PersonRow,
   toJoinRequestView,
 } from './join-request-views.js';
 
@@ -45,6 +46,12 @@ SELECT COALESCE(r.vehicle_type, o.vehicle_type) AS "vehicleType",
   LEFT JOIN rides r ON r.id = jr.ride_id
   LEFT JOIN route_offers o ON o.id = jr.route_offer_id
  WHERE jr.id = $1 AND jr.status = 'PENDING'`;
+
+const PEOPLE_SQL = `
+SELECT u.id, split_part(btrim(u.full_name), ' ', 1) AS first_name,
+       (SELECT round(avg(rt.stars), 1)::float8 FROM ratings rt WHERE rt.to_user_id = u.id) AS rating
+  FROM users u
+ WHERE u.id = ANY($1::int[])`;
 
 const NEARBY_SQL = `
 SELECT 'RIDE' AS kind, r.id AS ride_id, NULL::int AS route_offer_id, r.driver_id,
@@ -121,7 +128,7 @@ export class JoinRequestsService {
     const woman = viewerId !== undefined && (await this.womenOnly.genderOf(viewerId)) === 'FEMALE';
     const rows: NearbyRow[] = await this.dataSource.query(NEARBY_SQL, [woman]);
     const here = { lat, lng };
-    return rows
+    const nearest = rows
       .map((row) => ({
         kind: row.kind,
         ride_id: row.ride_id,
@@ -139,6 +146,20 @@ export class JoinRequestsService {
       .filter((item) => item.distance_km <= radiusKm)
       .sort((a, b) => a.distance_km - b.distance_km)
       .slice(0, MAX_NEARBY_RESULTS);
+    const drivers = await this.peopleById(nearest.map((item) => item.driver_id));
+    return nearest.map((item) => ({
+      ...item,
+      driver_first_name: drivers.get(item.driver_id)?.first_name,
+      driver_rating: drivers.get(item.driver_id)?.rating ?? null,
+    }));
+  }
+
+  private async peopleById(ids: number[]): Promise<Map<number, PersonRow>> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const people: PersonRow[] = await this.dataSource.query(PEOPLE_SQL, [[...new Set(ids)]]);
+    return new Map(people.map((person) => [person.id, person]));
   }
 
   /**
@@ -226,6 +247,7 @@ export class JoinRequestsService {
         this.requestTtlSeconds,
       ],
     );
+    this.realtime.joinRequestChanged(row.id, row.rider_id, row.driver_id);
     return toJoinRequestView(row);
   }
 
@@ -235,8 +257,9 @@ export class JoinRequestsService {
       `SELECT * FROM join_requests WHERE rider_id = $1 OR driver_id = $1 ORDER BY id DESC LIMIT 50`,
       [user.id],
     );
+    const people = await this.peopleById(rows.flatMap((row) => [row.rider_id, row.driver_id]));
     const now = new Date();
-    return rows.map((row) => toJoinRequestView(row, now));
+    return rows.map((row) => toJoinRequestView(row, now, people));
   }
 
   /**
@@ -353,6 +376,7 @@ export class JoinRequestsService {
         rideId: targetRideId as number | null,
       };
     });
+    this.realtime.joinRequestChanged(requestId, outcome.view.rider_id, outcome.view.driver_id);
     if (outcome.rideId !== null) {
       void this.realtime.rideChanged(outcome.rideId);
     }

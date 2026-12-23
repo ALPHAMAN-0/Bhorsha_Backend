@@ -14,25 +14,29 @@ import { useDriverSocket } from '@/hooks/useDriverSocket';
 import { useDriverState } from '@/hooks/useDriverState';
 import { type Heartbeat, useHeartbeat } from '@/hooks/useHeartbeat';
 import { type JoinRequests, useJoinRequests } from '@/hooks/useJoinRequests';
-import { useKept } from '@/hooks/useKept';
+import { useLoad } from '@/hooks/useLoad';
 import { type Offers, useOffers } from '@/hooks/useOffers';
+import { api } from '@/lib/client';
 import { serverClock } from '@/lib/clock';
 import { offerEndWords } from '@/lib/offers';
 import { takesJoinRequests } from '@/lib/rides';
 import { loadSession, type Session, SESSION_KEY } from '@/lib/session';
-import { isOfferOpen, type KeptRouteOffer } from '@/lib/sharing';
+import { isOfferOpen } from '@/lib/sharing';
 import type {
   DriverProfile,
   DriverStatus,
   OfferEnd,
   Place,
   Ride,
+  RouteOffer,
 } from '@/lib/types';
 
 /** How often the API is asked, with the socket (which tells of changes) and without it. */
 const STATE_MS = { live: 15_000, alone: 5_000 };
 /** Not much slower with the socket: when dispatch is off, nothing tells of new rides. */
 const OFFERS_MS = { live: 4_000, alone: 3_000 };
+/** A rider who asks to join waits only 12 seconds for the answer. */
+const JOINS_MS = { live: 6_000, alone: 3_000 };
 const CHATS_MS = { live: 20_000, alone: 5_000 };
 
 /** info goes away by itself; alert stays until the driver closes it. */
@@ -61,8 +65,9 @@ interface Driver {
   setDemoPlace: (place: Place | null) => void;
   offers: Offers;
   joins: JoinRequests;
-  routeOffer: KeptRouteOffer | null;
-  setRouteOffer: (offer: KeptRouteOffer | null) => void;
+  /** The driver's open offer of seats; undefined until the API has answered. */
+  routeOffer: RouteOffer | null | undefined;
+  readRouteOffer: () => Promise<void>;
   chats: Chats;
   /** Counts the ride:handover hints: the list of broken-down rides nearby has changed. */
   handoverHints: number;
@@ -133,10 +138,6 @@ function LoggedIn({
   const [wanted, setWanted] = useState(0);
   const [demoPlace, setDemoPlace] = useState<Place | null>(null);
   const [handoverHints, setHandoverHints] = useState(0);
-  const [routeOffer, keepRouteOffer] = useKept<KeptRouteOffer>(
-    'routeOffer',
-    driverId,
-  );
   const pace = connected ? 'live' : 'alone';
 
   const say = useCallback((text: string, kind: NoticeKind = 'info') => {
@@ -151,10 +152,6 @@ function LoggedIn({
     setWanted((n) => n + 1);
     return () => setWanted((n) => n - 1);
   }, []);
-  const setRouteOffer = useCallback(
-    (offer: KeptRouteOffer | null) => keepRouteOffer(() => offer),
-    [keepRouteOffer],
-  );
 
   const tellNews = useCallback((text: string) => say(text, 'alert'), [say]);
   const { profile, ride, error, refresh, setStatus, sendLocation } =
@@ -177,10 +174,17 @@ function LoggedIn({
     [say],
   );
   const offers = useOffers(looking ? OFFERS_MS[pace] : null, tellOfferEnd);
+  // The key: an offer that riders joined became a ride, and ends with it.
+  const { data: offered, reload: readRouteOffer } = useLoad(
+    async () => ({ offer: await api.myRouteOffer() }),
+    { key: String(ride?.id) },
+  );
+  const routeOffer = offered?.offer;
   const joins = useJoinRequests(
     working,
     (ride !== null && takesJoinRequests(ride)) ||
       isOfferOpen(routeOffer, serverClock.now()),
+    JOINS_MS[pace],
   );
   const chats = useChats(driverId, ride, CHATS_MS[pace]);
 
@@ -192,6 +196,7 @@ function LoggedIn({
   }
   function readEverything() {
     void refresh();
+    void readRouteOffer();
     void chats.sync();
     if (working) {
       void joins.poll();
@@ -214,6 +219,7 @@ function LoggedIn({
       'ride:offer:withdrawn': (e) => offers.ended(e.offerId, e.reason),
       'ride:updated': refreshSoon,
       'ride:left': refreshSoon,
+      'join:updated': () => void joins.poll(),
       'ride:handover': () => {
         setHandoverHints((n) => n + 1);
         say('Riders near you are stuck: their vehicle broke down.', 'alert');
@@ -260,7 +266,7 @@ function LoggedIn({
     offers,
     joins,
     routeOffer,
-    setRouteOffer,
+    readRouteOffer,
     chats,
     handoverHints,
     notice,

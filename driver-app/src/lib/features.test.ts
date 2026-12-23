@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lastId, mergeMessages, unreadCount } from './chat';
 import { ApiError } from './api';
-import {
-  dropOff,
-  finishedSeat,
-  finishedWithoutAnswer,
-  withSeat,
-} from './finished';
+import { dropOff, finishedSeat, seatsEndedSince, withSeat } from './finished';
 import {
   checkoutStatus,
   entryWords,
@@ -16,12 +11,18 @@ import {
 } from './money';
 import { heldOffer, minutesWords, splitOpenRides } from './offers';
 import { fitWithin, paperGroups } from './papers';
-import { areaInSentence, areaWords, distanceWords, kmWords, typedPoint } from './places';
+import {
+  areaInSentence,
+  areaWords,
+  distanceWords,
+  kmWords,
+  typedPoint,
+} from './places';
 import {
   invitable,
+  inviteWords,
   isOfferOpen,
   matchWords,
-  openOfferIdIn,
   requestsToAnswer,
 } from './sharing';
 import { appealWords, strikeWords } from './strikes';
@@ -30,8 +31,11 @@ import type {
   Appeal,
   ChatMessage,
   DropOff,
+  JoinRequest,
   OpenRide,
+  Passenger,
   Payment,
+  RouteOffer,
   Strike,
 } from './types';
 
@@ -129,25 +133,37 @@ describe('join requests', () => {
   });
 });
 
-describe('the open route offer', () => {
-  const now = Date.parse('2026-12-23T10:00:00Z');
-  const kept = { id: 12, to: 'Uttara', seats: 2 };
-
-  it('counts until it ends', () => {
-    expect(
-      isOfferOpen({ ...kept, expiresAt: '2026-12-23T10:30:00Z' }, now),
-    ).toBe(true);
-    expect(
-      isOfferOpen({ ...kept, expiresAt: '2026-12-23T09:59:00Z' }, now),
-    ).toBe(false);
-    expect(isOfferOpen(null, now)).toBe(false);
+describe('invites', () => {
+  it('say what the rider did, by name', () => {
+    const invite = (status: JoinRequest['status']) =>
+      joinRequest({
+        initiated_by: 'DRIVER',
+        rider_first_name: 'Nusrat',
+        status,
+      });
+    expect(inviteWords(invite('PENDING'))).toBe('Waiting for Nusrat');
+    expect(inviteWords(invite('ACCEPTED'))).toBe('Nusrat joined your ride');
+    expect(inviteWords(invite('DECLINED'))).toBe('Nusrat said no');
+    expect(inviteWords(invite('EXPIRED'))).toBe('Nusrat did not answer');
   });
+});
 
-  it('is found from the refusal to publish a second one', () => {
-    expect(openOfferIdIn('You already have an open route offer (id 12)')).toBe(
-      12,
-    );
-    expect(openOfferIdIn('Go online to offer a route')).toBeNull();
+describe('the open route offer', () => {
+  it('counts until it ends', () => {
+    const now = Date.parse('2026-12-23T10:00:00Z');
+    const until = (expiresAt: string): RouteOffer => ({
+      id: 12,
+      vehicleType: 'CAR',
+      toLat: 23.87,
+      toLng: 90.4,
+      seatsOffered: 2,
+      status: 'OPEN',
+      expiresAt,
+    });
+    expect(isOfferOpen(until('2026-12-23T10:30:00Z'), now)).toBe(true);
+    expect(isOfferOpen(until('2026-12-23T09:59:00Z'), now)).toBe(false);
+    expect(isOfferOpen(null, now)).toBe(false);
+    expect(isOfferOpen(undefined, now)).toBe(false);
   });
 });
 
@@ -178,34 +194,55 @@ describe('finished seats', () => {
     ).toMatchObject({ rider: 'Nusrat', cashTk: 170, creditTk: 40, feesTk: 30 });
   });
 
-  it('do not guess the cash when the answer was lost', () => {
-    expect(
-      finishedWithoutAnswer(10, passenger({ fare_bdt: 180 }), now),
-    ).toMatchObject({ fareTk: 180, cashTk: null });
-  });
+  const dropped = (over: Partial<Passenger> = {}) =>
+    passenger({
+      status: 'DROPPED',
+      fare_bdt: 180,
+      dropped_at: '2026-12-23T10:00:00Z',
+      payment: {
+        cash_bdt: 170,
+        bkash_bdt: 0,
+        credit_used_bdt: 40,
+        fees_bdt: 30,
+      },
+      ...over,
+    });
 
   it('ask the ride itself when the answer to a drop-off got lost', async () => {
     const lost = () => Promise.reject(new ApiError(0, 'NETWORK', 'No answer'));
-    const ridesWith = (status: 'DROPPED' | 'PICKED_UP') => () =>
-      Promise.resolve({
-        items: [ride({ passengers: [passenger({ status, fare_bdt: 180 })] })],
-        total: 1,
-      });
+    const ridesWith = (seat: Passenger) => () =>
+      Promise.resolve({ items: [ride({ passengers: [seat] })], total: 1 });
+
+    const seat = await dropOff(
+      { dropoff: lost, myRides: ridesWith(dropped()) },
+      10,
+      passenger(),
+    );
+    // The same card as with the answer; only the jam protection is not on the ride.
+    expect(seat).toEqual({ ...finishedSeat(passenger(), answer), jamTk: 0 });
 
     await expect(
       dropOff(
-        { dropoff: lost, myRides: ridesWith('DROPPED') },
-        10,
-        passenger(),
-      ),
-    ).resolves.toMatchObject({ passengerId: 1, fareTk: 180, cashTk: null });
-    await expect(
-      dropOff(
-        { dropoff: lost, myRides: ridesWith('PICKED_UP') },
+        {
+          dropoff: lost,
+          myRides: ridesWith(passenger({ status: 'PICKED_UP' })),
+        },
         10,
         passenger(),
       ),
     ).rejects.toThrow('No answer');
+  });
+
+  it('are the riders on board at a breakdown, not one who paid and left before it', () => {
+    const shared = ride({
+      passengers: [
+        dropped({ id: 1, dropped_at: '2026-12-23T09:40:00Z' }),
+        dropped({ id: 2, dropped_at: '2026-12-23T10:00:00Z' }),
+        passenger({ id: 3, status: 'CANCELLED' }),
+      ],
+    });
+    const seats = seatsEndedSince(shared, '2026-12-23T09:50:00Z');
+    expect(seats.map((s) => s.passengerId)).toEqual([2]);
   });
 
   it('are kept once each, and not for ever', () => {

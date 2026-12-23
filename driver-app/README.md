@@ -37,11 +37,11 @@ If the location stops for 2 minutes, the API sets the driver offline
 ## Run it
 
 The API must be running first. Its `.env` needs this app's address in two
-places; both already have it by default:
+places; `bhorsha/.env.example` has both:
 
 ```bash
-CORS_ORIGINS=http://localhost:3003
-PAYMENT_RETURN_URL=http://localhost:3003/payments/return
+CORS_ORIGINS=http://localhost:3001,http://localhost:3003
+DRIVER_PAYMENT_RETURN_URL=http://localhost:3003/payments/return
 ```
 
 ```bash
@@ -79,7 +79,7 @@ pace, so it works without the socket too, a few seconds later.
 | The driver and the ride | 15 s | 5 s |
 | Ride offers, or the open list | 4 s | 3 s |
 | Chats | 20 s | 5 s |
-| Riders who want to join | 3 s while someone may ask, else 10 s | the same |
+| Riders who want to join, while someone may ask (else 10 s) | 6 s | 3 s |
 
 `DriverProvider` keeps all this going on every page, so the location, offers
 and messages do not stop when the driver looks at their earnings.
@@ -109,14 +109,11 @@ src/
 
 ## Limits that come from the API
 
-- The socket does not tell of a rider who wants to join, and a request lasts
-  12 seconds, so up to 3 of them can pass before the driver sees it.
 - With dispatch on (the default) the API lists only the driver's own offers, so
   there are no waiting riders to invite.
-- An open route offer cannot be read back, so it is kept on the phone that
-  made it.
-- The cash to take comes only with the answer to the drop-off. If that answer is
-  lost, the app shows the fare and says so.
+- The jam protection paid for a slow trip comes only with the answer to the
+  drop-off. If that answer is lost, the app reads the cash to take from the ride,
+  and the jam protection shows only on the earnings page.
 - Most refusals have no code of their own, so the rewording and the links next to
   them (**See why**, **Pay what you owe**) match the API's English text. If that
   text changes, the driver sees the API's sentence as it is.

@@ -50,7 +50,12 @@ export class EarningsController {
     if (amountPaisa > owed) {
       throw new BadRequestException(`You owe Tk ${paisaToTk(owed)}: pay at most that`);
     }
-    return this.payments.start({ purpose: PaymentPurpose.DRIVER_DUES, payerUserId: userId, amountPaisa });
+    return this.payments.start({
+      purpose: PaymentPurpose.DRIVER_DUES,
+      payerUserId: userId,
+      amountPaisa,
+      returnTo: dto.returnTo,
+    });
   }
 
   @Get('earnings')

@@ -78,7 +78,7 @@ export class FloodReportsService {
       const near = await tx.one<{ id: number; distance_m: number }>(NEAREST_LIVE_SQL, [dto.lat, dto.lng, DUPLICATE_RADIUS_M]);
       if (near) {
         throw new ConflictException(
-          `Deep water is already reported ${near.distance_m} m from here (report ${near.id}): confirm that one instead`,
+          `Deep water is already reported ${near.distance_m} m from here: confirm that report instead`,
         );
       }
       const trusted = user.role === Role.DRIVER && (await this.isTrusted(tx, user.id));

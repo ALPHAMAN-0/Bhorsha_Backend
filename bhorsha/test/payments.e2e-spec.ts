@@ -136,11 +136,25 @@ describe('Payments (e2e)', { timeout: 30_000 }, () => {
     return expectCall(200, 'post', `/payments/${started.id}/confirm`, riderId, { status: 'success' });
   }
 
-  /** Arrive, pick up with the PIN, drop off: returns the drop-off. */
+  /**
+   * Arrive, pick up with the PIN, drop off: returns the drop-off. The answer can get lost on the way,
+   * so whatever way the seat was paid, the ride must tell the driver and the rider the same amounts.
+   */
   async function rideToTheEnd(ride: { driverId: number; rideId: number; seatId: number }): Promise<Body> {
     await expectCall(200, 'post', `/rides/${ride.rideId}/arrive`, ride.driverId);
     await expectCall(200, 'post', `/rides/${ride.rideId}/passengers/${ride.seatId}/pickup`, ride.driverId, { pin: PIN });
-    return expectCall(200, 'post', `/rides/${ride.rideId}/passengers/${ride.seatId}/dropoff`, ride.driverId);
+    const dropOff = await expectCall(200, 'post', `/rides/${ride.rideId}/passengers/${ride.seatId}/dropoff`, ride.driverId);
+    const [{ rider_id: riderId }] = await db.query('SELECT rider_id FROM ride_passengers WHERE id = $1', [ride.seatId]);
+    for (const viewer of [ride.driverId, riderId]) {
+      const { passengers } = await expectCall(200, 'get', `/rides/${ride.rideId}`, viewer);
+      expect(passengers.find((p: Body) => p.id === ride.seatId).payment).toEqual({
+        cash_bdt: dropOff.payment.cashToCollectTk,
+        bkash_bdt: dropOff.payment.paidByBkashTk,
+        credit_used_bdt: dropOff.payment.creditUsedTk,
+        fees_bdt: dropOff.payment.feesCollectedTk,
+      });
+    }
+    return dropOff;
   }
 
   /** What a payment still holds in FARES_HELD, in paisa. */

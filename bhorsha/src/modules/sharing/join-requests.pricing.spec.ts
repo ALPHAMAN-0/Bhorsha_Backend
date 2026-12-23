@@ -73,16 +73,17 @@ function setup(
     takeSeats: vi.fn(),
   };
   const rideChanged = vi.fn().mockResolvedValue(undefined);
+  const joinRequestChanged = vi.fn();
   const service = new JoinRequestsService(
     ridesService as unknown as RidesService,
     { commissionBps: currentBps } as unknown as PricingService,
     { createQueryRunner: () => runner, query: preflight } as unknown as DataSource,
     { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     { assertOffered } as never,
-    { rideChanged } as unknown as RealtimeService,
+    { rideChanged, joinRequestChanged } as unknown as RealtimeService,
     { genderOf: vi.fn().mockResolvedValue(null), assertMayJoin: vi.fn() } as never, // R16
   );
-  return { service, ridesService, rideChanged, runner, query, assertOffered, preflight };
+  return { service, ridesService, rideChanged, joinRequestChanged, runner, query, assertOffered, preflight };
 }
 
 describe('JoinRequestsService.respondJoinRequest: the commission rate is locked when the seat is joined (S3)', () => {
@@ -173,6 +174,7 @@ describe('JoinRequestsService.respondJoinRequest: suspension and realtime', () =
     const ok = setup(1500);
     await ok.service.respondJoinRequest(5, driver, true);
     expect(ok.rideChanged).toHaveBeenCalledWith(31);
+    expect(ok.joinRequestChanged).toHaveBeenCalledWith(5, 12, 20); // the rider hears the answer at once
     expect(ok.runner.commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(
       ok.rideChanged.mock.invocationCallOrder[0],
     );
@@ -180,6 +182,7 @@ describe('JoinRequestsService.respondJoinRequest: suspension and realtime', () =
     const bad = setup(1500, [{ id: 20, suspended_until: until }]);
     await expect(bad.service.respondJoinRequest(5, driver, true)).rejects.toThrow();
     expect(bad.rideChanged).not.toHaveBeenCalled();
+    expect(bad.joinRequestChanged).not.toHaveBeenCalled();
   });
 
   it('checks the flood rules again on accept, with the ride vehicle type and the rider route', async () => {

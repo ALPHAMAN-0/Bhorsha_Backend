@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   Param,
   ParseIntPipe,
   Post,
@@ -23,6 +24,15 @@ export class RouteOffersController {
   @Post()
   create(@CurrentUserId() userId: number, @Body() dto: CreateRouteOfferDto) {
     return this.routeOffersService.create(userId, dto);
+  }
+
+  @ApiOperation({
+    summary: 'My open route offer, or null',
+    description: 'An offer ends when it is withdrawn, when it expires, and when the ride riders joined through it is over.',
+  })
+  @Get('my')
+  findMine(@CurrentUserId() userId: number) {
+    return this.routeOffersService.findMine(userId);
   }
 
   @ApiOperation({ summary: 'Withdraw my route offer' })

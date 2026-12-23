@@ -10,6 +10,7 @@ import { assertNotSuspended } from '../../common/suspension.js';
 import { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import { PricingService, type TripPrice } from '../pricing/pricing.service.js';
 import { DriversService } from '../fleet/drivers.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { CreateInviteDto } from './dto/create-invite.dto.js';
 import type { VehicleType } from '../fleet/vehicle-type.js';
 
@@ -126,6 +127,7 @@ export class RideInvitesService {
     private readonly pricingService: PricingService,
     private readonly dataSource: DataSource,
     private readonly floodCheck: FloodRouteCheck,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async invite(
@@ -136,7 +138,7 @@ export class RideInvitesService {
     await this.driversService.findMe(userId);
     await this.assertRouteOffered(rideId, dto.waitingRideId);
 
-    return this.dataSource.transaction(async (manager) => {
+    const invite = await this.dataSource.transaction(async (manager) => {
       // The inviting driver must be in good standing now: read their locked row, not the token.
       const [driver]: { suspended_until: Date | null }[] = await manager.query(
         'SELECT suspended_until FROM users WHERE id = $1 FOR SHARE',
@@ -177,6 +179,8 @@ export class RideInvitesService {
         ceilingTk: paisaToTk(ceilingPaisa),
       };
     });
+    this.realtime.joinRequestChanged(invite.id, invite.riderId, userId);
+    return invite;
   }
 
   /**

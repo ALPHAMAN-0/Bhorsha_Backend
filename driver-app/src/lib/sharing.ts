@@ -1,5 +1,6 @@
 import { secondsUntil } from './clock';
-import type { JoinRequest, OpenRide, Ride } from './types';
+import { riderName } from './rides';
+import type { JoinRequest, OpenRide, Ride, RouteOffer } from './types';
 
 /** Riders waiting for this driver's answer, the one that ends first on top. */
 export function requestsToAnswer(
@@ -32,15 +33,18 @@ export function invitesFor(
   );
 }
 
-const INVITE_WORDS: Record<JoinRequest['status'], string> = {
-  PENDING: 'Waiting for the rider',
-  ACCEPTED: 'Joined your ride',
-  DECLINED: 'The rider said no',
-  EXPIRED: 'No answer',
-};
-
 export function inviteWords(invite: JoinRequest): string {
-  return INVITE_WORDS[invite.status] ?? invite.status;
+  const rider = riderName(invite);
+  switch (invite.status) {
+    case 'PENDING':
+      return `Waiting for ${rider}`;
+    case 'ACCEPTED':
+      return `${rider} joined your ride`;
+    case 'DECLINED':
+      return `${rider} said no`;
+    default:
+      return `${rider} did not answer`;
+  }
 }
 
 /** What a match costs the driver: "Adds 6 min · pickup in 4 min · 2 more stops". */
@@ -62,27 +66,10 @@ export function invitable(rides: OpenRide[], ride: Ride): OpenRide[] {
   );
 }
 
-/** The open route offer, kept on this phone: the API has no list of a driver's own offers. */
-export interface KeptRouteOffer {
-  id: number;
-  /** Where to, or null when only its id is known (it was published on another phone). */
-  to: string | null;
-  seats: number | null;
-  expiresAt: string | null;
-}
-
+/** The offer as the API last gave it, unless its time has run out since. */
 export function isOfferOpen(
-  offer: KeptRouteOffer | null,
+  offer: RouteOffer | null | undefined,
   now: number,
-): offer is KeptRouteOffer {
-  return (
-    offer !== null &&
-    (offer.expiresAt === null || secondsUntil(offer.expiresAt, now) > 0)
-  );
-}
-
-/** The id in "You already have an open route offer (id 12)", so the driver can take it down. */
-export function openOfferIdIn(message: string): number | null {
-  const id = /open route offer \(id (\d+)\)/.exec(message)?.[1];
-  return id ? Number(id) : null;
+): offer is RouteOffer {
+  return offer != null && secondsUntil(offer.expiresAt, now) > 0;
 }

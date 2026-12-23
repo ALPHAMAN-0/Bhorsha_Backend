@@ -33,12 +33,20 @@ import {
   type ProviderRefund,
 } from './providers/payment-provider.js';
 
+/** The app whose return page the checkout goes back to. */
+export enum ReturnTo {
+  WEB = 'WEB',
+  DRIVER_APP = 'DRIVER_APP',
+}
+
 export interface StartPayment {
   purpose: PaymentPurpose;
   payerUserId: number;
   /** The seat, for a RIDE_FARE. */
   ridePassengerId?: number | null;
   amountPaisa: number;
+  /** The web app when left out. */
+  returnTo?: ReturnTo;
 }
 
 export interface RefundRequest {
@@ -99,7 +107,7 @@ RETURNING *`;
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger('Payments');
-  private readonly returnUrl: string;
+  private readonly returnUrls: Record<ReturnTo, string>;
   private readonly expireMinutes: number;
 
   constructor(
@@ -108,7 +116,9 @@ export class PaymentsService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     config: ConfigService,
   ) {
-    this.returnUrl = config.get<string>('PAYMENT_RETURN_URL', 'http://localhost:3003/payments/return');
+    const web = config.get<string>('PAYMENT_RETURN_URL', 'http://localhost:3001/payments/return');
+    // The two apps are on different addresses, and a driver is logged in only on theirs.
+    this.returnUrls = { WEB: web, DRIVER_APP: config.get<string>('DRIVER_PAYMENT_RETURN_URL') || web };
     this.expireMinutes = Number(config.get('PAYMENT_EXPIRE_MINUTES', 30));
   }
 
@@ -163,7 +173,7 @@ export class PaymentsService {
         invoice: String(intent.id),
         amountPaisa: input.amountPaisa,
         payerReference: String(input.payerUserId),
-        returnUrl: this.returnUrl,
+        returnUrl: this.returnUrls[input.returnTo ?? ReturnTo.WEB],
       });
     } catch (error) {
       this.logger.warn(`Payment ${intent.id}: the provider did not start it (${(error as Error).message})`);
