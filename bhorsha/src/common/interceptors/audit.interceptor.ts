@@ -12,8 +12,11 @@ import { AuditLogsService } from '../../modules/audit/audit-logs.service.js';
 import { AUDIT_KEY, type AuditTarget } from '../decorators/audit.decorator.js';
 import type { AuthenticatedRequest } from '../guards/auth-user.js';
 
-/** Keys that must never reach the audit log (the table also refuses them). */
-const SECRET_KEY = /password|token|secret|pin$|^otp$/i;
+/**
+ * Keys that must never reach the audit log (the table also refuses most of them). An SOS link holds
+ * its token: whoever has the link can follow the sender.
+ */
+const SECRET_KEY = /password|token|secret|pin$|^otp$|^tracking_url$/i;
 
 /**
  * After a route marked with @Audit() succeeds, writes one row to audit_logs:

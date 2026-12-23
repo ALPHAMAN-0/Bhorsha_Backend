@@ -185,6 +185,7 @@ describe('Driver features (e2e)', () => {
 
       const forAdmin = (await expectCall(200, 'get', `/drivers/${d.id}/documents`, adminId)).data;
       expect(forAdmin.documents).toHaveLength(3); // the superseded first copy too
+      expect(forAdmin.vehicles).toEqual([{ id: d.vehicleId, type: 'CAR', reg_no: expect.any(String) }]);
       expect(forAdmin.checklist).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ type: 'DRIVING_LICENCE', status: 'APPROVED' }),
@@ -698,6 +699,11 @@ describe('Driver features (e2e)', () => {
       expect(alert.sms.to).not.toContain(`${run}99`); // masked
       const token = String(alert.tracking_url).split('/track/')[1];
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const logged = await one<{ text: string }>(
+        `SELECT new_value::text AS text FROM audit_logs WHERE action = 'SOS_SENT' AND user_id = $1 ORDER BY id DESC LIMIT 1`, [riderId],
+      );
+      expect(logged!.text).toContain('"ride_id"');
+      expect(logged!.text).not.toContain(token); // staff read the audit log
 
       const event = await one<{ tracking_token_hash: string; sms_status: string; email_status: string; user_id: number }>(
         `SELECT tracking_token_hash, sms_status, email_status, user_id FROM sos_events WHERE id = $1`, [alert.id],

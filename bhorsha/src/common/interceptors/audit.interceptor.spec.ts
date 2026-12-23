@@ -109,7 +109,7 @@ describe('AuditInterceptor', () => {
     expect(audit.record).not.toHaveBeenCalled();
   });
 
-  it('never stores passwords, tokens or PINs', async () => {
+  it('never stores passwords, tokens, PINs or the link of an SOS', async () => {
     const { audit, interceptor, context } = setup(
       DemoController.prototype.audited,
     );
@@ -118,6 +118,7 @@ describe('AuditInterceptor', () => {
       accessToken: 'jwt',
       refreshToken: 'opaque',
       otp: '123456',
+      tracking_url: 'https://api.example/api/v1/track/opaque',
       user: { id: 3, password: 'x', passwordHash: 'y', newPassword: 'z' },
       passengers: [{ id: 9, pickup_pin: '1234', pickupPin: '1234', seats: 1 }],
     };

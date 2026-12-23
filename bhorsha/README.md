@@ -305,7 +305,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | PUT | `/drivers/me/location` | Driver | Post the current location |
 | GET | `/drivers/me/documents` | Driver | My papers: a checklist (licence, NID, and registration, fitness and tax token per vehicle), each `MISSING`, `PENDING`, `APPROVED` or `REJECTED` with the reason |
 | POST | `/drivers/me/documents` | Driver | Upload a paper (multipart `file` + `type`, `vehicle_id` for vehicle papers): JPEG, PNG or PDF up to 2 MB, checked by content; 20 an hour |
-| GET | `/drivers/:id/documents` | Admin, Support | A driver's checklist and every upload, before `PATCH /drivers/:id/verify` |
+| GET | `/drivers/:id/documents` | Admin, Support | A driver's checklist, vehicles (type and plate, to compare with the papers) and every upload, before `PATCH /drivers/:id/verify` |
 | GET | `/driver-documents` | Admin, Support | The review queue (`status`, default `PENDING`), oldest first |
 | GET | `/driver-documents/:id/file` | Owner driver, Admin, Support | Download the file (another driver gets 404) |
 | PATCH | `/driver-documents/:id` | Admin | `APPROVED` or `REJECTED` (a note is required to reject) |
@@ -398,7 +398,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/strikes/:id/appeals` | Struck user | Appeal a strike |
 | GET | `/appeals` | Support+ | List appeals with their strikes; filter by status |
 | PATCH | `/appeals/:id` | Support+ | Decide an appeal; 403 for the officer who issued the strike |
-| GET | `/users/me/suspensions` | Any user | Your own suspensions, newest first (`active`, `endsAt`, `liftedReason`, the `strikeIds` behind each) |
+| GET | `/users/me/suspensions` | Any user | Your own suspensions, newest first (`active`, `endsAt`, `liftedReason`, the `strikeIds` behind each). None is `active` once an admin has freed the account |
 | GET | `/users/:id/suspensions` | Support+ | The same for one user; `page` and `limit` |
 | GET | `/audit-logs` | Support+ | Filter by user, entity and date |
 | GET | `/audit-logs/:id` | Support+ | One entry |
