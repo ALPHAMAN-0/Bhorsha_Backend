@@ -55,6 +55,10 @@ services:
       # Production refuses to start without it. Check the value: bhorsha/doc/DEPLOY.md, "Client IP addresses".
       - key: TRUST_PROXY
         value: "1"
+      # Optional: the same value as WEB_GATEWAY_SECRET in the web app's settings (openssl rand -hex 32).
+      # With it, the limits per network count the web app's visitors one by one, not its server.
+      - key: WEB_GATEWAY_SECRET
+        sync: false
       # Payments: production needs bKash, or ALLOW_FAKE_PAYMENTS=true for a demo where nobody really
       # pays. For bKash, set PAYMENT_PROVIDER=bkash and add the BKASH_* values (see .env.example).
       - key: PAYMENT_PROVIDER
@@ -64,7 +68,7 @@ services:
       # Required as https when PAYMENT_PROVIDER=fake.
       - key: PUBLIC_API_URL
         value: https://bhorsha-api.onrender.com
-      # The web app page the payer comes back to (https), e.g. https://<frontend>/rider/payments.
+      # The web app page the payer comes back to (https): https://<web app>/payments/return
       - key: PAYMENT_RETURN_URL
         sync: false
       # Console is the only SMS provider so far: sign-up codes go to the log. Production refuses it
