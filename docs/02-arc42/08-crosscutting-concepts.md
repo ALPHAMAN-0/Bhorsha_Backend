@@ -43,7 +43,7 @@ This section describes the concepts that apply across the modules: authenticatio
 
 ## Responses
 
-- `TransformInterceptor` wraps every success in `success`, `message`, `data` and `meta`. A 201 says `Created`. A 204 has no body (`bhorsha/src/common/interceptors/transform.interceptor.ts`). The decision is in [ADR-0007](../04-adr/0007-one-response-envelope-and-error-shape.md).
+- `TransformInterceptor` wraps every success in `success`, `message`, `data` and `meta`. A 201 says `Created`. A 204 has no body, and the page of an SOS tracking link goes out as HTML (`bhorsha/src/common/interceptors/transform.interceptor.ts`). The decision is in [ADR-0007](../04-adr/0007-one-response-envelope-and-error-shape.md).
 - Lists return a page object with `page`, `limit` and `total` in `meta`. The page size is 1 to 50, with a default of 10 (`bhorsha/src/common/dto/pagination-query.dto.ts`).
 - Password hashes are never selected (`select: false` on the column in `bhorsha/src/modules/identity/entities/user.entity.ts`). Response mappers build the output from named fields (`bhorsha/src/modules/identity/user-response.ts`).
 - The pickup PIN is returned only to the rider who owns the seat. Staff and drivers do not see it (`bhorsha/src/modules/trips/trip-views.ts`, and the test in `bhorsha/test/all-endpoints.e2e-spec.ts`).
@@ -79,7 +79,7 @@ This section describes the concepts that apply across the modules: authenticatio
 
 ## Logging and observability
 
-- Nest's built-in logger is used. `LoggerMiddleware` writes one line for each request, with the method, the path, the status, the time and the request id. `TimingInterceptor` sets an `X-Response-Time` header (`bhorsha/src/common/interceptors/timing.interceptor.ts`). Neither logs the query string.
+- Nest's built-in logger is used. `LoggerMiddleware` writes one line for each request, with the method, the path, the status, the time and the request id. `TimingInterceptor` sets an `X-Response-Time` header (`bhorsha/src/common/interceptors/timing.interceptor.ts`). Neither logs the query string, and both mask every part of the path that is not a word or a number, such as the secret of a tracking link (`bhorsha/src/common/http/safe-path.ts`).
 - `RequestLogsService` also saves one row for each request in `request_logs` for 90 days, without the body and the query string. Support officers find a request by its id (`bhorsha/src/modules/audit/request-logs.service.ts`).
 - The filter logs each 5xx with its stack, and each database error code (`bhorsha/src/common/filters/all-exceptions.filter.ts`).
 - No structured logging, no traces and no metrics are in the code. `bhorsha/AGENTS.md` describes an external telemetry service that is not registered in `AppModule`.
@@ -88,7 +88,7 @@ This section describes the concepts that apply across the modules: authenticatio
 
 - `AuditLogsService.record()` inserts one row into `audit_logs` in the caller's transaction. The row holds the user, the action, the entity, the old and new values, the IP address and the request id (`bhorsha/src/modules/audit/audit-logs.service.ts`).
 - The trust module, the password reset and the driver heartbeat call it in the transaction of the change.
-- For 55 other write routes, marked with `@Audit()`, `AuditInterceptor` writes the row after the route has succeeded. It removes passwords, tokens and PINs, and it does not know the old values (`bhorsha/src/common/interceptors/audit.interceptor.ts`).
+- For 55 other write routes, marked with `@Audit()`, `AuditInterceptor` writes the row after the route has succeeded. It removes passwords, tokens, tracking links and PINs, and it does not know the old values (`bhorsha/src/common/interceptors/audit.interceptor.ts`).
 - Six write routes leave no audit row (see [R5](11-risks-and-technical-debt.md) and [FR-23](../05-rtm/README.md#functional-requirements)).
 - The table is append-only, enforced by a database trigger (`bhorsha/doc/databaseSQL.md`, section 8).
 

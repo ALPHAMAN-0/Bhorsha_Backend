@@ -50,3 +50,4 @@ These rules apply to every change in this repository. The full guide is in [01-d
 |-----------|--------|-------|
 | 2026-12-06 | `261e903` | Whole repository. Migrated from the 2026-12-05 layout (arc42, ADRs and RTM) to the five pillars |
 | 2026-12-24 | `bca80c4` | All five pillars checked against the code again. Added: payments, dispatch, sockets, sessions, sharing, floods and safety; the driver app; ADR-0008 to ADR-0011; FR-28 to FR-64 and NFR-16 to NFR-21; risks R21 to R32 |
+| 2026-12-24 | `cf01d74` | The page of the SOS tracking link, masked paths in the log, and a console text that no longer counts as sent: §6, §7, §8, §11 and FR-44. R19, R22 and R23 closed |

@@ -102,7 +102,7 @@ These are architecture drivers, not paperwork:
 | Database | PostgreSQL + PostGIS |
 | ORM and migrations | TypeORM: entities, QueryRunner transactions, migrations only (`synchronize` off) |
 | Auth and validation | `@nestjs/jwt` with `passport-jwt`, bcrypt; class-validator and class-transformer DTOs behind a global ValidationPipe |
-| API docs and email | `@nestjs/swagger` at `/api/docs`; `@nestjs-modules/mailer`, with Mailpit locally |
+| API docs and email | `@nestjs/swagger` at `/api/docs`; our own `NotifyService` for email: SMTP to Mailpit locally, Resend when hosted |
 | Hot state and queues | Redis (GEO, pub/sub, BullMQ) |
 | Real-time | Socket.IO (websocket transport, Redis adapter) |
 | Frontend | Next.js: ops console (SSR), rider PWA, driver app (static export + Capacitor) |
@@ -1071,7 +1071,7 @@ The proposal's transaction scenario is joining a shared ride. In the course rele
 |---|---|
 | Middleware | LoggerMiddleware (method, path, status, duration) and a request-ID header |
 | Custom decorators | `@Public()`, `@Roles()`, `@CurrentUser()` |
-| Mailer | `@nestjs-modules/mailer`: SOS alert and trip receipt emails, caught by Mailpit |
+| Mailer | `NotifyService` (`bhorsha/src/modules/notify/`), without a mail library: SOS alert and trip receipt emails, caught by Mailpit |
 | Swagger UI | `/api/docs` with bearer auth and request examples |
 | Interceptors | TimingInterceptor (response time), TransformInterceptor (envelope), AuditInterceptor |
 | Audit log | audit_logs written for every POST, PUT, PATCH and DELETE |

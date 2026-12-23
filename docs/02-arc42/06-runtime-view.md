@@ -137,11 +137,11 @@ sequenceDiagram
     end
 ```
 
-Source: `bhorsha/src/modules/safety/safety.controller.ts`, `bhorsha/src/modules/safety/safety.service.ts`, `bhorsha/src/modules/notify/notify.service.ts`, `bhorsha/src/modules/notify/sms.provider.ts`. For a ride SOS the caller must be on the ride (`bhorsha/test/all-endpoints.e2e-spec.ts` checks the 403 case). After 5 alerts in 10 minutes the next one gets a 429. The send is not retried. The only SMS provider writes the text to the log, and this counts as sent ([R21](11-risks-and-technical-debt.md)).
+Source: `bhorsha/src/modules/safety/safety.controller.ts`, `bhorsha/src/modules/safety/safety.service.ts`, `bhorsha/src/modules/notify/notify.service.ts`, `bhorsha/src/modules/notify/sms.provider.ts`. For a ride SOS the caller must be on the ride (`bhorsha/test/all-endpoints.e2e-spec.ts` checks the 403 case). After 5 alerts in 10 minutes the next one gets a 429. The send is not retried. The only SMS provider writes the text to the log. In production nobody gets it, so there it counts as failed ([R21](11-risks-and-technical-debt.md)).
 
 **Reading the alerts.** Support officers and admins list them with `GET /sos`, newest first. Each item has the person with the phone number to call, the ride, the position, and whether the email and the SMS went out. The driver and the plate are those of the moment of the SOS, even if the driver cancelled the ride later. While the ride is under way the position is the driver's live one. Otherwise it is the place where the SOS was sent.
 
-**The tracking link.** Whoever has the link reads `GET /track/:token` without a login, for 2 hours. The database stores only a hash of the token. The answer is JSON, not a page ([R22](11-risks-and-technical-debt.md)).
+**The tracking link.** Whoever has the link opens `GET /track/:token` without a login, for 2 hours. A browser gets a small page that updates by itself (`bhorsha/src/modules/safety/tracking-page.ts`), and an app that asks for JSON gets JSON. It says whether the person is in the vehicle, waits for it or has left the ride. While they are on the ride it shows the live position of the driver. It always shows the place of the SOS. After a driver cancels, it still names the driver and the plate of the moment of the SOS. The database stores only a hash of the token, and no log keeps the token.
 
 ## 6.5 Dispatch: from a booking to a driver
 

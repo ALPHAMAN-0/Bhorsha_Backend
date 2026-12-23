@@ -74,7 +74,7 @@ Names only. Values are in `.env` (not committed), in the Render settings, or in 
 | `TRUST_PROXY` | `bhorsha/src/main.ts` | How many proxies stand in front of the API, so that limits and logs see the address of the client | In production |
 | `WEB_GATEWAY_SECRET` | `bhorsha/src/app.setup.ts` | Shared with the web app's server, which may then name the address of its visitor | No |
 | `CORS_ORIGINS` | `bhorsha/src/main.ts` | Origins that may call the API from a browser (default: the web app and the driver app on a laptop) | In production |
-| `PUBLIC_API_URL` | `bhorsha/src/modules/ledger/ledger.module.ts`, `bhorsha/src/modules/safety/safety.service.ts` | Public address of the API, for the fake checkout page and the SOS tracking link | In production with the fake provider |
+| `PUBLIC_API_URL` | `bhorsha/src/modules/ledger/ledger.module.ts`, `bhorsha/src/modules/safety/safety.service.ts` | Public address of the API, for the fake checkout page and the SOS tracking link. https in production | In production |
 | `PAYMENT_PROVIDER`, `ALLOW_FAKE_PAYMENTS` | `bhorsha/src/modules/ledger/ledger.module.ts` | `fake` or `bkash`. Production refuses `fake` unless it is allowed | In production |
 | `PAYMENT_RETURN_URL` | `bhorsha/src/modules/ledger/payments.service.ts` | Page of the web app that the payer comes back to. https in production | In production |
 | `DRIVER_PAYMENT_RETURN_URL` | `bhorsha/src/modules/ledger/payments.service.ts` | The same page of the driver app, for dues that are paid there. Without it, drivers also go to the web app | No |
