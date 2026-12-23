@@ -3,22 +3,21 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Bhorsha Driver',
-  description: 'Go online, accept rides and run pickups and drop-offs.',
+  title: { default: 'Bhorsha Driver', template: '%s · Bhorsha Driver' },
+  description: 'Go online, take rides and see what you earn.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
   themeColor: '#0f766e',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>
-        <main className="shell">{children}</main>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

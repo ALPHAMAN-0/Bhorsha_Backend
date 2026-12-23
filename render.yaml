@@ -71,6 +71,9 @@ services:
       # The web app page the payer comes back to (https): https://<web app>/payments/return
       - key: PAYMENT_RETURN_URL
         sync: false
+      # Optional: the driver app's return page (https): https://<driver app>/payments/return
+      - key: DRIVER_PAYMENT_RETURN_URL
+        sync: false
       # Console is the only SMS provider so far: sign-up codes go to the log. Production refuses it
       # unless ALLOW_CONSOLE_SMS=true (a closed demo). Remove this once an SMS gateway is added.
       - key: SMS_PROVIDER

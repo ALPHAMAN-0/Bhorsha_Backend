@@ -75,6 +75,23 @@ describe('toPassengerView', () => {
     });
   });
 
+  it('says how a finished seat was paid to its rider, the driver and staff, not to a co-rider', () => {
+    const paid = {
+      ...seatOfC,
+      status: 'DROPPED',
+      dropped_at: new Date('2026-12-05T06:30:00Z'),
+      payment: { paidByBkashPaisa: 4000, creditUsedPaisa: 1500, feesCollectedPaisa: 2000 },
+    };
+    // Tk 90 fare - 40 by bKash - 15 credit + 20 old fee: the driver takes Tk 55.
+    const payment = { cash_bdt: 55, bkash_bdt: 40, credit_used_bdt: 15, fees_bdt: 20 };
+
+    expect(toPassengerView(paid, ride, rider(12))).toMatchObject({ payment, dropped_at: paid.dropped_at });
+    expect(toPassengerView(paid, ride, { ...rider(20), role: Role.DRIVER })).toMatchObject({ payment });
+    expect(toPassengerView(paid, ride, { ...rider(1), role: Role.SUPPORT })).toMatchObject({ payment });
+    expect(toPassengerView(paid, ride, rider(11))).not.toHaveProperty('payment');
+    expect(toPassengerView(seatOfC, ride, rider(12))).not.toHaveProperty('payment');
+  });
+
   it('shows a null rating for a rider nobody has rated yet', () => {
     const view = toPassengerView(
       { ...seatOfC, rider_rating: null },

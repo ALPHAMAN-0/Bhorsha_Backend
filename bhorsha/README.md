@@ -327,6 +327,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/passengers/:pid/no-show` | Assigned driver | After 5 minutes at the pickup, close a missing rider's seat as NO_SHOW and free it |
 | POST | `/rides/:id/passengers/:pid/change` | Assigned driver | Within 30 minutes of a cash drop-off, record change the driver couldn't give: it becomes the rider's ride credit and the driver's dues |
 | POST | `/route-offers` | Driver | Publish a going-this-way route with free seats |
+| GET | `/route-offers/my` | Driver | My open offer, or `null`. An offer riders joined became a ride and ends with it |
 | DELETE | `/route-offers/:id` | Owner driver | Withdraw an offer |
 | POST | `/rides/:id/invites` | Assigned driver | Invite a waiting rider going the same way (core feature) |
 | POST | `/rides/:id/share-prompt` | Assigned driver | Ask my solo rider to open the ride for sharing (CAR or CNG, once per ride, only when the shared fare is lower) |
@@ -361,13 +362,13 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/dispatch/retry` | Rider who booked | Search again after "no drivers" (`dispatch_status` `NO_DRIVERS`); 403 for anyone else, 409 when the ride is not in that state |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
-| GET | `/rides/:id` | Passenger, driver or Support+ | One ride, with the driver's first name, average stars and number plate, so the riders find the right vehicle. Never a phone number |
+| GET | `/rides/:id` | Passenger, driver or Support+ | One ride, with the driver's first name, average stars and number plate, so the riders find the right vehicle. Never a phone number. A seat that was dropped off has `payment`: the cash the driver takes, and what bKash and ride credit paid |
 | GET | `/rides/:id/cancel-fee` | Rider on the ride | What cancelling the seat would cost right now: fee or free, and why. Changes nothing |
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
 | GET | `/route-offers/nearby` | Rider | Offers that fit the rider's trip |
 | POST | `/join-requests` | Rider | Ask to join a shared ride or route offer (422 when the ride's vehicle type is banned on your route) |
-| GET | `/join-requests/my` | Rider or driver | Requests sent or received |
+| GET | `/join-requests/my` | Rider or driver | Requests sent or received, with the first name and stars of both sides |
 | POST | `/join-requests/:id/accept` | Other party | Accept; runs the seat transaction |
 | POST | `/join-requests/:id/decline` | Other party | Decline |
 | POST | `/ratings` | Passenger or driver | Rate the driver or a co-rider |
@@ -410,7 +411,7 @@ Every taka moves through a double-entry ledger (README §14): each money event i
 | Method | Path | Access | What it does |
 |---|---|---|---|
 | GET | `/drivers/me/earnings` | Driver | Earnings and dues (the platform's share of cash fares, plus change owed to riders), with their entries. `rideEarnings` (for `from`/`to`, default all time) adds the cancellation fees earned, the cash fares collected, the commission on them and the net cash earnings, counted from the ride rows because cash a driver holds is not posted |
-| POST | `/drivers/me/dues/settle` | Driver | Pay the dues by bKash; idempotent |
+| POST | `/drivers/me/dues/settle` | Driver | Pay the dues by bKash; idempotent. `returnTo: "DRIVER_APP"` sends the checkout back to `DRIVER_PAYMENT_RETURN_URL` instead of the web app |
 | GET | `/riders/me/balance` | Rider | Ride credit (change a driver couldn't give) and unpaid fees |
 | GET | `/payments/my` | Logged in | Own payments and their refunds |
 | GET | `/payments/:id` | Payer or Support+ | One payment with its refunds |
@@ -522,8 +523,8 @@ README §10. A rider follows the driver live over Socket.IO. **Commands never go
 
 | Namespace | Who may connect | Joined on connect |
 |---|---|---|
-| `/driver` | Drivers | `driver:{userId}` (offers for dispatch, S10) |
-| `/rider` | Riders | nothing |
+| `/driver` | Drivers | `driver:{userId}` (ride offers, chat messages and join requests) |
+| `/rider` | Riders | `rider:{userId}` (chat messages and join requests) |
 | `/ops` | Support, Admin | `ops:dhaka` (the one default city) |
 
 ```js
@@ -549,6 +550,7 @@ The handshake runs the same check as the HTTP guard (signature, expiry, then the
 | `driver:location` | `ride:{id}` of each active ride of the driver in `/rider`; `ops:dhaka` | `{ driverId, rideId, lat, lng, at }`. Only the driver's position: co-riders never get another rider's data. The ops copy carries the first active ride, or `null` |
 | `ride:left` | one socket | `{ rideId }`. After a ride change the API checks who sits in `ride:{id}`: a rider whose seat ended (cancelled, dropped off, no-show), a replaced driver, and everyone when the ride is over are removed from the room and get this hint |
 | `ride:offer` | `driver:{id}` in `/driver` | The offer (fare, trip, pickup ETA, coarse destination), see [Dispatch](#dispatch-siam-srcmodulesdispatch) |
+| `join:updated` | the rider's and the driver's own rooms | `{ requestId }`: a join request or invite was made or answered. The other side has only seconds, so read `GET /join-requests/my` |
 | `ride:offer:withdrawn` | `driver:{id}` in `/driver` | `{ offerId, driverId, rideId, reason }`: an offer closed without your answer |
 
 **Server side.** `RealtimeService` (global) has `rideUpdated(rideId, status, version)`, `rideChanged(rideId)` (reads the status and version, never throws; the ride services call it after their commit), `driverLocation(...)`, `offerToDriver(driverId, payload)` and `offerWithdrawn(driverId, payload)`. `LocationService` has `nearbyDrivers(vehicleType, lat, lng, radiusKm, limit)` for dispatch.

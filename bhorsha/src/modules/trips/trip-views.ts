@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { type AuthUser, isStaff } from '../../common/guards/auth-user.js';
 import { paisaToTk } from '../../common/money.js';
+import type { SeatPayment } from '../ledger/ledger.service.js';
 
 /**
  * Row shapes as raw SQL returns them (parseInt8 is on, so bigint is a number;
@@ -61,6 +62,8 @@ export interface PassengerRow {
   /** Read with the rider's user and ratings; missing on a seat straight from INSERT. */
   rider_first_name?: string;
   rider_rating?: number | null;
+  /** How a DROPPED seat was paid; read from the ledger next to the seat. */
+  payment?: SeatPayment;
 }
 
 /** Who drives a ride and in what. Read next to the ride, only for rides that have a driver. */
@@ -74,6 +77,16 @@ export interface DriverRow {
 export interface Point {
   lat: number;
   lng: number;
+}
+
+/** How a finished seat was paid, in Tk: cash_bdt is what the rider gives the driver by hand. */
+export interface SeatPaymentView {
+  cash_bdt: number;
+  bkash_bdt: number;
+  /** Ride credit from change an earlier driver could not give. */
+  credit_used_bdt: number;
+  /** Unpaid cancellation fees, collected with this fare. */
+  fees_bdt: number;
 }
 
 export interface PassengerView {
@@ -95,8 +108,11 @@ export interface PassengerView {
   ceiling_bdt?: number;
   /** When the driver arrived at this pickup; the no-show wait counts from here. */
   arrived_at?: Date | null;
+  dropped_at?: Date | null;
   /** Only for the rider who owns the seat: they tell it to the driver at pickup. */
   pickup_pin?: string;
+  /** Once dropped off, for whoever sees the fare. */
+  payment?: SeatPaymentView;
 }
 
 export interface RideView {
@@ -166,6 +182,15 @@ export function tripMeters(distanceKm: number | undefined, from: Point, to: Poin
 /** A stop from its numeric columns, which raw SQL returns as strings. */
 export const point = (lat: string, lng: string): Point => ({ lat: Number(lat), lng: Number(lng) });
 
+function toSeatPaymentView(farePaisa: number, paid: SeatPayment): SeatPaymentView {
+  return {
+    cash_bdt: paisaToTk(farePaisa - paid.paidByBkashPaisa - paid.creditUsedPaisa + paid.feesCollectedPaisa),
+    bkash_bdt: paisaToTk(paid.paidByBkashPaisa),
+    credit_used_bdt: paisaToTk(paid.creditUsedPaisa),
+    fees_bdt: paisaToTk(paid.feesCollectedPaisa),
+  };
+}
+
 /**
  * Everyone on the ride sees each seat's status and its rider's first name and
  * rating (FR-SH-8). The seat's own rider, the ride's driver and staff also see
@@ -199,6 +224,8 @@ export function toPassengerView(
       fare_bdt: paisaToTk(p.locked_fare_paisa),
       ceiling_bdt: paisaToTk(p.ceiling_paisa),
       arrived_at: p.arrived_at,
+      dropped_at: p.dropped_at,
+      ...(p.payment ? { payment: toSeatPaymentView(p.locked_fare_paisa, p.payment) } : {}),
     });
   }
   if (isOwner) {

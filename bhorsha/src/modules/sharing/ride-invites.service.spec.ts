@@ -3,6 +3,7 @@ import type { DataSource } from 'typeorm';
 import type { DriversService } from '../fleet/drivers.service.js';
 import type { FloodRouteCheck } from '../flood/flood-route-check.service.js';
 import type { PricingService } from '../pricing/pricing.service.js';
+import type { RealtimeService } from '../realtime/realtime.service.js';
 import { RideInvitesService } from './ride-invites.service.js';
 
 function setup(driverUntil: Date | null) {
@@ -34,6 +35,7 @@ function setup(driverUntil: Date | null) {
   const route = {
     vehicleType: 'CAR', pickupLat: '23.780000', pickupLng: '90.406000', dropLat: '23.790000', dropLng: '90.410000',
   };
+  const joinRequestChanged = vi.fn();
   const service = new RideInvitesService(
     { findMe } as unknown as DriversService,
     { priceTrip } as unknown as PricingService,
@@ -42,8 +44,9 @@ function setup(driverUntil: Date | null) {
       transaction: async (work: (m: unknown) => unknown) => work({ query }),
     } as unknown as DataSource,
     { assertOffered } as unknown as FloodRouteCheck,
+    { joinRequestChanged } as unknown as RealtimeService,
   );
-  return { service, priceTrip, query, assertOffered };
+  return { service, priceTrip, query, assertOffered, joinRequestChanged };
 }
 
 describe('RideInvitesService.invite', () => {
@@ -55,6 +58,12 @@ describe('RideInvitesService.invite', () => {
     const lock = query.mock.calls.find(([sql]) => sql.includes('FROM users'))!;
     expect(lock[0]).toContain('FOR SHARE');
     expect(query.mock.calls.some(([sql]) => sql.includes('INSERT INTO join_requests'))).toBe(false);
+  });
+
+  it('tells the invited rider at once: an invite lasts seconds', async () => {
+    const { service, joinRequestChanged } = setup(null);
+    await service.invite(20, 31, { waitingRideId: 40 } as never);
+    expect(joinRequestChanged).toHaveBeenCalledExactlyOnceWith(9, 12, 20);
   });
 
   it('prices the shared fare at the invited rider pickup, so surge is local', async () => {

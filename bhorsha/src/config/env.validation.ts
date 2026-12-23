@@ -142,7 +142,7 @@ export function validateEnv(config: Record<string, unknown>) {
   if (production && provider !== 'bkash' && config.ALLOW_FAKE_PAYMENTS !== 'true') {
     errors.push('PAYMENT_PROVIDER must be bkash in production (or set ALLOW_FAKE_PAYMENTS=true for a demo where nobody really pays)');
   }
-  for (const key of ['PAYMENT_RETURN_URL', 'PUBLIC_API_URL']) {
+  for (const key of ['PAYMENT_RETURN_URL', 'DRIVER_PAYMENT_RETURN_URL', 'PUBLIC_API_URL']) {
     if (set(key) && !httpUrl(config[key])) {
       errors.push(`${key} must be an http(s) URL`);
     }
@@ -150,6 +150,9 @@ export function validateEnv(config: Record<string, unknown>) {
   // In production the provider sends the payer (and the payment id) back over https only.
   if (production && !(set('PAYMENT_RETURN_URL') && String(config.PAYMENT_RETURN_URL).startsWith('https://'))) {
     errors.push('PAYMENT_RETURN_URL must be set to an https URL in production (the app page bKash sends the payer back to)');
+  }
+  if (production && set('DRIVER_PAYMENT_RETURN_URL') && !String(config.DRIVER_PAYMENT_RETURN_URL).startsWith('https://')) {
+    errors.push('DRIVER_PAYMENT_RETURN_URL must be an https URL in production (the driver app page bKash sends a driver back to)');
   }
   if (production && provider === 'fake' && !(set('PUBLIC_API_URL') && String(config.PUBLIC_API_URL).startsWith('https://'))) {
     errors.push('PUBLIC_API_URL must be set to an https URL in production when PAYMENT_PROVIDER=fake');

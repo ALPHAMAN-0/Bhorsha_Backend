@@ -1,7 +1,7 @@
 import { corsOrigins, DEFAULT_CORS_ORIGINS } from './cors.js';
 
 describe('corsOrigins', () => {
-  it('allows the local driver app when CORS_ORIGINS is not set', () => {
+  it('allows the two local apps when CORS_ORIGINS is not set', () => {
     expect(corsOrigins(undefined)).toEqual(DEFAULT_CORS_ORIGINS);
     expect(corsOrigins(' , ')).toEqual(DEFAULT_CORS_ORIGINS);
   });

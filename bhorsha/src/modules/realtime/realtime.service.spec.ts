@@ -52,6 +52,16 @@ describe('RealtimeService.rideChanged', () => {
   });
 });
 
+describe('RealtimeService.joinRequestChanged', () => {
+  it('tells the rider and the driver in their own rooms, and nobody else', () => {
+    const { service, rider, driver, ops } = setup();
+    service.joinRequestChanged(5, 12, 20);
+    expect(rider).toEqual([{ room: 'rider:12', event: 'join:updated', payload: { requestId: 5 } }]);
+    expect(driver).toEqual([{ room: 'driver:20', event: 'join:updated', payload: { requestId: 5 } }]);
+    expect(ops).toEqual([]);
+  });
+});
+
 describe('RealtimeService.driverLocation', () => {
   const at = new Date('2026-12-08T10:00:00.000Z');
 

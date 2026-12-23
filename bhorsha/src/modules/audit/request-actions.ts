@@ -86,6 +86,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
 
   // sharing
   'GET /route-offers/nearby': 'Looked for shared rides nearby',
+  'GET /route-offers/my': 'Looked at their route offer',
   'POST /route-offers': 'Offered free seats on their route',
   'DELETE /route-offers/:id': 'Withdrew a route offer',
   'POST /join-requests': 'Asked to join a shared ride',

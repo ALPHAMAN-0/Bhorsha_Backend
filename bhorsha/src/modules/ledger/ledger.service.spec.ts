@@ -367,6 +367,27 @@ describe('LedgerService', () => {
   });
 });
 
+describe('LedgerService.seatPayments', () => {
+  it('reads back what paid each seat besides cash; a seat without a transfer was paid in cash alone', async () => {
+    const query = vi.fn().mockResolvedValue([
+      { passengerId: 6, kind: 'DIGITAL_FARE', amountPaisa: 4000 },
+      { passengerId: 6, kind: 'CREDIT_USED', amountPaisa: 1500 },
+      { passengerId: 6, kind: 'FEES_COLLECTED', amountPaisa: 2000 },
+    ]);
+    const ledger = new LedgerService(
+      { query } as unknown as DataSource,
+      { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
+    );
+
+    const payments = await ledger.seatPayments([6, 7]);
+
+    expect(payments.get(6)).toEqual({ paidByBkashPaisa: 4000, creditUsedPaisa: 1500, feesCollectedPaisa: 2000 });
+    expect(payments.get(7)).toEqual({ paidByBkashPaisa: 0, creditUsedPaisa: 0, feesCollectedPaisa: 0 });
+    expect((await ledger.seatPayments([])).size).toBe(0);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('LedgerService: bKash payments', () => {
   const fare = {
     passengerId: 4,

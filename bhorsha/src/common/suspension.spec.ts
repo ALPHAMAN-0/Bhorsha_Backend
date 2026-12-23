@@ -12,16 +12,16 @@ describe('assertNotSuspended', () => {
     vi.useRealTimers();
   });
 
-  it('refuses a suspended user and names the end date', () => {
+  it('refuses a suspended user and names the end in Dhaka time', () => {
     const until = new Date('2026-12-10T10:00:00Z');
     expect(() => assertNotSuspended({ suspendedUntil: until })).toThrow(ForbiddenException);
-    expect(() => assertNotSuspended({ suspendedUntil: until })).toThrow('2026-12-10T10:00:00.000Z');
+    expect(() => assertNotSuspended({ suspendedUntil: until })).toThrow('Your account is suspended until 10 December 2026 at 16:00');
   });
 
   it('names another party when asked, so the message is not about "your" account', () => {
     const until = new Date('2026-12-10T10:00:00Z');
     expect(() => assertNotSuspended({ suspendedUntil: until }, "The driver's account")).toThrow(
-      "The driver's account is suspended until 2026-12-10T10:00:00.000Z",
+      "The driver's account is suspended until 10 December 2026 at 16:00",
     );
   });
 

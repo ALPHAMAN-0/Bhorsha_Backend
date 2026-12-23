@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNumber, IsOptional, Max, Min } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import { ReturnTo } from '../payments.service.js';
 
 /** Body of POST /drivers/me/dues/settle. */
 export class SettleDuesDto {
@@ -12,4 +13,12 @@ export class SettleDuesDto {
   @Min(1)
   @Max(100_000)
   amountTk?: number;
+
+  @ApiPropertyOptional({
+    enum: ReturnTo,
+    description: 'The app the checkout sends you back to: DRIVER_APP or WEB (the default)',
+  })
+  @IsOptional()
+  @IsEnum(ReturnTo)
+  returnTo?: ReturnTo;
 }

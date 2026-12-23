@@ -115,7 +115,7 @@ jobs:
         run: pnpm test:e2e
 
   driver-app:
-    name: Driver app (types, lint, tests)
+    name: Driver app (types, lint, tests, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -134,3 +134,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - run: pnpm build
