@@ -10,6 +10,7 @@ This section lists the constraints the architecture must respect: the technical 
 | pnpm for packages; Vitest for tests; oxlint for linting; Prettier for formatting | `bhorsha/package.json`, `bhorsha/.oxlintrc.json`, `bhorsha/.prettierrc` |
 | TypeScript 6 with ES modules (`"type": "module"`) | `bhorsha/package.json`, `bhorsha/tsconfig.json` |
 | NestJS 12 on the Express platform, with `@nestjs/typeorm` 12 and `@nestjs/jwt` 12 | `bhorsha/package.json` |
+| Driver app: Next.js 16 with React 19, built as static files. It has no server of its own, so it holds no secret | `driver-app/package.json`, `driver-app/next.config.ts` |
 | PostgreSQL 16 in Docker. The base schema and the demo data come from a pinned image, set with `DB_IMAGE`. The newer tables come from the migrations in this repository | `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `bhorsha/doc/databaseSQL.md`, `bhorsha/src/database/migrations/` |
 | TypeORM 1.x with `synchronize` off. The running API never changes the schema. `pnpm migration:run` does it before the start, and the API does not work without it | `bhorsha/src/app.module.ts`, `bhorsha/src/database/data-source.ts`, `bhorsha/package.json` |
 | bcrypt for password hashes (cost `BCRYPT_ROUNDS`, default 12) | `bhorsha/package.json`, `bhorsha/src/modules/identity/password.service.ts` |

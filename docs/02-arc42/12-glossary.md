@@ -16,6 +16,7 @@ This section defines the domain terms and the technical terms used in the code a
 | Dispatch | The search for a driver: offers to one driver at a time, then to three at once |
 | Driver | User who drives a vehicle, after registering with a licence number and being verified. Role `DRIVER` |
 | DTO | Data transfer class with validation rules for one request body or query |
+| Driver app | The screens of a driver, a static web page in `driver-app/` |
 | Dues | What a driver owes the platform: the commission on cash fares. Above a limit the driver cannot go online |
 | Envelope | The JSON wrapper around every success response: `success`, `message`, `data`, `meta` |
 | Fare rule | The base fare, rate per km and per minute, base distance, share discount and ceiling for one vehicle type. Each change is a new version. Table `fare_rules` |
@@ -33,6 +34,7 @@ This section defines the domain terms and the technical terms used in the code a
 | Migration | A versioned schema change file in `bhorsha/src/database/migrations/` |
 | Offer | A ride shown to one driver, who has 12 seconds to accept it. Table `dispatch_attempts` |
 | One-time code | A code of 6 digits that proves a phone number at sign-up or for a new password |
+| Ops console | The pages for staff in the web app |
 | Paisa | The smallest unit: 100 paisa make 1 Tk. Stored as integers |
 | Pickup PIN | The four-digit code that the rider shows the driver at pickup. It is shown only to that rider |
 | Pricing snapshot | The inputs and the result of a fare, stored with the seat as evidence |
@@ -64,6 +66,7 @@ This section defines the domain terms and the technical terms used in the code a
 | Vehicle | A driver's bike, car or CNG. Soft-deleted with `deleted_at` |
 | `version` | A counter on contested rows. Updates check it, so a stale write fails |
 | Wave | The last step of a search: three drivers get the offer at once, and the first accept wins |
+| Web app | The site for riders and staff, in the separate repository `Bhorsha_Frontend` |
 | Zone rule | A ban of vehicle types in an area for a time, set by staff. Table `zone_rules` |
 | ADR | Architecture decision record. See [../04-adr/README.md](../04-adr/README.md) |
 | arc42 | The 12-section template used for the architecture docs in this folder |

@@ -2,7 +2,7 @@
 
 This section describes where the backend runs: on a developer machine with Docker, and on the free hosted demo (Render for the API, Neon for PostgreSQL). The diagrams are in [C4 Deployment](../03-c4-model/05-deployment.md).
 
-No Dockerfile is in this repository. The API is run in two ways: on a laptop, or on Render with Neon as the database. CI tests each push. The driver app in `driver-app/` is a static web page and has no deployment file here. This page describes the files in the repository, not which version is live.
+No Dockerfile is in this repository. The API is run in two ways: on a laptop, or on Render with Neon as the database. CI tests each push. The driver app is a static web page. `pnpm build` in `driver-app/` writes its files into a folder `out`, and any static web host can serve them. The repository has no deployment file for it. This page describes the files in the repository, not which version is live.
 
 ## Local development
 
@@ -16,7 +16,7 @@ The database and the mail catcher run in Docker. The API runs on the host with p
 | Newer tables | `pnpm migration:run` in `bhorsha/` | Runs the open migrations. Needed after the first start, after a reset and after each pull with a new migration. The API does not work without it |
 | API | `pnpm start:dev` in `bhorsha/` | Swagger at `/api/docs` on the chosen port |
 | Email and SMS | Mailpit web UI on port 8025 | Shows all emails, and a copy of each SMS text |
-| Driver app | `pnpm dev` in `driver-app/` | Port 3003, which `CORS_ORIGINS` allows by default |
+| Driver app | `pnpm dev` in `driver-app/` | Port 3003. By default `CORS_ORIGINS` allows this port and port 3001, where the web app runs |
 | Reset | `docker compose down -v` in `bhorsha/` | Deletes the database volume. The next start loads fresh data. Then run the migrations again |
 
 Source: `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `bhorsha/package.json`, `bhorsha/README.md`.
@@ -27,7 +27,7 @@ Source: `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `bhorsha/package.j
 
 - **API:** lint, type check, unit tests and build.
 - **API end-to-end:** starts the database image and Mailpit, runs the migrations, then the end-to-end tests.
-- **Driver app:** type check, lint and tests.
+- **Driver app:** type check, lint, tests and build.
 
 CI does not deploy, does not measure test coverage and does not check these docs.
 
@@ -39,7 +39,7 @@ CI does not deploy, does not measure test coverage and does not check these docs
 - The start command first runs the open migrations and then the compiled entry point with Node. If a migration fails, the new version does not start.
 - The health check path is the API root under the prefix.
 - Render generates `JWT_ACCESS_SECRET` on the first deploy.
-- The Neon connection values (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), the mail settings (`RESEND_API_KEY`, `MAIL_FROM`), `PAYMENT_RETURN_URL` and `CORS_ORIGINS` are entered in the Render settings. `WEB_GATEWAY_SECRET` and `REDIS_URL` are optional. Their values are not stored in the repository.
+- The Neon connection values (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), the mail settings (`RESEND_API_KEY`, `MAIL_FROM`), `PAYMENT_RETURN_URL` and `CORS_ORIGINS` are entered in the Render settings. `DRIVER_PAYMENT_RETURN_URL`, `WEB_GATEWAY_SECRET` and `REDIS_URL` are optional. Their values are not stored in the repository.
 - The demo uses the fake payment provider and the console SMS provider. No money moves and no SMS is sent.
 
 The limits of the free plan are in `bhorsha/doc/DEPLOY.md`. The service sleeps when idle, and then no timed job runs ([R24](11-risks-and-technical-debt.md)). Emails go through Resend, because the plan blocks the SMTP ports. The demo accounts use a public password, so the hosted database must hold no real data. See [risk R1](11-risks-and-technical-debt.md).
@@ -73,10 +73,11 @@ Names only. Values are in `.env` (not committed), in the Render settings, or in 
 | `LOGIN_FAILURES_PER_PHONE`, `LOGIN_FAILURES_PER_IP`, `OTP_SENDS_PER_PHONE_HOUR`, `OTP_SENDS_PER_IP_HOUR` | `bhorsha/src/modules/identity/login-limits.service.ts`, `bhorsha/src/modules/identity/otp.service.ts` | Limits on logins and one-time codes | No |
 | `TRUST_PROXY` | `bhorsha/src/main.ts` | How many proxies stand in front of the API, so that limits and logs see the address of the client | In production |
 | `WEB_GATEWAY_SECRET` | `bhorsha/src/app.setup.ts` | Shared with the web app's server, which may then name the address of its visitor | No |
-| `CORS_ORIGINS` | `bhorsha/src/main.ts` | Origins that may call the API from a browser (default: the local driver app) | In production |
+| `CORS_ORIGINS` | `bhorsha/src/main.ts` | Origins that may call the API from a browser (default: the web app and the driver app on a laptop) | In production |
 | `PUBLIC_API_URL` | `bhorsha/src/modules/ledger/ledger.module.ts`, `bhorsha/src/modules/safety/safety.service.ts` | Public address of the API, for the fake checkout page and the SOS tracking link | In production with the fake provider |
 | `PAYMENT_PROVIDER`, `ALLOW_FAKE_PAYMENTS` | `bhorsha/src/modules/ledger/ledger.module.ts` | `fake` or `bkash`. Production refuses `fake` unless it is allowed | In production |
-| `PAYMENT_RETURN_URL` | `bhorsha/src/modules/ledger/payments.service.ts` | Page that the payer comes back to | In production |
+| `PAYMENT_RETURN_URL` | `bhorsha/src/modules/ledger/payments.service.ts` | Page of the web app that the payer comes back to. https in production | In production |
+| `DRIVER_PAYMENT_RETURN_URL` | `bhorsha/src/modules/ledger/payments.service.ts` | The same page of the driver app, for dues that are paid there. Without it, drivers also go to the web app | No |
 | `BKASH_BASE_URL`, `BKASH_APP_KEY`, `BKASH_APP_SECRET`, `BKASH_USERNAME`, `BKASH_PASSWORD` | `bhorsha/src/modules/ledger/ledger.module.ts` | Merchant account at bKash | With `PAYMENT_PROVIDER=bkash` |
 | `PAYMENT_EXPIRE_MINUTES`, `REFUND_STUCK_AFTER_HOURS`, `RECONCILE_CATCHUP_DAYS` | `bhorsha/src/modules/ledger/` | Times for payments, refunds and the nightly check | No |
 | `COMMISSION_BPS`, `DRIVER_DUES_LIMIT_TK`, `CHANGE_AS_CREDIT`, `MAX_CHANGE_TK` | `bhorsha/src/modules/ledger/ledger.service.ts` | Commission, dues limit and ride credit | No |
@@ -92,7 +93,7 @@ Names only. Values are in `.env` (not committed), in the Render settings, or in 
 | `RIDER_REQUEST_TTL_SECONDS` | `bhorsha/src/modules/sharing/join-requests.service.ts` | Lifetime of a pending join request (default 12) | No |
 | `DRIVER_OFFLINE_AFTER_SECONDS`, `REALTIME_STALE_SECONDS` | `bhorsha/src/modules/fleet/driver-heartbeat.service.ts`, `bhorsha/src/modules/realtime/location.service.ts` | When a silent driver goes offline, and when a position is too old | No |
 | `REQUEST_LOG_RETENTION_DAYS`, `BREADCRUMB_RETENTION_DAYS` | `bhorsha/src/modules/audit/request-logs.service.ts`, `bhorsha/src/modules/realtime/breadcrumb-retention.service.ts` | How long request logs and trip positions are kept (default 90 days) | No |
-| `NEXT_PUBLIC_API_URL` | `driver-app/` | Address of the API for the driver app, set at build time | For the driver app |
+| `NEXT_PUBLIC_API_URL` | `driver-app/src/lib/client.ts` | Address of the API for the driver app. It is built into the pages, so everybody can read it (default: the local API) | For a hosted driver app |
 | `DB_IMAGE`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `bhorsha/docker-compose.yml` | Compose only: which database image to run and how to create the database | Compose only |
 | `REDIS_HOST`, `REDIS_PORT` | Listed in `bhorsha/.env.example` | Not read by any code | Not used |
 | `DATABASE_URL` | Listed in `bhorsha/.env.example` | Not read by the API. Used by database tools | Not used |

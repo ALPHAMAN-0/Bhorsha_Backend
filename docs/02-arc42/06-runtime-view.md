@@ -102,7 +102,7 @@ sequenceDiagram
     end
 ```
 
-Source: `bhorsha/src/modules/sharing/join-requests.service.ts` (`respondJoinRequest`, `rideForOffer`), `bhorsha/src/modules/trips/rides.service.ts` (`lockRides`, `insertSeat`, `takeSeats`, `releaseWaitingBooking`). The row-lock order follows `bhorsha/doc/databaseSQL.md`, section 9. A join request that has expired is refused with a 409 (`This request has expired`), and the expiry is set by `RIDER_REQUEST_TTL_SECONDS`, 12 seconds by default (see [FR-26](../05-rtm/README.md#functional-requirements)).
+Source: `bhorsha/src/modules/sharing/join-requests.service.ts` (`respondJoinRequest`, `rideForOffer`), `bhorsha/src/modules/trips/rides.service.ts` (`lockRides`, `insertSeat`, `takeSeats`, `releaseWaitingBooking`). The row-lock order follows `bhorsha/doc/databaseSQL.md`, section 9. A join request that has expired is refused with a 409 (`This request has expired`), and the expiry is set by `RIDER_REQUEST_TTL_SECONDS`, 12 seconds by default (see [FR-26](../05-rtm/README.md#functional-requirements)). When a request is made or answered, both sides get the live event `join:updated`. `GET /join-requests/my` then gives them the first name and the rating of the other side.
 
 The load test `bhorsha/test/seat-concurrency-50.e2e-spec.ts` sends 50 parallel accepts for one free seat. The test expects one success and 49 responses with 409.
 
@@ -204,7 +204,7 @@ sequenceDiagram
     DR->>DB: COMMIT
 ```
 
-Source: `bhorsha/src/modules/ledger/payments.service.ts` (`start`, `confirm`), `bhorsha/src/modules/ledger/ledger.service.ts` (`recordPayment`, `settleFare`), `bhorsha/src/modules/trips/driver-rides.service.ts` (`dropoff`). For a cash fare there is no payment: at the drop-off the driver owes the commission as dues. The word of the client is never enough. Only the answer of the provider makes a payment `SUCCEEDED`. A timed job asks the provider again about payments that stay open (`bhorsha/src/modules/ledger/payment-sweep.service.ts`).
+Source: `bhorsha/src/modules/ledger/payments.service.ts` (`start`, `confirm`), `bhorsha/src/modules/ledger/ledger.service.ts` (`recordPayment`, `settleFare`), `bhorsha/src/modules/trips/driver-rides.service.ts` (`dropoff`). For a cash fare there is no payment: at the drop-off the driver owes the commission as dues. The word of the client is never enough. Only the answer of the provider makes a payment `SUCCEEDED`. A timed job asks the provider again about payments that stay open (`bhorsha/src/modules/ledger/payment-sweep.service.ts`). The checkout page sends the payer back to the web app, or to the driver app when a driver pays dues there (`returnTo`). After the drop-off, `GET /rides/:id` shows how the seat was paid: in cash, through bKash, with ride credit.
 
 ## Other flows
 

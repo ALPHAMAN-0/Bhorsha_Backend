@@ -40,7 +40,7 @@ Chosen option: "A double-entry ledger in PostgreSQL, with the payment provider b
 
 ### Confirmation
 
-`bhorsha/test/ledger-guards.e2e-spec.ts` checks that the database refuses a transfer that does not sum to zero, and any change of a saved one. `bhorsha/test/payment-concurrency-50.e2e-spec.ts` sends 50 parallel confirms of one payment and expects one transfer. Admins check all sums with `GET /ledger/check`.
+`bhorsha/test/ledger-guards.e2e-spec.ts` checks that the database refuses a transfer that does not sum to zero, and any change of a saved one. `bhorsha/test/payment-concurrency-50.e2e-spec.ts` sends 50 parallel confirms of one payment and expects one transfer. Staff check all sums with `GET /ledger/check`.
 
 ## Pros and Cons of the Options
 

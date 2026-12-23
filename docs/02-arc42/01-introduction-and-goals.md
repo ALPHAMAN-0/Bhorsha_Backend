@@ -4,13 +4,13 @@ This section says what the backend does, which features the code holds, which qu
 
 ## Purpose
 
-Bhorsha ("trust" in Bengali) is a ride-hailing and ride-sharing platform for Dhaka. The product idea is in the root [README.md](../../README.md), sections 2 and 3. This repository holds the backend API in `bhorsha/` and a small web app for drivers in `driver-app/`. The web app for the other users is in a separate repository (`Bhorsha_Frontend`). The CSC4161 course release is backend-only and is shown through Swagger UI and Postman (root `README.md`, section 26, and `bhorsha/README.md`). The API also has product features that are outside that release, such as payments and dispatch ([section 3](03-context-and-scope.md#scope)).
+Bhorsha ("trust" in Bengali) is a ride-hailing and ride-sharing platform for Dhaka. The product idea is in the root [README.md](../../README.md), sections 2 and 3. This repository holds the backend API in `bhorsha/` and the driver app in `driver-app/`. The web app for riders and staff is in a separate repository (`Bhorsha_Frontend`). The CSC4161 course release is backend-only and is shown through Swagger UI and Postman (root `README.md`, section 26, and `bhorsha/README.md`). The API also has product features that are outside that release, such as payments and dispatch ([section 3](03-context-and-scope.md#scope)).
 
 The API covers four roles: rider, driver, admin and support officer.
 
 ## Key features in the code
 
-Each feature below exists in `bhorsha/src/modules/`. [Section 5](05-building-block-view.md) maps them to modules. The full list with IDs is in the [RTM](../05-rtm/README.md#functional-requirements).
+Each feature below exists in `bhorsha/src/modules/`, except the driver app. [Section 5](05-building-block-view.md) maps them to modules. The full list with IDs is in the [RTM](../05-rtm/README.md#functional-requirements).
 
 - **Accounts and login.** Riders and drivers register themselves with a one-time code. Login uses phone and password and returns a short access token and a refresh token. A driver can be logged in on one device only. Admins create staff accounts. (FR-01, FR-02, FR-04, FR-25, FR-29, FR-30)
 - **Fleet.** Drivers manage their vehicles, upload their papers, go online or offline, and post their location. Only a verified driver can go online. A driver whose location stops arriving is set offline. (FR-05, FR-09, FR-10, FR-31, FR-32, FR-33)
@@ -23,6 +23,7 @@ Each feature below exists in `bhorsha/src/modules/`. [Section 5](05-building-blo
 - **Payments and ledger.** A rider pays in cash or through bKash. Every money movement is a transfer in a double-entry ledger. The platform takes a commission, and a driver who collects cash owes it as dues. (FR-52 to FR-56, NFR-16)
 - **Floods and zone rules.** Users report deep water, and staff ban vehicle types in an area. A booking checks both on the route. (FR-57, FR-58, FR-59)
 - **Ratings, SOS and support.** Riders and drivers rate each other after a trip. SOS alerts a safety inbox and the ops console, and prepares an SMS with a tracking link for the emergency contact. Support officers handle cases with evidence, strikes and appeals. Three active strikes suspend a user. (FR-18 to FR-22, FR-44, FR-60, FR-61)
+- **Driver app.** A driver signs up, sends papers, answers offers, runs rides, shares seats and pays dues in a web page of their own. It calls the same API as every other client. (FR-64)
 
 ## Quality goals
 
@@ -49,4 +50,4 @@ The course release must also run locally and on a free hosting plan (`bhorsha/RE
 
 Where the root README names a person, this document uses the role instead.
 
-**Evidence:** `bhorsha/src/modules/`, `bhorsha/README.md`, root `README.md` (sections 2, 3, 19, 26), `bhorsha/src/modules/safety/safety.service.ts`
+**Evidence:** `bhorsha/src/modules/`, `bhorsha/README.md`, `driver-app/README.md`, root `README.md` (sections 2, 3, 19, 26), `bhorsha/src/modules/safety/safety.service.ts`

@@ -47,7 +47,7 @@ This section describes the concepts that apply across the modules: authenticatio
 - Lists return a page object with `page`, `limit` and `total` in `meta`. The page size is 1 to 50, with a default of 10 (`bhorsha/src/common/dto/pagination-query.dto.ts`).
 - Password hashes are never selected (`select: false` on the column in `bhorsha/src/modules/identity/entities/user.entity.ts`). Response mappers build the output from named fields (`bhorsha/src/modules/identity/user-response.ts`).
 - The pickup PIN is returned only to the rider who owns the seat. Staff and drivers do not see it (`bhorsha/src/modules/trips/trip-views.ts`, and the test in `bhorsha/test/all-endpoints.e2e-spec.ts`).
-- Riders see the first name, the rating and the number plate of their driver. Co-riders see each other's first name and rating. A ride answer never holds a phone number.
+- Riders see the first name, the rating and the number plate of their driver. Co-riders see each other's first name and rating, and so do the rider and the driver of a join request. The list of offers nearby names each driver in the same way. None of these answers holds a phone number.
 
 ## Persistence and transactions
 
@@ -67,6 +67,7 @@ This section describes the concepts that apply across the modules: authenticatio
 ## Live events
 
 - Socket.IO has three namespaces: `/driver`, `/rider` and `/ops`. The handshake checks the token, or a one-time ticket from `POST /realtime/ticket`, and then the role (`bhorsha/src/modules/realtime/realtime.gateways.ts`).
+- The main events are `ride:offer`, `ride:updated`, `join:updated`, `chat:message` and `sos:alert`. The full list is in `bhorsha/README.md`.
 - An event goes out after the commit and is not sent again. A client reads the state over REST after a reconnect. Commands stay on REST.
 - With `REDIS_URL` several API processes share live positions and events. Without it one process may run ([ADR-0011](../04-adr/0011-pushed-offers-over-sockets-with-optional-redis.md)).
 
@@ -118,6 +119,6 @@ Two kinds of test exist. Unit tests use Vitest and need no database. End-to-end 
 | End-to-end, races and database rules | `bhorsha/test/seat-concurrency-50.e2e-spec.ts`, `bhorsha/test/dispatch-concurrency-50.e2e-spec.ts`, `bhorsha/test/payment-concurrency-50.e2e-spec.ts`, `bhorsha/test/ledger-guards.e2e-spec.ts` |
 | Driver app (Vitest) | `driver-app/src/lib/` |
 
-On 2026-12-24 all tests of the API passed at commit `a982263`: 1,328 unit tests and 160 end-to-end tests. CI runs both on every push. No test measures speed, and the bKash provider is tested only with simulated answers ([R26](11-risks-and-technical-debt.md)).
+On 2026-12-24 the unit tests of both apps passed at commit `bca80c4`, and the end-to-end tests at commit `504c0bc`. CI runs all of them on every push. The driver app has tests for its logic, but none for its screens. No test measures speed, and the bKash provider is tested only with simulated answers ([R26](11-risks-and-technical-debt.md)).
 
 **Evidence:** `bhorsha/src/modules/identity/`, `bhorsha/src/common/`, `bhorsha/src/modules/trust/`, `bhorsha/src/modules/audit/`, `bhorsha/src/modules/realtime/`, `bhorsha/src/config/env.validation.ts`, `bhorsha/src/app.module.ts`, `bhorsha/test/`

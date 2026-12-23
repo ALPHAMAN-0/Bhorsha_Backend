@@ -1,6 +1,6 @@
 # 10. Quality requirements
 
-This section ties the quality goals of §1 to concrete scenarios. Each scenario gives its evidence in the repository. The tests named here passed on 2026-12-24 at commit `a982263`. They check behaviour. No test measures speed or load, so no scenario claims a measured time.
+This section ties the quality goals of §1 to concrete scenarios. Each scenario gives its evidence in the repository. On 2026-12-24 the unit tests named here passed at commit `bca80c4`, and the end-to-end tests at commit `504c0bc`. They check behaviour. No test measures speed or load, so no scenario claims a measured time.
 
 ## Quality tree
 

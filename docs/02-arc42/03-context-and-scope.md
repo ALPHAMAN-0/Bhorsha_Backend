@@ -4,7 +4,7 @@ This section says who calls the backend, through which interfaces, and what lies
 
 ## Business context
 
-The backend serves four kinds of user. They use the web app, the driver app or an API client such as Postman. All of them call the same API, and every protected call carries a Bearer token.
+The backend serves four kinds of user. Riders and staff use the web app, and drivers use the driver app. An API client such as Postman works too. All of them call the same API, and every protected call carries a Bearer token.
 
 | Actor | Sends to the API | Gets back |
 |---|---|---|
@@ -30,14 +30,14 @@ The interfaces are summarised in [C4 Level 1: System Context](../03-c4-model/01-
 | Payment provider | bKash tokenized checkout over HTTPS, or a fake provider inside the API | `PAYMENT_PROVIDER` picks one. The `BKASH_*` variables hold the account. `bhorsha/src/modules/ledger/providers/` |
 | SMS | An interface with one provider, `console`. It writes the text to the log and sends nothing | `SMS_PROVIDER`. `bhorsha/src/modules/notify/sms.provider.ts` |
 
-A browser on another origin can call the API only when its origin is in `CORS_ORIGINS` (`bhorsha/src/config/cors.ts`). The web app has its own server, which calls the API for its visitors. With the shared `WEB_GATEWAY_SECRET` this server may name the visitor's address in a header, so that limits and logs count the visitor and not the server (`bhorsha/src/common/middleware/web-gateway.ts`). The API calls no map, route or traffic service.
+A browser on another origin can call the API only when its origin is in `CORS_ORIGINS` (`bhorsha/src/config/cors.ts`). The driver app has no server: its pages call the API straight from the browser. The web app has its own server. This server keeps the tokens in httpOnly cookies and calls the API for the browser, which opens only the live connection itself. With the shared `WEB_GATEWAY_SECRET` this server may name the visitor's address in a header, so that limits and logs count the visitor and not the server (`bhorsha/src/common/middleware/web-gateway.ts`). The API calls no map, route or traffic service.
 
 ## Scope
 
 **In scope, as the code shows:** accounts, sessions and roles, fleet and driver papers, fare rules and quotes, booking, dispatch offers, the ride state machine, breakdown handover, chat, route offers, invites, automatic matching, join requests with the seat transaction, payments and the ledger, flood reports and zone rules, ratings, SOS, support cases with evidence, strikes, suspensions, appeals, the live map for staff, the audit log and the request log. The driver app in `driver-app/` is also in this repository.
 
-**Out of scope for this repository:** the web app (a separate repository), push notifications, Nagad payments, Barikoi and OSRM routing, H3 surge, AWS and Terraform.
+**Out of scope for this repository:** the web app (a separate repository), an Android build of the driver app, push notifications, Nagad payments, Barikoi and OSRM routing, H3 surge, AWS and Terraform.
 
-The course release in section 26 of the root README is smaller. It leaves out sockets, bKash, flood reports, evidence PDFs and the nightly reconciliation, which the code has.
+The course release in section 26 of the root README is smaller. It leaves out the driver app, sockets, bKash, flood reports, evidence PDFs and the nightly reconciliation, which the code has.
 
-**Evidence:** `bhorsha/src/main.ts`, `bhorsha/src/app.setup.ts`, `bhorsha/src/app.module.ts`, `bhorsha/src/modules/realtime/realtime.gateways.ts`, `bhorsha/src/modules/ledger/providers/`, `bhorsha/src/modules/notify/notify.service.ts`, `bhorsha/doc/DEPLOY.md`, root `README.md` (section 26)
+**Evidence:** `bhorsha/src/main.ts`, `bhorsha/src/app.setup.ts`, `bhorsha/src/app.module.ts`, `bhorsha/src/modules/realtime/realtime.gateways.ts`, `bhorsha/src/modules/ledger/providers/`, `bhorsha/src/modules/notify/notify.service.ts`, `driver-app/README.md`, `bhorsha/doc/DEPLOY.md`, root `README.md` (section 26)

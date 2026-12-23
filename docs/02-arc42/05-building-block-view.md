@@ -1,10 +1,10 @@
 # 5. Building block view
 
-This section shows the building blocks of the API server, their responsibilities and their source paths. The diagrams are in the C4 pages.
+This section shows the building blocks of the API server and of the driver app, their responsibilities and their source paths. The diagrams are in the C4 pages.
 
 ## Level 1: the whole application
 
-The application is one NestJS process with thirteen feature modules. `AppModule` imports twelve of them, and the trips module imports dispatch. The global guards are registered by the identity module, and the global exception filter by `AppModule`. See [C4 Level 2: Container](../03-c4-model/02-container.md) and [C4 Level 3: Component](../03-c4-model/03-component.md).
+The repository holds two apps. The driver app is the last row of the table. The API is one NestJS process with thirteen feature modules. `AppModule` imports twelve of them, and the trips module imports dispatch. The global guards are registered by the identity module, and the global exception filter by `AppModule`. See [C4 Level 2: Container](../03-c4-model/02-container.md) and [C4 Level 3: Component](../03-c4-model/03-component.md).
 
 | Building block | Responsibility | Source path |
 |---|---|---|
@@ -27,6 +27,7 @@ The application is one NestJS process with thirteen feature modules. `AppModule`
 | Notify | Sends an email over SMTP or Resend. Holds the SMS provider interface | `bhorsha/src/modules/notify/` |
 | Trust | Support cases with evidence, strikes, suspensions and appeals | `bhorsha/src/modules/trust/` |
 | Audit | Append-only audit log and the request log: write helpers and read endpoints | `bhorsha/src/modules/audit/` |
+| Driver app | The screens of a driver, as a static web page. It has no business rules: it asks the API and shows the answer | `driver-app/` |
 
 The module boundaries are described in `bhorsha/README.md` ("Project structure"). The rule is that a module writes only its own tables. The seat transaction follows it: `sharing` and `trips` work in one transaction, and each writes its own tables (see [§6.3](06-runtime-view.md)). Five modules also write a table of another module directly ([R29](11-risks-and-technical-debt.md)):
 
@@ -50,7 +51,7 @@ The two modules that hold the core feature are split by role. The diagram is in 
 | CancellationFeeService and WomenOnlyService | The fee for a late cancel, and the rules of women-only rides | `bhorsha/src/modules/trips/cancellation-fee.service.ts`, `bhorsha/src/modules/trips/women-only.service.ts` |
 | Trip views | Shapes the ride and passenger responses. Shows the pickup PIN only to the rider who owns the seat | `bhorsha/src/modules/trips/trip-views.ts` |
 | JoinRequestsController and JoinRequestsService | Nearby rides and offers, rider join requests, accept or decline (the seat transaction) | `bhorsha/src/modules/sharing/join-requests.controller.ts`, `bhorsha/src/modules/sharing/join-requests.service.ts` |
-| RouteOffersService | Driver publishes a route offer with free seats, and withdraws it | `bhorsha/src/modules/sharing/route-offers.service.ts` |
+| RouteOffersService | Driver publishes a route offer with free seats, reads it back, and withdraws it | `bhorsha/src/modules/sharing/route-offers.service.ts` |
 | RideInvitesService | Driver invites a waiting rider going the same way | `bhorsha/src/modules/sharing/ride-invites.service.ts` |
 | SharePromptsService | Driver asks the rider of a solo ride to share it | `bhorsha/src/modules/sharing/share-prompts.service.ts` |
 | SharedMatchingService | A timed job that matches a waiting shared booking with a running ride or a route offer | `bhorsha/src/modules/sharing/shared-matching.service.ts` |
@@ -66,5 +67,6 @@ The two modules that hold the core feature are split by role. The diagram is in 
 - **Trust.** `CasesService`, `CaseEvidenceService`, `StrikesService`, `SuspensionsService` and `AppealsService`. They write to the audit log in the same transaction as the change. Shared helpers are in `bhorsha/src/modules/trust/locks.ts` and `bhorsha/src/modules/trust/request-context.ts`.
 - **Audit.** `AuditLogsService.record()` takes an entity manager, so it writes in the caller's transaction. The trust module, the password reset, the driver heartbeat and the audit interceptor call it. `RequestLogsService` saves one row for each request.
 - **Ledger.** `LedgerService.post()` is the only place that writes a transfer. `PaymentsService` talks to the provider and records the result. `PaymentSweepService` and `PaymentReconciliationService` are timed jobs. `bhorsha/src/modules/ledger/providers/payment-provider.ts` defines the provider interface, with a bKash and a fake version. The module imports no other feature module.
+- **Driver app.** `driver-app/src/app/` holds the pages, `driver-app/src/components/` the parts of the screens, `driver-app/src/hooks/` the location updates, the offers and the socket, and `driver-app/src/lib/` everything without React: each API call, the renewal of the login and the texts. The tests are in `driver-app/src/lib/`. The app opens the `/driver` namespace, and it also asks the API every few seconds, so it works without the socket too. Its screens and times are in `driver-app/README.md`.
 
-**Evidence:** `bhorsha/src/app.module.ts`, `bhorsha/src/modules/trips/trips.module.ts`, `bhorsha/src/modules/sharing/sharing.module.ts`, `bhorsha/src/modules/identity/identity.module.ts`, `bhorsha/src/modules/ledger/ledger.module.ts`, `bhorsha/src/modules/realtime/realtime.module.ts`, `bhorsha/src/database/migrations/`, `bhorsha/README.md`
+**Evidence:** `bhorsha/src/app.module.ts`, `bhorsha/src/modules/trips/trips.module.ts`, `bhorsha/src/modules/sharing/sharing.module.ts`, `bhorsha/src/modules/identity/identity.module.ts`, `bhorsha/src/modules/ledger/ledger.module.ts`, `bhorsha/src/modules/realtime/realtime.module.ts`, `bhorsha/src/database/migrations/`, `bhorsha/README.md`, `driver-app/README.md`
