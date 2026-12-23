@@ -31,6 +31,7 @@ import { RideStatus } from './entities/ride.entity.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { SeatRefundService } from './seat-refund.service.js';
 import {
+  type DriverRow,
   type PassengerRow,
   type RideRow,
   type RideView,
@@ -67,6 +68,19 @@ SELECT p.*,
   JOIN users u ON u.id = p.rider_id
  WHERE p.ride_id = ANY($1)
  ORDER BY p.id`;
+
+/** Who drives each ride and in what, for its riders (they look for the plate). Never the phone number. */
+const DRIVERS_SQL = `
+SELECT r.id AS ride_id,
+       split_part(btrim(u.full_name), ' ', 1) AS first_name,
+       (SELECT round(avg(rt.stars), 1)::float8
+          FROM ratings rt
+         WHERE rt.to_user_id = r.driver_id) AS rating,
+       v.reg_no
+  FROM rides r
+  JOIN users u ON u.id = r.driver_id
+  LEFT JOIN vehicles v ON v.id = r.vehicle_id
+ WHERE r.id = ANY($1)`;
 
 /** The rider's one live seat, if any (uq_ride_passengers_one_live_seat_per_rider). */
 const FIND_LIVE_SEAT_SQL = `
@@ -308,7 +322,7 @@ export class RidesService {
     if (!onRide && !isStaff(user)) {
       throw new ForbiddenException('You are not on this ride');
     }
-    return toRideView(ride, passengers, user);
+    return toRideView(ride, passengers, user, await this.driversOf([ride]));
   }
 
   /**
@@ -664,14 +678,21 @@ export class RidesService {
     return this.dataSource.query(PASSENGERS_SQL, [rideIds]);
   }
 
+  private async driversOf(rides: RideRow[]): Promise<DriverRow[]> {
+    const ids = rides.filter((r) => r.driver_id !== null).map((r) => r.id);
+    return ids.length === 0 ? [] : this.dataSource.query(DRIVERS_SQL, [ids]);
+  }
+
   private async withPassengers(rides: RideRow[], user: AuthUser): Promise<RideView[]> {
     const passengers = await this.passengersOf(rides.map((r) => r.id));
-    return rides.map((ride) => toRideView(ride, passengers, user));
+    const drivers = await this.driversOf(rides);
+    return rides.map((ride) => toRideView(ride, passengers, user, drivers));
   }
 
   private async loadRide(tx: Tx, id: number, user: AuthUser): Promise<RideView> {
     const ride = (await tx.one<RideRow>('SELECT * FROM rides WHERE id = $1', [id]))!;
     const passengers = await tx.rows<PassengerRow>(PASSENGERS_SQL, [[id]]);
-    return toRideView(ride, passengers, user);
+    const drivers = ride.driver_id === null ? [] : await tx.rows<DriverRow>(DRIVERS_SQL, [[id]]);
+    return toRideView(ride, passengers, user, drivers);
   }
 }

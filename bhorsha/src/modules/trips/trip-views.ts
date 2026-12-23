@@ -63,6 +63,14 @@ export interface PassengerRow {
   rider_rating?: number | null;
 }
 
+/** Who drives a ride and in what. Read next to the ride, only for rides that have a driver. */
+export interface DriverRow {
+  ride_id: number;
+  first_name: string;
+  rating: number | null;
+  reg_no: string | null;
+}
+
 export interface Point {
   lat: number;
   lng: number;
@@ -102,6 +110,12 @@ export interface RideView {
   seats_free: number;
   driver_id: number | null;
   vehicle_id: number | null;
+  /** How the riders find the right vehicle; null while there is no driver. Never the phone number. */
+  driver_first_name: string | null;
+  /** The driver's average stars, 1 decimal; null until someone rates them. */
+  driver_rating: number | null;
+  /** The number plate. */
+  vehicle_reg_no: string | null;
   cancel_reason: string | null;
   created_at: Date;
   accepted_at: Date | null;
@@ -197,7 +211,9 @@ export function toRideView(
   ride: RideRow,
   passengers: PassengerRow[],
   viewer: AuthUser,
+  drivers: DriverRow[] = [],
 ): RideView {
+  const driver = drivers.find((d) => d.ride_id === ride.id);
   return {
     id: ride.id,
     status: ride.status,
@@ -208,6 +224,9 @@ export function toRideView(
     seats_free: ride.seats_free,
     driver_id: ride.driver_id,
     vehicle_id: ride.vehicle_id,
+    driver_first_name: driver?.first_name ?? null,
+    driver_rating: driver?.rating ?? null,
+    vehicle_reg_no: driver?.reg_no ?? null,
     cancel_reason: ride.cancel_reason,
     created_at: ride.created_at,
     accepted_at: ride.accepted_at,
