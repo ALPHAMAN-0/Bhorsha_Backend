@@ -11,16 +11,24 @@ import {
 import { ApiOperation } from '@nestjs/swagger';
 import { ApiDriverDomain } from '../../common/decorators/api-driver-domain.decorator.js';
 import { CurrentUserId } from '../../common/decorators/current-user-id.decorator.js';
-import { DriverRidesService } from './driver-rides.service.js';
+import { DriverRidesService, WrongPinException } from './driver-rides.service.js';
 import { PickupDto } from './dto/pickup.dto.js';
 import { RecordChangeDto } from './dto/record-change.dto.js';
 import { Audit } from '../../common/decorators/audit.decorator.js';
 import { Idempotent } from '../../common/decorators/idempotency-key.decorator.js';
+import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
+
+/** A 4-digit PIN has 10,000 values: 5 wrong ones in 5 minutes leaves no room to guess it. */
+const WRONG_PINS = 5;
+const WRONG_PIN_WINDOW_MS = 5 * 60_000;
 
 @ApiDriverDomain()
 @Controller('rides')
 export class DriverRidesController {
-  constructor(private readonly driverRidesService: DriverRidesService) {}
+  constructor(
+    private readonly driverRidesService: DriverRidesService,
+    private readonly limiter: RateLimiter,
+  ) {}
 
   @ApiOperation({ summary: 'List open ride requests I can accept' })
   @Get('open')
@@ -51,7 +59,10 @@ export class DriverRidesController {
     return this.driverRidesService.arrive(userId, rideId);
   }
 
-  @ApiOperation({ summary: 'Pick up a passenger with their 4-digit PIN' })
+  @ApiOperation({
+    summary: 'Pick up a passenger with their 4-digit PIN',
+    description: 'After 5 wrong PINs in 5 minutes for one passenger, the next tries wait (429 with retryAfterSeconds).',
+  })
   @Audit('PASSENGER_PICKED_UP', 'ride_passengers')
   @Post(':id/passengers/:pid/pickup')
   @HttpCode(HttpStatus.OK)
@@ -61,7 +72,16 @@ export class DriverRidesController {
     @Param('pid', ParseIntPipe) passengerId: number,
     @Body() dto: PickupDto,
   ) {
-    return this.driverRidesService.pickup(userId, rideId, passengerId, dto.pin);
+    return this.limiter.limitOutcome(
+      {
+        key: `pickup-pin:${userId}:${rideId}:${passengerId}`,
+        max: WRONG_PINS,
+        windowMs: WRONG_PIN_WINDOW_MS,
+        message: 'Too many wrong PINs: ask the rider to read it from their app, then try again in a few minutes',
+      },
+      () => this.driverRidesService.pickup(userId, rideId, passengerId, dto.pin),
+      (error) => error instanceof WrongPinException,
+    );
   }
 
   @ApiOperation({

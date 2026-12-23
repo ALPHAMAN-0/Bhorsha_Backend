@@ -106,6 +106,7 @@ docker compose down -v
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
 | `REQUEST_LOG_RETENTION_DAYS` | `90` | Days to keep each row of the [request log](#the-request-log); older rows are deleted every 6 hours. `0` keeps them all |
 | `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log and the per-network limits get the client's real IP. `0` locally; **required in production**; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
+| `WEB_GATEWAY_SECRET` | empty | Shared with the web app's server, which calls the API for its visitors: with it the per-network limits and the logs use the visitor's address (`X-Client-Ip`), not the server's. At least 32 characters. Empty: those headers are ignored |
 | `CANCELLATION_FEE_TK` | `30` | Fee in Tk a rider pays the driver for cancelling after the free window (`0` = no fee). `CANCELLATION_FEE_TK_BIKE`, `_CAR`, `_CNG` override it per vehicle type |
 | `CANCEL_FREE_WINDOW_SECONDS`, `CANCEL_ETA_GROWTH_SECONDS` | `120`, `300` | Free cancel for this long after a driver accepted, or when the driver's pickup ETA grew by this much |
 | `PICKUP_ETA_SPEED_KMH` | `20` | Average speed behind the straight-line pickup ETA stored when a driver accepts |
@@ -269,7 +270,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 
 ## Endpoints
 
-82 routes: the 54 of §26, `POST /sos`, the no-show of §12, the two that read the [request log](#the-request-log) (`GET /cases/:id/logs`, `GET /request-logs`), the ledger and payments, and the logins, sessions and emergency contact below. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
+134 routes: the 54 of §26 and the ones the later features added, all listed below. Swagger has the request and response fields of each one. "Access" is what §26 specifies. To test them all, see [doc/API-TESTING.md](doc/API-TESTING.md): one command (`pnpm test:endpoints`) or a step-by-step Swagger walkthrough.
 
 ### Admin: Siam (`src/modules/identity`, `src/modules/pricing`)
 
@@ -321,7 +322,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/dispatch/offers/my` | Driver | The offer you hold now (at most one): fare, trip distance and time, pickup ETA, coarse destination, `expiresAt` |
 | POST | `/dispatch/offers/:id/decline` | Driver | Turn an offer down; the search moves on to the next driver at once (409 when it already ran out or was taken) |
 | POST | `/rides/:id/arrive` | Assigned driver | Arrived at the next pickup |
-| POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN |
+| POST | `/rides/:id/passengers/:pid/pickup` | Assigned driver | Pick up with the passenger's PIN; after 5 wrong PINs in 5 minutes the next tries wait (429) |
 | POST | `/rides/:id/passengers/:pid/dropoff` | Assigned driver | Drop off; the ride completes after the last one. A trip over 1.5 times its predicted time also pays the driver jam protection (`jamProtectionTk`) |
 | POST | `/rides/:id/passengers/:pid/no-show` | Assigned driver | After 5 minutes at the pickup, close a missing rider's seat as NO_SHOW and free it |
 | POST | `/rides/:id/passengers/:pid/change` | Assigned driver | Within 30 minutes of a cash drop-off, record change the driver couldn't give: it becomes the rider's ride credit and the driver's dues |
@@ -360,7 +361,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/dispatch/retry` | Rider who booked | Search again after "no drivers" (`dispatch_status` `NO_DRIVERS`); 403 for anyone else, 409 when the ride is not in that state |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
-| GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
+| GET | `/rides/:id` | Passenger, driver or Support+ | One ride, with the driver's first name, average stars and number plate, so the riders find the right vehicle. Never a phone number |
 | GET | `/rides/:id/cancel-fee` | Rider on the ride | What cancelling the seat would cost right now: fee or free, and why. Changes nothing |
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
@@ -371,7 +372,8 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/join-requests/:id/decline` | Other party | Decline |
 | POST | `/ratings` | Passenger or driver | Rate the driver or a co-rider |
 | POST | `/rides/:id/sos` | Passenger or driver | Alert ops live, the safety inbox by email and your emergency contact by SMS with a live-tracking link; the answer has the link and the 999 shortcut (R15) |
-| POST | `/sos` | Any user | General SOS (extra, not in §26), with the same alerts |
+| POST | `/sos` | Any user | General SOS (extra, not in §26), with the same alerts. Both SOS routes together: 5 alerts that went out in 10 minutes, then 429 |
+| GET | `/sos` | Support+ | The SOS alerts, newest first: who and their phone number, the ride with the driver and plate of that moment, where they are now, and whether the email and the SMS went out. New ones arrive on the ops socket as `sos:alert`; `page` and `limit` |
 
 ### Support: Anyka (`src/modules/trust`, `src/modules/audit`)
 
@@ -381,16 +383,19 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | GET | `/dispatch/rides/:rideId` | Support+ | One ride's dispatch: its state and every offer made, oldest first |
 | POST | `/cases` | Any user | Report an overcharge, a safety issue or a co-rider |
 | GET | `/cases` | Support+ | Case queue; filter by status |
+| GET | `/cases/my` | Any user | The cases I reported, newest first, with how many files each has |
 | GET | `/cases/:id` | Reporter or Support+ | One case |
 | PATCH | `/cases/:id` | Support+ | Assign, add notes, resolve |
 | DELETE | `/cases/:id` | Reporter or Support+ | Withdraw a case |
 | GET | `/cases/:id/logs` | Support+ | What happened in the app around a case, in plain words: the ride's requests and the reporter's last 24 hours |
 | POST | `/strikes` | Support+ | Issue a strike |
 | GET | `/strikes` | Support+ | List strikes |
+| GET | `/strikes/my` | Any user | My strikes, newest first, each with its appeal |
 | GET | `/strikes/:id` | Struck user or Support+ | One strike |
 | PATCH | `/strikes/:id` | Support+ | Edit the reason or expiry |
 | DELETE | `/strikes/:id` | Support+ | Revoke a strike |
 | POST | `/strikes/:id/appeals` | Struck user | Appeal a strike |
+| GET | `/appeals` | Support+ | List appeals with their strikes; filter by status |
 | PATCH | `/appeals/:id` | Support+ | Decide an appeal; 403 for the officer who issued the strike |
 | GET | `/users/me/suspensions` | Any user | Your own suspensions, newest first (`active`, `endsAt`, `liftedReason`, the `strikeIds` behind each) |
 | GET | `/users/:id/suspensions` | Support+ | The same for one user; `page` and `limit` |
@@ -652,14 +657,14 @@ The unit tests cover the guards (including the `x-user-id` fallback), the error 
 
 ## Status and known issues
 
-Checked against a fresh `siam001/bhorsha-db:2.0.0` database plus `pnpm migration:run` on 7 December 2026: all 82 endpoints work. `pnpm test:endpoints` passes (82 tests), as do the unit tests and the other end-to-end tests.
+Checked on 23 December 2026 against `siam001/bhorsha-db:2.0.0` plus `pnpm migration:run`: `pnpm test` passes (1310 unit tests) and so does `pnpm test:e2e` (159 end-to-end tests, 87 of them in `pnpm test:endpoints`).
 
 | Area | Status |
 |---|---|
-| Admin (18 endpoints) | Working. Sign-up with a texted code, refresh tokens, login and code limits, one device per driver, the emergency contact |
-| Driver (16) | Working. Invites quote the same shared fare as a rider's own request (`fare_rules.share_discount_bps`) |
-| Rider (14) | Working (rewritten for DB v2 on 19 November); an SOS is emailed through Mailpit |
-| Support (16) | Working. Swagger shows their request bodies and filters. A case shows what happened in the app (`GET /cases/:id/logs`) |
+| Admin | Working. Sign-up with a texted code, refresh tokens, login and code limits, one device per driver, the emergency contact |
+| Driver | Working. Invites quote the same shared fare as a rider's own request (`fare_rules.share_discount_bps`) |
+| Rider | Working. An SOS goes to ops live, the safety inbox by email and the emergency contact by SMS (locally the email and the SMS land in Mailpit) |
+| Support | Working. Swagger shows their request bodies and filters. A case shows what happened in the app (`GET /cases/:id/logs`) |
 
 `test/rider-lifecycle.e2e-spec.ts` was removed (S2): it was written for the v1 API (a ride without coordinates, responses without the envelope, user 1 as a rider), so its 14 tests failed even though the endpoints work. `test/all-endpoints.e2e-spec.ts` covers the same endpoints for the current API.
 
@@ -687,7 +692,7 @@ When a driver cancels after accepting, the rider pays nothing and the ride gets 
 
 **In this repo: women-only sharing (Roshni, R16, FR-SH-9).** The spec puts this in Phase 2, "after a policy review", so it ships switched off (`WOMEN_ONLY_SHARING_ENABLED=false`): the team turns it on once the review is done. When on, a rider may say she is a woman (`PUT /users/me/gender`, self-declared, optional, never shown to anyone) and book a shared ride with `women_only: true`. The database keeps the rule (migration `1796630023000-WomenOnlySharing`): a women-only ride never gets a seat for anyone else, whatever the path (a join request, an invite, the matcher or a direct insert); a ride turns women-only only when every rider on it is a woman; and a woman on a women-only ride cannot change her answer until her seat closes. On top, the app answers clearly: the booking is 403 for anyone but a woman and 400 for a solo ride; a join request or an invite to a women-only ride is 403 for anyone else; `GET /route-offers/nearby` lists women-only rides to women only. The matcher (R10) offers a women-only booking only rides with women only on them (the ride becomes women-only when she joins), and never offers anyone else a women-only ride. A woman without the preference may still share any ride. Open for the policy review: self-declaration can be abused (verifying it, for example from the NID, is the review's call), and the driver's gender is not part of it.
 
-**In this repo: SOS by SMS (Roshni, R15, FR-TR-5).** Every SOS is now kept in `sos_events` (migration `1796630022000-SosEvents`). Ops sees it at once (`sos:alert` in the ops room), the safety inbox still gets the email, and the sender's emergency contact gets an SMS: who needs help, a live-tracking link and "call 999". The link (`GET /track/:token`, no login) shows the driver's live position while the ride is under way, otherwise where the SOS was sent, plus the vehicle and its registration: first names only, never a phone number. The token is 32 random bytes; only its SHA-256 is stored, so the table cannot open anyone's page, and the link stops working after 2 hours (410). The answer to the SOS carries the link, how the SMS went (`SENT`, `FAILED` or `NO_CONTACT`) and a `tel:999` shortcut for the app's call button. It is a 503 only when neither the email nor the SMS got through. SMS still goes through the console provider (the API log and Mailpit): a real gateway needs an account.
+**In this repo: SOS by SMS (Roshni, R15, FR-TR-5).** Every SOS is now kept in `sos_events` (migration `1796630022000-SosEvents`), with the driver and the vehicle of that moment (`1796630024000-SosDriver`), and staff read them with `GET /sos`. Ops sees it at once (`sos:alert` in the ops room), the safety inbox still gets the email, and the sender's emergency contact gets an SMS: who needs help, a live-tracking link and "call 999". The link (`GET /track/:token`, no login) shows the driver's live position while the ride is under way, otherwise where the SOS was sent, plus the vehicle and its registration: first names only, never a phone number. The token is 32 random bytes; only its SHA-256 is stored, so the table cannot open anyone's page, and the link stops working after 2 hours (410). The answer to the SOS carries the link, how the SMS went (`SENT`, `FAILED` or `NO_CONTACT`) and a `tel:999` shortcut for the app's call button. It is a 503 only when neither the email nor the SMS got through. SMS still goes through the console provider (the API log and Mailpit): a real gateway needs an account.
 
 **In this repo: ride chat with masked contact (Roshni, R14, FR-TR-4, ADR-012).** Each seat has its own thread between its rider and whoever drives the ride now (`ride_messages`, migration `1796630021000-RideMessages`), so co-riders on a shared ride never read each other's messages. Anything that looks like a phone number (8 or more digits, Western or Bangla, however spaced) or an email address becomes `[number hidden]` / `[email hidden]` before the message is stored (`trips/chat-text.ts`): the raw contact is never kept, so no fare is haggled outside the app. Messages are append-only. Both sides write while the ride is under way and the seat is live; afterwards the thread is read-only, and Support / Admin can read it for a complaint. Sending is a REST call; the other side gets `chat:message` in their own socket room (`rider:{id}`, which riders now join on connect, or `driver:{id}`), never in the ride's room.
 

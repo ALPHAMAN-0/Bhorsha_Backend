@@ -366,6 +366,13 @@ export function commissionBpsOf(
     : fallback;
 }
 
+/** The driver typed a PIN that is not the passenger's. The controller limits how often. */
+export class WrongPinException extends BadRequestException {
+  constructor() {
+    super('Wrong PIN');
+  }
+}
+
 @Injectable()
 export class DriverRidesService {
   constructor(
@@ -785,7 +792,7 @@ export class DriverRidesService {
       throw new ConflictException('Arrive at the pickup first');
     }
     if (!passenger.pinMatches) {
-      throw new BadRequestException('Wrong PIN');
+      throw new WrongPinException();
     }
   }
 

@@ -1,15 +1,19 @@
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { validationExceptionFactory } from './common/filters/validation-exception.factory.js';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor.js';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor.js';
 import { TimingInterceptor } from './common/interceptors/timing.interceptor.js';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor.js';
+import { webGateway } from './common/middleware/web-gateway.js';
 
 /**
  * The /api/v1 prefix, request validation, the response envelope, Idempotency-Key and the audit log.
  * main.ts and the e2e tests both call it, so the tests see what clients see.
  */
 export function configureApp(app: INestApplication): void {
+  // First, so every limit and log after it sees the visitor and not the web app's server.
+  app.use(webGateway(app.get(ConfigService).get<string>('WEB_GATEWAY_SECRET')));
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

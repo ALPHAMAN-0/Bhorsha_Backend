@@ -4,7 +4,8 @@ import { CasesService } from './cases.service.js';
 import type { AuthRequest } from '../../common/guards/support-auth.js';
 import { principal, officer } from '../../common/guards/support-auth.js';
 import { auditContext } from './request-context.js';
-import { LIMIT_QUERY } from '../../common/dto/page.js';
+import { ApiPagination, LIMIT_QUERY } from '../../common/dto/page.js';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import { CASE_STATUS_QUERY, CREATE_CASE_BODY, UPDATE_CASE_BODY, UPDATE_CASE_EXAMPLES } from './api-docs.js';
 @ApiTags('Support Domain')
 @Controller('cases')
@@ -17,6 +18,10 @@ export class CasesController {
  @ApiQuery(CASE_STATUS_QUERY)
  @ApiQuery(LIMIT_QUERY)
  @Get() list(@Req() req:AuthRequest,@Query() query:Record<string,unknown>){officer(principal(req));return this.service.list(query);}
+ // Before :id, which would read "my" as an id.
+ @ApiOperation({ summary: 'The cases I reported, newest first (any logged-in user)', description: 'evidence_count says how many files each case has.' })
+ @ApiPagination()
+ @Get('my') mine(@Req() req:AuthRequest,@Query() q:PaginationQueryDto){return this.service.listMine(principal(req).id,q.page,q.limit);}
  @ApiOperation({ summary: 'One case (its reporter, or Support / Admin)' })
  @Get(':id') one(@Req() req:AuthRequest,@Param('id',ParseIntPipe) id:number){return this.service.one(principal(req),id);}
  @ApiOperation({

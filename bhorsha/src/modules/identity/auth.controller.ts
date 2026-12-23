@@ -76,6 +76,7 @@ export class AuthController {
     return this.sessions.refresh(dto.refreshToken, ip ?? null);
   }
 
+  @Audit('LOGGED_OUT', 'users')
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Log this device out', description: 'Its access and refresh tokens stop working.' })

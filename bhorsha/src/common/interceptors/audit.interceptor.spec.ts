@@ -15,6 +15,9 @@ class DemoController {
   audited(this: void) {}
 
   notAudited(this: void) {}
+
+  @Audit('EMERGENCY_CONTACT_SAVED', 'users', { hideValues: true })
+  hidden(this: void) {}
 }
 
 const manager = { name: 'manager' };
@@ -62,6 +65,23 @@ describe('AuditInterceptor', () => {
       7,
       null,
       vehicle,
+    );
+  });
+
+  it('hideValues: records who did what, never what was saved', async () => {
+    const { audit, interceptor, context } = setup(DemoController.prototype.hidden);
+    const contact = { name: 'Ayesha Rahman', phone: '+8801711000099' };
+
+    await expect(firstValueFrom(interceptor.intercept(context, returning(contact)))).resolves.toBe(contact);
+
+    expect(audit.record).toHaveBeenCalledWith(
+      manager,
+      { userId: 5, requestId: 'req-1', ip: '::1' },
+      'EMERGENCY_CONTACT_SAVED',
+      'users',
+      5,
+      null,
+      null,
     );
   });
 

@@ -1,4 +1,5 @@
 import type { SchemaObject } from '@nestjs/swagger';
+import { AppealStatus } from './entities/appeal.entity.js';
 import { CaseStatus, CaseType } from './entities/support-case.entity.js';
 import { StrikeStatus } from './entities/strike.entity.js';
 
@@ -132,4 +133,10 @@ export const STRIKE_STATUS_QUERY = {
   name: 'status',
   required: false,
   enum: Object.values(StrikeStatus),
+};
+
+export const APPEAL_STATUS_QUERY = {
+  name: 'status',
+  required: false,
+  enum: Object.values(AppealStatus),
 };
