@@ -31,7 +31,8 @@ import type {
 
 /** How often the API is asked, with the socket (which tells of changes) and without it. */
 const STATE_MS = { live: 15_000, alone: 5_000 };
-const OFFERS_MS = { live: 6_000, alone: 3_000 };
+/** Not much slower with the socket: when dispatch is off, nothing tells of new rides. */
+const OFFERS_MS = { live: 4_000, alone: 3_000 };
 const CHATS_MS = { live: 20_000, alone: 5_000 };
 
 /** info goes away by itself; alert stays until the driver closes it. */
