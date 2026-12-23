@@ -5,7 +5,8 @@ static export (ADR-003), so the same `out/` folder can later be wrapped with
 Capacitor for Android (ADR-004).
 
 The API decides everything: who may go online, who may join, what a ride costs.
-The app asks, shows the answer, and says a refusal in the API's own words.
+The app asks, shows the answer, and says a refusal in plain words
+(`lib/messages.ts` rewords the technical ones).
 
 ## Screens
 
@@ -116,6 +117,9 @@ src/
   made it.
 - The cash to take comes only with the answer to the drop-off. If that answer is
   lost, the app shows the fare and says so.
+- Most refusals have no code of their own, so the rewording and the links next to
+  them (**See why**, **Pay what you owe**) match the API's English text. If that
+  text changes, the driver sees the API's sentence as it is.
 
 ## Not in this version
 
