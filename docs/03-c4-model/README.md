@@ -4,8 +4,8 @@ The [C4 model](https://c4model.com) shows the architecture as a set of maps at d
 
 | Level | Page | Shows | Audience |
 |---|---|---|---|
-| 1 | [01-system-context.md](01-system-context.md) | The backend as one box, its users and the external systems it talks to | Everyone |
-| 2 | [02-container.md](02-container.md) | The runnable parts (API server, database) and how they talk | Technical people |
+| 1 | [01-system-context.md](01-system-context.md) | The backend as one box, its users, the two apps they use and the external systems it talks to | Everyone |
+| 2 | [02-container.md](02-container.md) | The runnable parts (API server, database, optional Redis, driver app) and how they talk | Technical people |
 | 3 | [03-component.md](03-component.md) | The modules inside the API server | Developers |
 | 4 | [04-code.md](04-code.md) | The core domain entities and their relations | Developers |
 | + | [05-deployment.md](05-deployment.md) | Where the parts run: local Docker, Render and Neon | Developers, operators |
@@ -32,7 +32,7 @@ flowchart LR
     class x c4external
 ```
 
-Colours: dark blue is a person, mid blue is the software system, light blue is a container, pale blue is a component, grey is an external system.
+Colours: dark blue is a person, mid blue is a software system of this repository, light blue is a container, pale blue is a component, grey is an external system.
 
 ## Notation rules
 
@@ -49,15 +49,18 @@ Colours: dark blue is a person, mid blue is the software system, light blue is a
 |---|---|---|
 | Rider | Person | Books rides and asks to join shared rides. Role `RIDER` |
 | Driver | Person | Drives a verified vehicle. Role `DRIVER` |
-| Admin | Person | Verifies drivers, edits fare rules, creates staff accounts. Role `ADMIN` |
-| Support officer | Person | Works cases, strikes and appeals. Role `SUPPORT` |
-| Bhorsha Backend API | Software system | This repository: the NestJS API in `bhorsha/` |
+| Admin | Person | Verifies drivers, edits fare rules, creates staff accounts, refunds payments. Role `ADMIN` |
+| Support officer | Person | Works cases, strikes and appeals, and follows SOS alerts. Role `SUPPORT` |
+| Bhorsha Backend API | Software system | The NestJS API in `bhorsha/`, with its data stores |
+| Driver app | Software system with one container | The driver's screens in `driver-app/`: a static web page without a server of its own |
 | API Server | Container | The one NestJS process that serves `api/v1` and Swagger |
 | PostgreSQL database | Container | The data store. Local Docker image or Neon in the hosted demo |
-| Client applications | External system | Web, mobile or Swagger clients. Not in this repository (inferred from the product design) |
-| SMTP mail server | External system | Receives SOS email. Mailpit locally |
+| Redis | Container | Optional. Live positions, socket tickets and socket events, for more than one API process |
+| Web app | External system | The rider pages and the ops console, with its own server. In the separate repository `Bhorsha_Frontend` |
+| Client applications | Collective name | The Web app, the Driver app, and tools such as Swagger or Postman |
+| Email service | External system | Sends the emails. Mailpit locally, Resend in the hosted demo |
+| Payment provider | External system | bKash. In a demo a fake provider inside the API Server takes its place |
 | Safety operations inbox | External system | Mailbox that receives SOS emails. Its address is set in code and is not written here |
-| Common, Identity, Fleet, Pricing, Trips, Sharing, Safety, Notify, Trust, Audit | Component | The NestJS modules and shared code, listed in [03-component.md](03-component.md) |
-| Ledger (planned) | Component | Payments module. Not imported by the app |
+| Common, Identity, Fleet, Pricing, Flood, Dispatch, Trips, Sharing, Ledger, Realtime, Safety, Notify, Trust, Audit | Component | The NestJS modules and shared code, listed in [03-component.md](03-component.md) |
 
-**Evidence:** `bhorsha/src/app.module.ts`, `bhorsha/src/main.ts`, `bhorsha/src/modules/notify/notify.service.ts`, `bhorsha/docker-compose.yml`, `render.yaml`
+**Evidence:** `bhorsha/src/app.module.ts`, `bhorsha/src/main.ts`, `bhorsha/src/modules/notify/notify.service.ts`, `bhorsha/src/modules/realtime/realtime.module.ts`, `bhorsha/src/modules/ledger/providers/`, `bhorsha/.env.example`, `driver-app/README.md`, `bhorsha/docker-compose.yml`, `render.yaml`
