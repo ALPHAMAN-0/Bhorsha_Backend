@@ -4,7 +4,7 @@ const base = { DB_HOST: 'localhost', DB_USER: 'bhorsha', DB_NAME: 'bhorsha' };
 /** What every production configuration needs besides payments and SMS. */
 const productionBasics = {
   NODE_ENV: 'production', JWT_ACCESS_SECRET: 'p'.repeat(40), TRUST_PROXY: '1',
-  CORS_ORIGINS: 'https://app.bhorsha.com',
+  CORS_ORIGINS: 'https://app.bhorsha.com', PUBLIC_API_URL: 'https://api.bhorsha.com',
 };
 
 describe('validateEnv: WEB_GATEWAY_SECRET', () => {
@@ -136,9 +136,19 @@ describe('validateEnv: payments', () => {
       'DRIVER_PAYMENT_RETURN_URL must be an https URL in production',
     );
     expect(() => validateEnv({ ...production, ...bkash, DRIVER_PAYMENT_RETURN_URL: 'https://driver.bhorsha.com/return' })).not.toThrow();
-    const demo = { ...production, PAYMENT_PROVIDER: 'fake', ALLOW_FAKE_PAYMENTS: 'true' };
-    expect(() => validateEnv(demo)).toThrow('PUBLIC_API_URL must be set to an https URL');
-    expect(() => validateEnv({ ...demo, PUBLIC_API_URL: 'https://api.bhorsha.com' })).not.toThrow();
+    expect(() => validateEnv({ ...production, PAYMENT_PROVIDER: 'fake', ALLOW_FAKE_PAYMENTS: 'true' })).not.toThrow();
+  });
+
+  it('needs the public address of the API in production, whoever takes the payments: the SOS link is built from it', () => {
+    const production = { ...base, ...productionBasics, ALLOW_CONSOLE_SMS: 'true', PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return' };
+    for (const provider of [bkash, { PAYMENT_PROVIDER: 'fake', ALLOW_FAKE_PAYMENTS: 'true' }]) {
+      for (const address of [undefined, '', 'http://api.bhorsha.com']) {
+        expect(() => validateEnv({ ...production, ...provider, PUBLIC_API_URL: address })).toThrow(
+          'PUBLIC_API_URL must be set to an https URL in production',
+        );
+      }
+      expect(() => validateEnv({ ...production, ...provider })).not.toThrow();
+    }
   });
 
   it.each([
@@ -216,7 +226,6 @@ describe('validateEnv: secrets and the client address in production (S5)', () =>
     PAYMENT_PROVIDER: 'fake',
     ALLOW_FAKE_PAYMENTS: 'true',
     PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
-    PUBLIC_API_URL: 'https://api.bhorsha.com',
   };
 
   it('accepts a complete production configuration', () => {
@@ -337,7 +346,6 @@ describe('validateEnv: Redis over TLS and CORS in production', () => {
     PAYMENT_PROVIDER: 'fake',
     ALLOW_FAKE_PAYMENTS: 'true',
     PAYMENT_RETURN_URL: 'https://app.bhorsha.com/payments/return',
-    PUBLIC_API_URL: 'https://api.bhorsha.com',
   };
 
   it('refuses a plain redis:// URL in production, with a clear message', () => {

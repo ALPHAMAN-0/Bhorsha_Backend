@@ -154,8 +154,8 @@ export function validateEnv(config: Record<string, unknown>) {
   if (production && set('DRIVER_PAYMENT_RETURN_URL') && !String(config.DRIVER_PAYMENT_RETURN_URL).startsWith('https://')) {
     errors.push('DRIVER_PAYMENT_RETURN_URL must be an https URL in production (the driver app page bKash sends a driver back to)');
   }
-  if (production && provider === 'fake' && !(set('PUBLIC_API_URL') && String(config.PUBLIC_API_URL).startsWith('https://'))) {
-    errors.push('PUBLIC_API_URL must be set to an https URL in production when PAYMENT_PROVIDER=fake');
+  if (production && !(set('PUBLIC_API_URL') && String(config.PUBLIC_API_URL).startsWith('https://'))) {
+    errors.push("PUBLIC_API_URL must be set to an https URL in production (this API's address: the tracking link of an SOS is built from it)");
   }
   const wholeIn = (key: string, min: number, max: number, what: string) => {
     const value = config[key];
