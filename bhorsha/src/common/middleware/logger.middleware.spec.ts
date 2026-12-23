@@ -87,6 +87,14 @@ describe('LoggerMiddleware', () => {
     expect(log.mock.calls[0][0]).not.toContain('?');
   });
 
+  it('never logs the secret of an SOS tracking link', () => {
+    const { finish } = run({ originalUrl: `/api/v1/track/${'k'.repeat(43)}` });
+
+    finish(200);
+
+    expect(log.mock.calls[0][0]).toMatch(/^GET \/api\/v1\/track\/:x 200 /);
+  });
+
   it('logs 499 when the client goes away before the answer', () => {
     const { response } = run();
 

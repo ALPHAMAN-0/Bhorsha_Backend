@@ -10,6 +10,7 @@ import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { QueryFailedError } from 'typeorm';
 import type { AuthenticatedRequest } from '../guards/auth-user.js';
+import { safeUrl } from '../http/safe-path.js';
 import { mapDatabaseError, type PgError } from './database-error.map.js';
 
 export interface ErrorResponse {
@@ -49,8 +50,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const requestId = request.requestId ?? randomUUID();
     const described = this.describe(exception);
 
-    // Without the query string, which can hold phone numbers and locations.
-    const where = `${request.method} ${request.originalUrl.split('?', 1)[0]} requestId=${requestId}`;
+    const where = `${request.method} ${safeUrl(request.originalUrl)} requestId=${requestId}`;
     if (described.status >= 500) {
       this.logger.error(
         `${where} -> ${described.status}`,

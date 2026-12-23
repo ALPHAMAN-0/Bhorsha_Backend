@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { type Observable, tap } from 'rxjs';
+import { safeUrl } from '../http/safe-path.js';
 
 @Injectable()
 export class TimingInterceptor implements NestInterceptor {
@@ -23,8 +24,7 @@ export class TimingInterceptor implements NestInterceptor {
       if (!response.headersSent) {
         response.setHeader('X-Response-Time', `${ms}ms`);
       }
-      // Without the query string, which can hold phone numbers and locations.
-      this.logger.log(`${request.method} ${request.originalUrl.split('?', 1)[0]} ${ms}ms`);
+      this.logger.log(`${request.method} ${safeUrl(request.originalUrl)} ${ms}ms`);
     };
 
     return next.handle().pipe(tap({ next: record, error: record }));

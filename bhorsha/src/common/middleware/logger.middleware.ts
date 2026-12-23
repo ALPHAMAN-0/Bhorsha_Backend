@@ -2,6 +2,7 @@ import { Injectable, Logger, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { AuthenticatedRequest } from '../guards/auth-user.js';
+import { safeUrl } from '../http/safe-path.js';
 
 /** The status logged when the client went away before the answer (as nginx logs it). */
 const CLIENT_CLOSED = 499;
@@ -14,7 +15,8 @@ const CLIENT_CLOSED = 499;
  * and request_logs. An ID set earlier is kept, so every log of a request agrees.
  *
  * The query string is never logged: it can hold phone numbers and locations
- * (GET /rides/quote has the pickup and drop-off).
+ * (GET /rides/quote has the pickup and drop-off). Neither is a secret in the path
+ * (GET /track/:token), see safePath.
  */
 @Injectable()
 export class LoggerMiddleware implements NestMiddleware {
@@ -29,7 +31,7 @@ export class LoggerMiddleware implements NestMiddleware {
     const requestId = request.requestId ?? randomUUID();
     request.requestId = requestId;
     response.setHeader('X-Request-Id', requestId);
-    const path = request.originalUrl.split('?', 1)[0];
+    const path = safeUrl(request.originalUrl);
 
     let logged = false;
     const log = (): void => {

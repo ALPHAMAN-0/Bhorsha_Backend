@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { NextFunction, Request, Response } from 'express';
-import { CLIENT_CLOSED, RequestLogMiddleware, safePath } from './request-log.middleware.js';
+import { CLIENT_CLOSED, RequestLogMiddleware } from './request-log.middleware.js';
 import type { RequestLogEntry, RequestLogsService } from './request-logs.service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -174,13 +174,7 @@ describe('RequestLogMiddleware', () => {
     expect(failed.entry).toMatchObject({ userId: 5, status: 400 });
   });
 
-  it('keeps words and numeric IDs of the path, and masks what could be a value someone typed', () => {
-    expect(safePath('/api/v1/rides/47/passengers/3/pickup')).toBe('/api/v1/rides/47/passengers/3/pickup');
-    expect(safePath('/api/v1/join-requests/9/accept')).toBe('/api/v1/join-requests/9/accept');
-    expect(safePath('/api/v1/users/01711000000')).toBe('/api/v1/users/:x');
-    expect(safePath('/api/v1/users/%2B8801711000000/profile')).toBe('/api/v1/users/:x/profile');
-    expect(safePath('/api/v1/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOjN9.c2ln')).toBe('/api/v1/:x');
-    expect(safePath('/api/v1/find/nusrat@example.com')).toBe('/api/v1/find/:x');
+  it('masks in the path what could be a value someone typed', () => {
     const { entry } = run(fakeReq({ method: 'GET', originalUrl: '/api/v1/users/01711000000?x=1' }), {
       route: '*path',
       status: 404,

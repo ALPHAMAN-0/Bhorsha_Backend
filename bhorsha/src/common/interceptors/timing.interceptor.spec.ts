@@ -30,4 +30,12 @@ describe('TimingInterceptor', () => {
     expect(line).toMatch(/^GET \/api\/v1\/rides\/quote \d+ms$/);
     expect(line).not.toContain('8801712345678');
   });
+
+  it('never logs the secret of an SOS tracking link', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+
+    await lastValueFrom(new TimingInterceptor().intercept(contextFor(`/api/v1/track/${'k'.repeat(43)}`), { handle: () => of({}) }));
+
+    expect(String(log.mock.calls[0][0])).toMatch(/^GET \/api\/v1\/track\/:x \d+ms$/);
+  });
 });
