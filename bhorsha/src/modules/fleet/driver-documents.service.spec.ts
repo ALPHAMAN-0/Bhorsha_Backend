@@ -37,7 +37,7 @@ function setup(opts: { drivers?: number[]; vehicles?: Array<{ id: number; driver
       return vehicles.filter((v) => v.id === p[0] && v.driver_id === p[1]);
     }
     if (sql.includes('FROM vehicles WHERE driver_id')) {
-      return vehicles.filter((v) => v.driver_id === p[0]).map((v) => ({ id: v.id }));
+      return vehicles.filter((v) => v.driver_id === p[0]).map((v) => ({ id: v.id, type: 'CAR', reg_no: `DHAKA-${v.id}` }));
     }
     if (sql.includes("SET status = 'SUPERSEDED'")) {
       const from = sql.includes("status = 'PENDING'") ? 'PENDING' : 'APPROVED';
@@ -273,6 +273,7 @@ describe('DriverDocumentsService lists', () => {
     await service.upload(5, licence, file());
     const all = await service.listForDriver(5);
     expect(all.documents.map((d) => d.id)).toEqual([2, 1]);
+    expect(all.vehicles).toEqual([{ id: 3, type: 'CAR', reg_no: 'DHAKA-3' }]); // to compare with the papers
   });
 
   it('pages the review queue, PENDING by default', async () => {

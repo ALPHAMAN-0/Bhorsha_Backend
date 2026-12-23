@@ -166,8 +166,8 @@ export class DriverDocumentsService {
     if (!driver) {
       throw new NotFoundException('Driver profile not found');
     }
-    const vehicles: Array<{ id: number }> = await this.dataSource.query(
-      `SELECT id FROM vehicles WHERE driver_id = $1 AND deleted_at IS NULL ORDER BY id`,
+    const vehicles: Array<{ id: number; type: string; reg_no: string }> = await this.dataSource.query(
+      `SELECT id, type, reg_no FROM vehicles WHERE driver_id = $1 AND deleted_at IS NULL ORDER BY id`,
       [driverId],
     );
     const rows: DriverDocumentRow[] = await this.dataSource.query(
@@ -184,6 +184,7 @@ export class DriverDocumentsService {
       driver_id: driverId,
       approved: checklist.filter((c) => c.status === DriverDocumentStatus.APPROVED).length,
       required: checklist.length,
+      vehicles,
       checklist,
       documents: rows.map(toDocumentView),
     };
