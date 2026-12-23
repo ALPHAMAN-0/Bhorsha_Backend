@@ -314,7 +314,7 @@ export function createApi({
     withdrawRoute: (offerId: number) =>
       request<unknown>('DELETE', `/route-offers/${offerId}`),
     invite: (rideId: number, waitingRideId: number) =>
-      request<unknown>('POST', `${ridePath(rideId)}/invites`, {
+      request<JoinRequest>('POST', `${ridePath(rideId)}/invites`, {
         waitingRideId,
       }),
     askToShare: (rideId: number) =>

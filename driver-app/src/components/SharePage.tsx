@@ -148,6 +148,13 @@ function FillSeats({ ride }: { ride: Ride }) {
   const now = useNow(serverClock.now);
   const waiting = invitable(open ?? [], ride);
   const invites = invitesFor(joins.requests, session.userId, ride.id);
+  /** Which invite a waiting rider got: neither list says it. */
+  const [sent, setSent] = useState<Record<number, number>>({});
+  const isInvited = (waitingRideId: number) =>
+    invites.some(
+      (invite) =>
+        invite.id === sent[waitingRideId] && invite.status === 'PENDING',
+    );
 
   return (
     <section className="card">
@@ -170,15 +177,16 @@ function FillSeats({ ride }: { ride: Ride }) {
                   <strong>{kmWords(rider.distanceKm)} away</strong>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || isInvited(rider.rideId)}
                     onClick={() =>
                       void run(async () => {
-                        await api.invite(ride.id, rider.rideId);
+                        const invite = await api.invite(ride.id, rider.rideId);
+                        setSent((all) => ({ ...all, [rider.rideId]: invite.id }));
                         await joins.poll();
                       })
                     }
                   >
-                    Invite
+                    {isInvited(rider.rideId) ? 'Invited' : 'Invite'}
                   </button>
                 </div>
               </li>
