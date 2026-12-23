@@ -1,5 +1,11 @@
 import { secondsUntil } from './clock';
-import type { Passenger, Point, Ride, RideStatus } from './types';
+import type {
+  DriverStatus,
+  Passenger,
+  Point,
+  Ride,
+  RideStatus,
+} from './types';
 
 /** A ride that still holds the driver, a broken-down one waiting for another driver included. */
 export const ACTIVE_STATUSES: readonly RideStatus[] = [
@@ -125,12 +131,16 @@ export function passengerWords(passenger: Passenger): string {
 
 /**
  * What changed on the driver's ride since the last look that they did not do themselves, or null:
- * the rider cancelled, someone left a shared ride, or someone joined it.
+ * the rider cancelled or agreed to share, someone left a shared ride, or someone joined it.
  */
 export function rideNews(before: Ride, rides: Ride[]): string | null {
   const now = rides.find((ride) => ride.id === before.id);
   if (now?.status === 'CANCELLED') {
     return endedNews(now);
+  }
+  if (now?.is_shared && !before.is_shared) {
+    const [rider] = livePassengers(now);
+    return `${rider ? riderName(rider) : 'Your rider'} said yes. Other riders can join now.`;
   }
   for (const passenger of now?.passengers ?? []) {
     const was = before.passengers.find((p) => p.id === passenger.id);
@@ -157,6 +167,21 @@ function endedNews(ride: Ride): string | null {
     default:
       return 'This ride was cancelled.';
   }
+}
+
+/**
+ * The API sets a driver offline when their location has been quiet for 2 minutes (a locked
+ * phone), or when they are suspended. It does not say which. chosen: what the driver last
+ * pressed, as their own "Go offline" is no news.
+ */
+export function statusNews(
+  before: DriverStatus | undefined,
+  now: DriverStatus,
+  chosen: DriverStatus | null,
+): string | null {
+  return before === 'ONLINE' && now === 'OFFLINE' && chosen !== 'OFFLINE'
+    ? 'You are offline now. You get no rides until you go online again.'
+    : null;
 }
 
 export function formatTk(amount: number): string {

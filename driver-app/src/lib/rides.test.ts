@@ -12,6 +12,7 @@ import {
   rideNews,
   riderLabel,
   seatWords,
+  statusNews,
   takesJoinRequests,
 } from './rides';
 import { passenger, ride } from './testing';
@@ -101,6 +102,23 @@ describe('what the driver can do now', () => {
   });
 });
 
+describe('statusNews', () => {
+  it('tells a driver whom the API set offline', () => {
+    expect(statusNews('ONLINE', 'OFFLINE', 'ONLINE')).toMatch(
+      /^You are offline now/,
+    );
+    // Online since before the page was opened: nothing was pressed here.
+    expect(statusNews('ONLINE', 'OFFLINE', null)).not.toBeNull();
+  });
+
+  it('is quiet when the driver chose it, and when nothing changed', () => {
+    expect(statusNews('ONLINE', 'OFFLINE', 'OFFLINE')).toBeNull();
+    expect(statusNews('OFFLINE', 'OFFLINE', 'ONLINE')).toBeNull();
+    expect(statusNews(undefined, 'OFFLINE', null)).toBeNull();
+    expect(statusNews('OFFLINE', 'ONLINE', 'ONLINE')).toBeNull();
+  });
+});
+
 describe('rideNews', () => {
   const cancelled = (cancel_reason: string, passengers = [passenger()]) => [
     ride({ status: 'CANCELLED', cancel_reason, passengers }),
@@ -110,6 +128,15 @@ describe('rideNews', () => {
     expect(rideNews(ride(), cancelled('RIDER_CANCELLED'))).toBe(
       'Your rider cancelled the ride.',
     );
+  });
+
+  it('tells when the rider agreed to share', () => {
+    const dola = passenger({ rider_first_name: 'Dola' });
+    const alone = ride({ is_shared: false, passengers: [dola] });
+    expect(rideNews(alone, [{ ...alone, is_shared: true }])).toBe(
+      'Dola said yes. Other riders can join now.',
+    );
+    expect(rideNews(alone, [alone])).toBeNull();
   });
 
   it('tells who joined or left a shared ride', () => {
