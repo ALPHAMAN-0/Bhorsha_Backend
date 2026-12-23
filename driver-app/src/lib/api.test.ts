@@ -65,6 +65,16 @@ describe('createApi', () => {
     expect(headers['Idempotency-Key']).toMatch(/^[!-~]{1,255}$/);
   });
 
+  it('sends only the location of a named place: the API refuses extra fields', async () => {
+    const { api, fetchFn } = setup('jwt', ok());
+    const demoPlace = { label: 'Rampura', lat: 23.7614, lng: 90.4198 };
+
+    await api.sendLocation(demoPlace);
+
+    const { init } = callOf(fetchFn);
+    expect(init.body).toBe(JSON.stringify({ lat: 23.7614, lng: 90.4198 }));
+  });
+
   it('sends a paper as a form and lets the browser set its Content-Type', async () => {
     const { api, fetchFn } = setup('jwt', ok());
 

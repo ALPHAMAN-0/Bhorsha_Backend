@@ -235,8 +235,12 @@ export function createApi({
     me: () => request<DriverProfile>('GET', '/drivers/me'),
     setStatus: (status: DriverStatus) =>
       request<DriverProfile>('PATCH', '/drivers/me/status', { status }),
-    sendLocation: (point: Point & { accuracyM?: number }) =>
-      request<DriverProfile>('PUT', '/drivers/me/location', point),
+    sendLocation: ({ lat, lng, accuracyM }: Point & { accuracyM?: number }) =>
+      request<DriverProfile>('PUT', '/drivers/me/location', {
+        lat,
+        lng,
+        accuracyM,
+      }),
     openRides: () => request<OpenRide[]>('GET', '/rides/open'),
     accept: (rideId: number) =>
       request<unknown>('POST', `${ridePath(rideId)}/accept`),
