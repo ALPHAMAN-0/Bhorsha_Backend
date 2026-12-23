@@ -7,6 +7,15 @@ const productionBasics = {
   CORS_ORIGINS: 'https://app.bhorsha.com',
 };
 
+describe('validateEnv: WEB_GATEWAY_SECRET', () => {
+  it('is optional, and long when it is set', () => {
+    expect(() => validateEnv(base)).not.toThrow();
+    expect(() => validateEnv({ ...base, WEB_GATEWAY_SECRET: '' })).not.toThrow();
+    expect(() => validateEnv({ ...base, WEB_GATEWAY_SECRET: 'g'.repeat(32) })).not.toThrow();
+    expect(() => validateEnv({ ...base, WEB_GATEWAY_SECRET: 'too-short' })).toThrow('WEB_GATEWAY_SECRET must have at least 32 characters');
+  });
+});
+
 describe('validateEnv: DRIVER_OFFLINE_AFTER_SECONDS', () => {
   it('is optional', () => {
     expect(() => validateEnv(base)).not.toThrow();

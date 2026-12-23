@@ -106,6 +106,7 @@ docker compose down -v
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_FROM` | `localhost`, `1025`, `emergency@bhorsha.com` | SMTP server for SOS emails (Mailpit locally) |
 | `REQUEST_LOG_RETENTION_DAYS` | `90` | Days to keep each row of the [request log](#the-request-log); older rows are deleted every 6 hours. `0` keeps them all |
 | `TRUST_PROXY` | `0` | How many proxies sit in front of the API, so the request log and the per-network limits get the client's real IP. `0` locally; **required in production**; for Render see [DEPLOY.md](doc/DEPLOY.md#client-ip-addresses) |
+| `WEB_GATEWAY_SECRET` | empty | Shared with the web app's server, which calls the API for its visitors: with it the per-network limits and the logs use the visitor's address (`X-Client-Ip`), not the server's. At least 32 characters. Empty: those headers are ignored |
 | `CANCELLATION_FEE_TK` | `30` | Fee in Tk a rider pays the driver for cancelling after the free window (`0` = no fee). `CANCELLATION_FEE_TK_BIKE`, `_CAR`, `_CNG` override it per vehicle type |
 | `CANCEL_FREE_WINDOW_SECONDS`, `CANCEL_ETA_GROWTH_SECONDS` | `120`, `300` | Free cancel for this long after a driver accepted, or when the driver's pickup ETA grew by this much |
 | `PICKUP_ETA_SPEED_KMH` | `20` | Average speed behind the straight-line pickup ETA stored when a driver accepts |
@@ -360,7 +361,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/rides/:id/dispatch/retry` | Rider who booked | Search again after "no drivers" (`dispatch_status` `NO_DRIVERS`); 403 for anyone else, 409 when the ride is not in that state |
 | GET | `/rides/my` | Rider or driver | Own rides |
 | GET | `/rides` | Support+ | All rides; filter by status and date |
-| GET | `/rides/:id` | Passenger, driver or Support+ | One ride |
+| GET | `/rides/:id` | Passenger, driver or Support+ | One ride, with the driver's first name, average stars and number plate, so the riders find the right vehicle. Never a phone number |
 | GET | `/rides/:id/cancel-fee` | Rider on the ride | What cancelling the seat would cost right now: fee or free, and why. Changes nothing |
 | POST | `/rides/:id/cancel` | Passenger or driver | Cancel own seat or the ride. The answer has a `cancellation` part: fee charged or not, how much, and why |
 | POST | `/rides/:id/payment` | Rider on the ride | Pay the locked fare by bKash: returns a `checkoutUrl`; the fare is held until the drop-off |
