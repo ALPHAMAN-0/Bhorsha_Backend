@@ -373,6 +373,7 @@ The API saves one row per request in `request_logs` (`src/modules/audit/request-
 | POST | `/ratings` | Passenger or driver | Rate the driver or a co-rider |
 | POST | `/rides/:id/sos` | Passenger or driver | Alert ops live, the safety inbox by email and your emergency contact by SMS with a live-tracking link; the answer has the link and the 999 shortcut (R15) |
 | POST | `/sos` | Any user | General SOS (extra, not in §26), with the same alerts. Both SOS routes together: 5 alerts that went out in 10 minutes, then 429 |
+| GET | `/sos` | Support+ | The SOS alerts, newest first: who and their phone number, the ride with driver and plate, where they are now, and whether the email and the SMS went out. New ones arrive on the ops socket as `sos:alert`; `page` and `limit` |
 
 ### Support: Anyka (`src/modules/trust`, `src/modules/audit`)
 

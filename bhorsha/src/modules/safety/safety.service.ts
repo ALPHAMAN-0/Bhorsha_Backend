@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import type { Page } from '../../common/dto/page.js';
 import { NotifyService } from '../notify/notify.service.js';
 import { maskPhone, SMS_PROVIDER, type SmsProvider } from '../notify/sms.provider.js';
 import { LocationService } from '../realtime/location.service.js';
@@ -64,6 +65,26 @@ export interface TrackingView {
   emergency: typeof EMERGENCY_CALL;
 }
 
+/** One SOS in the staff list: who needs help, how to reach them and where they are now. */
+export interface SosListItem {
+  id: number;
+  sent_at: Date;
+  person: { id: number; full_name: string; role: string; phone: string };
+  ride: {
+    id: number;
+    status: string;
+    vehicle_type: string;
+    vehicle_reg_no: string | null;
+    driver_id: number | null;
+    driver_name: string | null;
+  } | null;
+  position: TrackingView['position'];
+  email_status: string;
+  sms_status: string;
+  /** The emergency contact's phone, masked. */
+  sms_to: string | null;
+}
+
 interface Sender {
   first_name: string;
   contact_phone: string | null;
@@ -94,19 +115,50 @@ SELECT s.ride_id, s.lat::float8 AS lat, s.lng::float8 AS lng, s.created_at, s.tr
   LEFT JOIN users d ON d.id = r.driver_id
  WHERE s.tracking_token_hash = $1`;
 
-interface TrackRow {
+const LIST_SQL = `
+SELECT s.id, s.ride_id, s.lat::float8 AS lat, s.lng::float8 AS lng, s.created_at,
+       s.email_status, s.sms_status, s.sms_to_masked,
+       u.id AS person_id, u.full_name AS person_name, u.role AS person_role, u.phone AS person_phone,
+       r.status AS ride_status, r.vehicle_type, r.driver_id, v.reg_no AS vehicle_reg_no, d.full_name AS driver_name
+  FROM sos_events s
+  JOIN users u ON u.id = s.user_id
+  LEFT JOIN rides r ON r.id = s.ride_id
+  LEFT JOIN vehicles v ON v.id = r.vehicle_id
+  LEFT JOIN users d ON d.id = r.driver_id
+ ORDER BY s.id DESC
+ LIMIT $1 OFFSET $2`;
+
+/** What a position is worked out from: where the SOS was sent, and the ride it is about. */
+interface PlaceRow {
   ride_id: number | null;
   lat: number | null;
   lng: number | null;
   created_at: Date;
+  ride_status: string | null;
+  driver_id: number | null;
+}
+
+interface TrackRow extends PlaceRow {
   tracking_expires_at: Date;
   expired: boolean;
   person_first_name: string;
-  ride_status: string | null;
   vehicle_type: string | null;
-  driver_id: number | null;
   vehicle_reg_no: string | null;
   driver_first_name: string | null;
+}
+
+interface ListRow extends PlaceRow {
+  id: number;
+  email_status: string;
+  sms_status: string;
+  sms_to_masked: string | null;
+  person_id: number;
+  person_name: string;
+  person_role: string;
+  person_phone: string;
+  vehicle_type: string | null;
+  vehicle_reg_no: string | null;
+  driver_name: string | null;
 }
 
 /**
@@ -173,6 +225,38 @@ export class SafetyService {
     };
   }
 
+  /**
+   * The SOS alerts for staff, newest first. `sos:alert` tells the consoles that are open; this is for
+   * the officer who opens one later. It has the phone number, because the officer has to call.
+   */
+  async list(page: number, limit: number): Promise<Page<SosListItem>> {
+    const rows: ListRow[] = await this.dataSource.query(LIST_SQL, [limit, (page - 1) * limit]);
+    const [{ total }]: { total: number }[] = await this.dataSource.query('SELECT count(*)::int AS total FROM sos_events');
+    const data = await Promise.all(
+      rows.map(async (row): Promise<SosListItem> => ({
+        id: Number(row.id),
+        sent_at: row.created_at,
+        person: { id: Number(row.person_id), full_name: row.person_name, role: row.person_role, phone: row.person_phone },
+        ride:
+          row.ride_id === null
+            ? null
+            : {
+                id: Number(row.ride_id),
+                status: row.ride_status ?? 'UNKNOWN',
+                vehicle_type: row.vehicle_type ?? 'UNKNOWN',
+                vehicle_reg_no: row.vehicle_reg_no,
+                driver_id: row.driver_id === null ? null : Number(row.driver_id),
+                driver_name: row.driver_name,
+              },
+        position: await this.positionOf(row),
+        email_status: row.email_status,
+        sms_status: row.sms_status,
+        sms_to: row.sms_to_masked,
+      })),
+    );
+    return { data, meta: { page, limit, total } };
+  }
+
   /** The public live-tracking page of an SOS, for whoever holds the link (R15). */
   async track(token: string): Promise<TrackingView> {
     const [row]: TrackRow[] = looksLikeToken(token) ? await this.dataSource.query(TRACK_SQL, [tokenHash(token)]) : [];
@@ -202,7 +286,7 @@ export class SafetyService {
     };
   }
 
-  private async positionOf(row: TrackRow): Promise<TrackingView['position']> {
+  private async positionOf(row: PlaceRow): Promise<TrackingView['position']> {
     if (row.driver_id !== null && row.ride_status !== null && ACTIVE_RIDE_STATUSES.includes(row.ride_status)) {
       const live = await this.locations.stateOf(Number(row.driver_id));
       if (live) {

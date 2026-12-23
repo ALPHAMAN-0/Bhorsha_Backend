@@ -690,6 +690,21 @@ describe('Driver features (e2e)', () => {
       const general = (await expectCall(201, 'post', '/sos', driverId, {})).data;
       expect(general).toMatchObject({ ride_id: null, sms: { status: 'NO_CONTACT', to: null } });
 
+      // Staff who open the console later find both, with a phone number to call.
+      const officerId = await user('ADMIN', 'E2E SOS Officer');
+      const list = (await expectCall(200, 'get', '/sos?limit=50', officerId)).data;
+      expect(list[0].id).toBe(general.id); // newest first
+      expect(list.find((s: { id: number }) => s.id === alert.id)).toMatchObject({
+        person: { id: riderId, role: 'RIDER', phone: expect.stringMatching(/^\+880/) },
+        ride: { id: rideId, status: 'ACCEPTED', driver_id: driverId },
+        position: { source: 'DRIVER_LIVE' },
+        email_status: 'SENT',
+        sms_status: 'SENT',
+        sms_to: alert.sms.to,
+      });
+      expect(JSON.stringify(list)).not.toContain('tracking');
+      await expectCall(403, 'get', '/sos', riderId);
+
       // The SOS was 3 hours ago: its 2-hour link has run out.
       await db.query(
         `UPDATE sos_events SET created_at = created_at - interval '3 hours', tracking_expires_at = created_at - interval '1 hour' WHERE id = $1`,
