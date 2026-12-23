@@ -6,102 +6,109 @@ import { useLoad } from '@/hooks/useLoad';
 import { api } from '@/lib/client';
 import { serverClock } from '@/lib/clock';
 import { formatDateTime } from '@/lib/messages';
+import { appealWords, strikeWords } from '@/lib/strikes';
 import type { Strike, Suspension } from '@/lib/types';
+import { useDriver } from './DriverProvider';
 import { ErrorText, SubPage } from './ui';
 
-interface Case {
-  suspension: Suspension;
-  strikes: Strike[];
-}
-
-async function loadCases(): Promise<Case[]> {
-  const suspensions = await api.suspensions();
-  return Promise.all(
-    suspensions.map(async (suspension) => ({
-      suspension,
-      strikes: await Promise.all(suspension.strikeIds.map(api.strike)),
-    })),
-  );
-}
-
-/** Suspensions, the strikes behind them, and an appeal against a strike. */
+/** The driver's strikes, an appeal against one, and the suspensions they led to. */
 export function StrikesPage() {
-  const { data: cases, error } = useLoad(loadCases);
+  const { data, error, reload } = useLoad(() =>
+    Promise.all([api.strikes(), api.suspensions()]),
+  );
+  const [strikes, suspensions] = data ?? [];
+  const past = suspensions?.filter((suspension) => !suspension.active);
   return (
-    <SubPage title="Suspensions">
+    <SubPage title="Strikes">
       <ErrorText>{error}</ErrorText>
-      {!cases && !error && <p className="muted">Loading…</p>}
-      {cases?.length === 0 && <p>You have never been suspended. Keep it up.</p>}
-      {cases?.map(({ suspension, strikes }) => (
-        <section key={suspension.id} className="card">
-          <h2>{endWords(suspension)}</h2>
-          <p>
-            {suspension.strikeCount} strikes that count at the same time suspend
-            you.
+      {!data && !error && <p className="muted">Loading…</p>}
+      {suspensions
+        ?.filter((suspension) => suspension.active)
+        .map((suspension) => (
+          <section key={suspension.id} className="card strong">
+            <h2>Suspended until {formatDateTime(suspension.endsAt)}</h2>
+            <p>
+              You got {suspension.strikeCount} strikes that count at the same
+              time. If one is not fair, tell us below.
+            </p>
+          </section>
+        ))}
+      {strikes?.length === 0 && <p>You have no strikes. Keep it up.</p>}
+      {strikes && strikes.length > 0 && (
+        <section className="card">
+          <h2>Your strikes</h2>
+          <p className="muted">
+            A strike follows a complaint that the Bhorsha team found true.
+            Strikes that count at the same time can suspend you.
           </p>
-          <p className="muted">Since {formatDateTime(suspension.startsAt)}</p>
-          <h3>Why</h3>
           <ul className="list">
             {strikes.map((strike) => (
-              <StrikeItem key={strike.id} strike={strike} />
+              <StrikeItem key={strike.id} strike={strike} onAppealed={reload} />
             ))}
           </ul>
         </section>
-      ))}
+      )}
+      {past && past.length > 0 && (
+        <section className="card">
+          <h2>Past suspensions</h2>
+          <ul className="plain-list">
+            {past.map((suspension) => (
+              <li key={suspension.id}>{pastWords(suspension)}</li>
+            ))}
+          </ul>
+        </section>
+      )}
     </SubPage>
   );
 }
 
-function endWords(suspension: Suspension): string {
-  if (suspension.active) {
-    return `Suspended until ${formatDateTime(suspension.endsAt)}`;
-  }
-  return suspension.liftedAt
-    ? `Ended early, ${formatDateTime(suspension.liftedAt)}`
-    : `Ended ${formatDateTime(suspension.endsAt)}`;
+function pastWords({ startsAt, endsAt, liftedAt }: Suspension): string {
+  const end = formatDateTime(liftedAt ?? endsAt);
+  return `${formatDateTime(startsAt)} to ${end}${liftedAt ? ', ended early' : ''}`;
 }
 
-function strikeWords(strike: Strike): string {
-  switch (strike.status) {
-    case 'OVERTURNED':
-      return 'Taken back after an appeal.';
-    case 'REVOKED':
-      return 'Taken back.';
-    default:
-      return Date.parse(strike.expires_at) > serverClock.now()
-        ? `Counts until ${formatDateTime(strike.expires_at)}.`
-        : 'No longer counts.';
-  }
-}
-
-function StrikeItem({ strike }: { strike: Strike }) {
+function StrikeItem({
+  strike,
+  onAppealed,
+}: {
+  strike: Strike;
+  onAppealed: () => Promise<void>;
+}) {
   return (
     <li>
       <strong>{strike.reason}</strong>
       <span className="muted">
-        {formatDateTime(strike.issued_at)}. {strikeWords(strike)}
+        {formatDateTime(strike.issued_at)}.{' '}
+        {strikeWords(strike, serverClock.now())}
       </span>
-      {strike.status === 'ACTIVE' && <AppealForm strikeId={strike.id} />}
+      {strike.appeal && <p>{appealWords(strike.appeal)}</p>}
+      {!strike.appeal && strike.status === 'ACTIVE' && (
+        <AppealForm strikeId={strike.id} onSent={onAppealed} />
+      )}
     </li>
   );
 }
 
-function AppealForm({ strikeId }: { strikeId: number }) {
+function AppealForm({
+  strikeId,
+  onSent,
+}: {
+  strikeId: number;
+  onSent: () => Promise<void>;
+}) {
+  const { say } = useDriver();
   const [statement, setStatement] = useState('');
-  const [sent, setSent] = useState(false);
   const { busy, error, run } = useAction();
 
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async () => {
       await api.appeal(strikeId, statement.trim());
-      setSent(true);
+      say('Your appeal is sent.');
+      await onSent();
     });
   }
 
-  if (sent) {
-    return <p role="status">Your appeal is sent. The Bhorsha team reads it.</p>;
-  }
   return (
     <details>
       <summary>This is not fair</summary>

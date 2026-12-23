@@ -28,7 +28,7 @@ who wants to join comes up on any page, with the seconds left to answer.
 | ↳ `/papers` | What is needed, sent, approved or rejected (and why). Photos are made smaller before they are sent. | `/drivers/me/documents` |
 | ↳ `/vehicles` | Add, change the plate, remove. | `/vehicles` |
 | ↳ `/trips` | Past rides, and rating a rider later. | `GET /rides/my` |
-| ↳ `/strikes` | Suspensions, the strikes behind them, and an appeal. | `/users/me/suspensions`, `/strikes/:id/appeals` |
+| ↳ `/strikes` | Strikes, an appeal and what came of it, and suspensions. | `GET /strikes/my`, `POST /strikes/:id/appeals`, `GET /users/me/suspensions` |
 
 If the location stops for 2 minutes, the API sets the driver offline
 (`DRIVER_OFFLINE_AFTER_SECONDS`), and the app says so.
@@ -116,7 +116,6 @@ src/
   made it.
 - The cash to take comes only with the answer to the drop-off. If that answer is
   lost, the app shows the fare and says so.
-- Strikes can be seen, and appealed, only once they have led to a suspension.
 
 ## Not in this version
 

@@ -24,8 +24,16 @@ import {
   openOfferIdIn,
   requestsToAnswer,
 } from './sharing';
+import { appealWords, strikeWords } from './strikes';
 import { joinRequest, offer, passenger, ride } from './testing';
-import type { ChatMessage, DropOff, OpenRide, Payment } from './types';
+import type {
+  Appeal,
+  ChatMessage,
+  DropOff,
+  OpenRide,
+  Payment,
+  Strike,
+} from './types';
 
 describe('dispatch offers', () => {
   it('count down from the seconds left, whatever the phone clock says', () => {
@@ -314,6 +322,47 @@ describe('earnings', () => {
     expect(entryWords(entry('DUES_PAID'))).toBe('You paid Bhorsha');
     expect(entryWords(entry('NEW_KIND'))).toBe('new kind');
     expect([30, -12.5].map(signedTk)).toEqual(['+Tk 30.00', '−Tk 12.50']);
+  });
+});
+
+describe('strikes', () => {
+  const strike = (more: Partial<Strike> = {}): Strike => ({
+    id: 4,
+    reason: 'Asked for more than the fare',
+    status: 'ACTIVE',
+    issued_at: '2026-12-01T10:00:00Z',
+    expires_at: '2027-03-01T10:00:00Z',
+    appeal: null,
+    ...more,
+  });
+  const appeal = (more: Partial<Appeal> = {}): Appeal => ({
+    id: 2,
+    status: 'PENDING',
+    statement: 'The app showed that fare.',
+    decision_reason: null,
+    created_at: '2026-12-02T10:00:00Z',
+    ...more,
+  });
+
+  it('say whether they still count', () => {
+    const inDecember = Date.parse('2026-12-24T00:00:00Z');
+    const nextApril = Date.parse('2027-04-01T00:00:00Z');
+    expect(strikeWords(strike(), inDecember)).toMatch(/^Counts until 1 Mar/);
+    expect(strikeWords(strike(), nextApril)).toBe('No longer counts.');
+    for (const status of ['REVOKED', 'OVERTURNED'] as const) {
+      expect(strikeWords(strike({ status }), inDecember)).toBe('Taken back.');
+    }
+  });
+
+  it('tell what came of an appeal, and why', () => {
+    expect(appealWords(appeal())).toMatch(/^You appealed on 2 Dec/);
+    const decision_reason = 'The receipt shows the fare';
+    expect(appealWords(appeal({ status: 'ACCEPTED', decision_reason }))).toBe(
+      'Your appeal was accepted: The receipt shows the fare',
+    );
+    expect(appealWords(appeal({ status: 'REJECTED' }))).toBe(
+      'Your appeal was turned down.',
+    );
   });
 });
 

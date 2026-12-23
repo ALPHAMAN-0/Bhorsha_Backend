@@ -23,7 +23,7 @@ const PAGES = [
     about: 'Add, change or remove',
   },
   { href: '/trips/', label: 'Past rides', about: 'Fares and ratings' },
-  { href: '/strikes/', label: 'Suspensions', about: 'Why, how long, appeal' },
+  { href: '/strikes/', label: 'Strikes', about: 'Suspensions and appeals' },
 ];
 
 export function AccountPage() {

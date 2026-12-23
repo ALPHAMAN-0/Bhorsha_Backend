@@ -402,7 +402,6 @@ export interface Suspension {
   liftedAt: string | null;
   liftedReason: string | null;
   active: boolean;
-  strikeIds: number[];
 }
 
 export interface Strike {
@@ -412,6 +411,15 @@ export interface Strike {
   status: 'ACTIVE' | 'REVOKED' | 'OVERTURNED';
   issued_at: string;
   expires_at: string;
+  appeal: Appeal | null;
+}
+
+export interface Appeal {
+  id: number;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  statement: string;
+  decision_reason: string | null;
+  created_at: string;
 }
 
 /** A page of a list, with how many there are in all. */

@@ -400,8 +400,7 @@ export function createApi({
       request<unknown>('DELETE', '/users/me/emergency-contact'),
     suspensions: async () =>
       (await page<Suspension>('/users/me/suspensions?limit=20')).items,
-    strike: (strikeId: number) =>
-      request<Strike>('GET', `/strikes/${strikeId}`),
+    strikes: async () => (await page<Strike>('/strikes/my?limit=50')).items,
     appeal: (strikeId: number, statement: string) =>
       request<unknown>('POST', `/strikes/${strikeId}/appeals`, { statement }),
   };
