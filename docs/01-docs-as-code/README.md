@@ -40,7 +40,7 @@ This documentation is treated like code. It lives in this repository next to the
 
 ## Workflow
 
-The repository owner commits straight to `main`. The docs change goes into the same commit (or pull request) as the code change it describes.
+The team rule is in the root [README.md](../../README.md) (section 21): each member works on their own branch, and merges into `main` through a pull request that another member approved. The docs change goes into the same commit (or pull request) as the code change it describes.
 
 1. Change the code and the affected docs (table above) together.
 2. For an architectural decision, copy [`../04-adr/template.md`](../04-adr/template.md) to the next free number, set `status: proposed`, and include it in the same commit (or pull request) as the code change.
@@ -88,7 +88,7 @@ The repository owner commits straight to `main`. The docs change goes into the s
 
 ## Automated checks
 
-Not set up yet. The repository has no CI workflow. Optional tools that fit this setup:
+CI (`.github/workflows/ci.yml`) checks the code of the API and of the driver app on every push and pull request. No CI job checks these docs. Optional tools that fit this setup:
 
 | Check | Tool | Command |
 |-------|------|---------|
