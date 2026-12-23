@@ -1,6 +1,6 @@
 # Bhorsha Backend: documentation
 
-The Bhorsha backend is the NestJS 12 API in `bhorsha/`, on PostgreSQL 16. It serves the four roles of the Bhorsha ride-hailing and ride-sharing product for Dhaka (rider, driver, admin and support officer). The product-wide design is in the root [README.md](../README.md).
+The Bhorsha backend is the NestJS 12 API in `bhorsha/`, on PostgreSQL 16. It serves the four roles of the Bhorsha ride-hailing and ride-sharing product for Dhaka (rider, driver, admin and support officer). This folder also covers the driver app in `driver-app/`. The product-wide design is in the root [README.md](../README.md).
 
 ## The five pillars
 
@@ -26,7 +26,8 @@ The Bhorsha backend is the NestJS 12 API in `bhorsha/`, on PostgreSQL 16. It ser
 The project's own documentation sits outside this folder. This folder links to it and does not copy it. No other files are in `docs/`.
 
 - [bhorsha/README.md](../bhorsha/README.md): quick start, environment variables, endpoint tables and troubleshooting.
-- [bhorsha/doc/databaseSQL.md](../bhorsha/doc/databaseSQL.md): the tables, constraints, triggers and transaction rules of the database.
+- [driver-app/README.md](../driver-app/README.md): the screens of the driver app, how to run it, and what it does not do.
+- [bhorsha/doc/databaseSQL.md](../bhorsha/doc/databaseSQL.md): the base tables of the database image, with their constraints, triggers and transaction rules.
 - [bhorsha/doc/DEPLOY.md](../bhorsha/doc/DEPLOY.md): free hosting on Render and Neon.
 - [bhorsha/doc/API-TESTING.md](../bhorsha/doc/API-TESTING.md): how to run the endpoint tests.
 - `bhorsha/doc/Bhorsha.drawio` and `bhorsha/doc/Untitled Diagram.drawio`: draw.io diagrams kept by the team.
@@ -48,3 +49,4 @@ These rules apply to every change in this repository. The full guide is in [01-d
 | Generated | Commit | Scope |
 |-----------|--------|-------|
 | 2026-12-06 | `261e903` | Whole repository. Migrated from the 2026-12-05 layout (arc42, ADRs and RTM) to the five pillars |
+| 2026-12-24 | `bca80c4` | All five pillars checked against the code again. Added: payments, dispatch, sockets, sessions, sharing, floods and safety; the driver app; ADR-0008 to ADR-0011; FR-28 to FR-64 and NFR-16 to NFR-21; risks R21 to R32 |
