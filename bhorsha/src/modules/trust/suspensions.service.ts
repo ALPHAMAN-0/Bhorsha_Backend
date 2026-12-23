@@ -110,7 +110,8 @@ export class SuspensionsService {
   /**
    * After a strike stops counting (revoked, or overturned by an accepted appeal): locks the user,
    * recounts and, under 3, lifts the live suspensions this strike belongs to. suspended_until goes
-   * back to the latest end among the suspensions left, or to the value before them; never later.
+   * back to the latest end among the suspensions left, or to the value before them; never later,
+   * so a user whom an admin has freed meanwhile stays free.
    */
   async reconsider(
     m: EntityManager,
@@ -155,9 +156,7 @@ export class SuspensionsService {
     if (user.suspended_until && ms(user.suspended_until) > explained) {
       return ids;
     }
-    const next = restored && user.suspended_until && ms(restored) > ms(user.suspended_until)
-      ? user.suspended_until
-      : restored;
+    const next = restored && ms(restored) > ms(user.suspended_until) ? user.suspended_until : restored;
     await m.query('UPDATE users SET suspended_until=$2 WHERE id=$1', [userId, next]);
     return ids;
   }
@@ -197,7 +196,10 @@ export class SuspensionsService {
     }
   }
 
-  /** A user's suspensions, newest first, with the strikes behind each. */
+  /**
+   * A user's suspensions, newest first, with the strikes behind each. An admin can free the account
+   * early (PATCH /users/:id): then none is active, although no strike was taken back.
+   */
   async listFor(userId: number, page: number, limit: number) {
     const [{ count }] = await this.db.query('SELECT count(*)::int AS count FROM suspensions WHERE user_id=$1', [
       userId,
@@ -206,10 +208,11 @@ export class SuspensionsService {
       `SELECT x.id, x.user_id AS "userId", x.reason, x.strike_count AS "strikeCount",
               x.starts_at AS "startsAt", x.ends_at AS "endsAt", x.previous_until AS "previousUntil",
               x.lifted_at AS "liftedAt", x.lifted_reason AS "liftedReason",
-              (x.lifted_at IS NULL AND x.ends_at > now()) AS active,
+              (x.lifted_at IS NULL AND x.ends_at > now() AND COALESCE(u.suspended_until > now(), false)) AS active,
               COALESCE((SELECT array_agg(ss.strike_id ORDER BY ss.strike_id)
                           FROM suspension_strikes ss WHERE ss.suspension_id = x.id), '{}') AS "strikeIds"
          FROM suspensions x
+         JOIN users u ON u.id = x.user_id
         WHERE x.user_id = $1
         ORDER BY x.id DESC
         LIMIT $2 OFFSET $3`,
