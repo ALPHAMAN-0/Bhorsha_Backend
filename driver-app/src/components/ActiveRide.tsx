@@ -45,15 +45,26 @@ interface Props {
   onBrokenDown: (breakdown: ReportedBreakdown) => void;
 }
 
+/** Where on the card the driver tapped: a passenger's id, or one of the ride's own buttons. */
+type Spot = number | 'arrive' | 'cancel';
+
 /** The ride the driver is running: arrive, take the PIN, drop off. */
 export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
   const { refresh, say, clearNews } = useDriver();
   const { busy, error, run } = useAction();
+  const [tapped, setTapped] = useState<Spot>('arrive');
   const pickup = nextPickup(ride);
+  /** A refusal shows where the driver tapped: the top of the card may be scrolled out of sight. */
+  const errorAt = (spot: Spot) => (spot === tapped ? error : null);
 
   /** Shows the ride as it is after the action, before the buttons work again. */
-  async function act(action: () => Promise<unknown>, done?: string) {
+  async function act(
+    spot: Spot,
+    action: () => Promise<unknown>,
+    done?: string,
+  ) {
     clearNews();
+    setTapped(spot);
     const ok = await run(async () => {
       await action();
       await refresh();
@@ -73,17 +84,17 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
         </span>
       </div>
       {taken && <WhereRidersWait taken={taken} />}
-      <ErrorText>{error}</ErrorText>
 
       {pickup && (
         <button
           type="button"
           disabled={busy}
-          onClick={() => void act(() => api.arrive(ride.id))}
+          onClick={() => void act('arrive', () => api.arrive(ride.id))}
         >
           I have arrived for {riderName(pickup)}
         </button>
       )}
+      <ErrorText>{errorAt('arrive')}</ErrorText>
 
       <ul className="list">
         {ride.passengers.map((passenger) => (
@@ -92,7 +103,8 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
             ride={ride}
             passenger={passenger}
             busy={busy}
-            act={act}
+            error={errorAt(passenger.id)}
+            act={(action, done) => act(passenger.id, action, done)}
             onDropped={onDropped}
           />
         ))}
@@ -119,12 +131,13 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
           no="No, keep it"
           disabled={busy}
           onConfirm={() =>
-            void act(() => api.cancel(ride.id), 'Ride cancelled.')
+            void act('cancel', () => api.cancel(ride.id), 'Ride cancelled.')
           }
         >
           Cancel ride
         </ConfirmButton>
       )}
+      <ErrorText>{errorAt('cancel')}</ErrorText>
     </section>
   );
 }
@@ -147,11 +160,20 @@ interface ItemProps {
   ride: Ride;
   passenger: Passenger;
   busy: boolean;
+  /** Why the last tap on this passenger's buttons was refused. */
+  error: string | null;
   act: (action: () => Promise<unknown>, done?: string) => Promise<void>;
   onDropped: (seat: FinishedSeat) => void;
 }
 
-function PassengerItem({ ride, passenger, busy, act, onDropped }: ItemProps) {
+function PassengerItem({
+  ride,
+  passenger,
+  busy,
+  error,
+  act,
+  onDropped,
+}: ItemProps) {
   const { chats } = useDriver();
   const [chatting, setChatting] = useState(false);
   const isLive = livePassengers(ride).includes(passenger);
@@ -185,6 +207,7 @@ function PassengerItem({ ride, passenger, busy, act, onDropped }: ItemProps) {
               )
             }
           />
+          <ErrorText>{error}</ErrorText>
           <NoShowButton
             name={name}
             arrivedAt={passenger.arrived_at as string}
@@ -200,17 +223,20 @@ function PassengerItem({ ride, passenger, busy, act, onDropped }: ItemProps) {
       )}
 
       {passenger.status === 'PICKED_UP' && !isBrokenDown(ride) && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void act(async () =>
-              onDropped(await dropOff(api, ride.id, passenger)),
-            )
-          }
-        >
-          Drop off {name}
-        </button>
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void act(async () =>
+                onDropped(await dropOff(api, ride.id, passenger)),
+              )
+            }
+          >
+            Drop off {name}
+          </button>
+          <ErrorText>{error}</ErrorText>
+        </>
       )}
 
       {isLive && (
