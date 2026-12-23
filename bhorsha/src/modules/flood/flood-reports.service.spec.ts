@@ -70,7 +70,7 @@ describe('FloodReportsService.report', () => {
 
   it('refuses a second report within 100 m, and a suspended reporter', async () => {
     const { service } = setup({ near: { id: 3, distance_m: 40 } });
-    await expect(service.report(rider, WATER)).rejects.toThrow('already reported 40 m from here (report 3)');
+    await expect(service.report(rider, WATER)).rejects.toThrow('already reported 40 m from here: confirm that report instead');
     const suspended = setup({ suspended: new Date(Date.now() + 86_400_000) });
     await expect(suspended.service.report(rider, WATER)).rejects.toThrow('suspended');
   });

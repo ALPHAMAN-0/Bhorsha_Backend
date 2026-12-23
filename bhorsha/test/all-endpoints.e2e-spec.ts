@@ -31,6 +31,13 @@ import { DriverHeartbeatService } from '../src/modules/fleet/driver-heartbeat.se
  * a throwaway database (doc/API-TESTING.md shows how).
  */
 
+// Before the imports run: ConfigModule reads the environment when AppModule is imported. The checkout
+// goes back to the return page of the app the payment was started in.
+vi.hoisted(() => {
+  process.env.PAYMENT_RETURN_URL = 'http://localhost:3001/payments/return';
+  process.env.DRIVER_PAYMENT_RETURN_URL = 'http://localhost:3003/payments/return';
+});
+
 type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 interface Who {
   id: number;
@@ -1034,6 +1041,14 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(409, 'delete', `/vehicles/${carId}`, driver); // its car has an open offer
     });
 
+    it('GET /route-offers/my: my open offer, or null', async () => {
+      const mine = await expectCall(200, 'get', '/route-offers/my', driver);
+      expect(mine.data).toMatchObject({ id: offerId, status: 'OPEN', seatsOffered: 2, toLat: expect.closeTo(farAway.lat, 5) });
+      expect((await expectCall(200, 'get', '/route-offers/my', otherDriver)).data).toBeNull();
+      await expectCall(403, 'get', '/route-offers/my', riderB);
+      await expectCall(401, 'get', '/route-offers/my');
+    });
+
     it('GET /route-offers/nearby: open offers and shared rides with free seats near a point', async () => {
       const body = await expectCall(200, 'get', `/route-offers/nearby?lat=${spot.lat}&lng=${spot.lng}&radius_km=3`, riderB);
       expect(body.data).toContainEqual(expect.objectContaining({ kind: 'ROUTE_OFFER', route_offer_id: offerId, driver_id: driver.id }));
@@ -1060,7 +1075,7 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
 
     it('GET /join-requests/my: requests I sent or received', async () => {
       const sent = await expectCall(200, 'get', '/join-requests/my', riderB);
-      expect(sent.data.some((r: Body) => r.id === requestOfB)).toBe(true);
+      expect(sent.data.find((r: Body) => r.id === requestOfB)).toMatchObject({ rider_first_name: 'E2E', driver_first_name: 'E2E' });
       const received = await expectCall(200, 'get', '/join-requests/my', driver);
       expect(received.data.map((r: Body) => r.id)).toEqual(expect.arrayContaining([requestOfA, requestOfB]));
       await expectCall(401, 'get', '/join-requests/my');
@@ -1123,6 +1138,7 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(403, 'delete', `/route-offers/${offerId}`, otherDriver);
       const body = await expectCall(200, 'delete', `/route-offers/${offerId}`, driver);
       expect(body.data.status).toBe('WITHDRAWN');
+      expect((await expectCall(200, 'get', '/route-offers/my', driver)).data).toBeNull();
       await expectCall(409, 'delete', `/route-offers/${offerId}`, driver);
       await expectCall(404, 'delete', '/route-offers/999999', driver);
     });
@@ -1255,7 +1271,9 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       const part = await expectCall(201, 'post', '/drivers/me/dues/settle', driver, { amountTk: 10 });
       expect(part.data).toMatchObject({ purpose: 'DRIVER_DUES', status: 'PENDING', amountTk: 10, payerUserId: driver.id });
       await expectCall(409, 'post', '/drivers/me/dues/settle', driver, {}); // one dues payment at a time
-      expect((await visitCheckout(part.data.checkoutUrl)).status).toBe(302);
+      const back = await visitCheckout(part.data.checkoutUrl);
+      expect(back.status).toBe(302);
+      expect(back.headers.location).toMatch(/^http:\/\/localhost:3001\/payments\/return\?paymentID=/);
       const paid = await expectCall(200, 'post', `/payments/${part.data.id}/confirm`, driver, { status: 'success' });
       expect(paid.data.status).toBe('SUCCEEDED');
       duesPayments.push(part.data.id);
@@ -1265,9 +1283,10 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       expect(after.data.entries[0]).toMatchObject({ kind: 'DUES_PAID', account: 'DRIVER_DUES', amountTk: 10, paymentIntentId: part.data.id });
 
       // Then all the rest: the driver owes nothing more.
-      const rest = await expectCall(201, 'post', '/drivers/me/dues/settle', driver, {});
+      await expectCall(400, 'post', '/drivers/me/dues/settle', driver, { returnTo: 'https://elsewhere.example' });
+      const rest = await expectCall(201, 'post', '/drivers/me/dues/settle', driver, { returnTo: 'DRIVER_APP' });
       expect(rest.data.amountTk).toBe(Math.round((owedTk - 10) * 100) / 100);
-      await visitCheckout(rest.data.checkoutUrl);
+      expect((await visitCheckout(rest.data.checkoutUrl)).headers.location).toMatch(/^http:\/\/localhost:3003\//);
       await expectCall(200, 'post', `/payments/${rest.data.id}/confirm`, driver, { status: 'success' });
       duesPayments.push(rest.data.id);
       await expectCall(409, 'post', '/drivers/me/dues/settle', driver, {});

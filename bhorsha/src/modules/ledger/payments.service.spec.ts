@@ -6,7 +6,7 @@ import { Role } from '../identity/entities/user.entity.js';
 import { PaymentPurpose } from './entities/payment-intent.entity.js';
 import type { LedgerService } from './ledger.service.js';
 import type { IntentRow, RefundRow } from './payment-views.js';
-import { PaymentsService } from './payments.service.js';
+import { PaymentsService, ReturnTo } from './payments.service.js';
 import type { PaymentProvider, ProviderPayment, ProviderRefund } from './providers/payment-provider.js';
 
 /**
@@ -188,11 +188,11 @@ function providerMock(log: string[]) {
   };
 }
 
-function setup(ledgerOverrides: Partial<LedgerMock> = {}) {
+function setup(ledgerOverrides: Partial<LedgerMock> = {}, settings: Record<string, string> = {}) {
   const db = memoryPayments();
   const ledger = { ...ledgerMock(), ...ledgerOverrides };
   const provider = providerMock(db.log);
-  const config = { get: (_key: string, fallback: unknown) => fallback } as ConfigService;
+  const config = { get: (key: string, fallback: unknown) => settings[key] ?? fallback } as ConfigService;
   const service = new PaymentsService(
     db.dataSource,
     ledger as unknown as LedgerService,
@@ -225,6 +225,21 @@ describe('PaymentsService', () => {
     const again = await service.start(seatFare);
     expect(again.id).toBe(first.id);
     expect(provider.createCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the payer back to the app the payment was started in', async () => {
+    const web = 'https://app.bhorsha.com/payments/return';
+    const driverApp = 'https://driver.bhorsha.com/payments/return';
+
+    const both = setup({}, { PAYMENT_RETURN_URL: web, DRIVER_PAYMENT_RETURN_URL: driverApp });
+    await both.service.start({ ...seatFare, returnTo: ReturnTo.DRIVER_APP });
+    expect(both.provider.createCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: driverApp }));
+    await both.service.start({ ...seatFare, ridePassengerId: 5 });
+    expect(both.provider.createCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: web }));
+
+    const one = setup({}, { PAYMENT_RETURN_URL: web });
+    await one.service.start({ ...seatFare, returnTo: ReturnTo.DRIVER_APP });
+    expect(one.provider.createCheckout).toHaveBeenLastCalledWith(expect.objectContaining({ returnUrl: web }));
   });
 
   it('closes the intent and answers 503 when the provider is down', async () => {

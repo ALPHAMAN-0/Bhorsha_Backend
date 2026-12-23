@@ -1,5 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
 
+/** People read this in a refusal, so it is a Dhaka time in words, not an ISO date. */
+const DHAKA_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dhaka', dateStyle: 'long', timeStyle: 'short' });
+
 /** Anything that carries users.suspended_until: the request user, or a user row. */
 export interface MaybeSuspended {
   suspendedUntil?: Date | string | null;
@@ -26,6 +29,6 @@ export function assertNotSuspended(
 ): void {
   const until = suspendedUntilOf(user);
   if (until) {
-    throw new ForbiddenException(`${subject} is suspended until ${until.toISOString()}`);
+    throw new ForbiddenException(`${subject} is suspended until ${DHAKA_TIME.format(until)}`);
   }
 }

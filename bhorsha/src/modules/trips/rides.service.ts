@@ -675,7 +675,13 @@ export class RidesService {
     if (rideIds.length === 0) {
       return [];
     }
-    return this.dataSource.query(PASSENGERS_SQL, [rideIds]);
+    const passengers: PassengerRow[] = await this.dataSource.query(PASSENGERS_SQL, [rideIds]);
+    const dropped = passengers.filter((p) => p.status === 'DROPPED').map((p) => p.id);
+    if (dropped.length === 0) {
+      return passengers;
+    }
+    const payments = await this.ledger.seatPayments(dropped);
+    return passengers.map((p) => ({ ...p, payment: payments.get(p.id) }));
   }
 
   private async driversOf(rides: RideRow[]): Promise<DriverRow[]> {

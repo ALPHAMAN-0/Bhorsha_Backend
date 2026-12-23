@@ -53,7 +53,7 @@ export class DriversService {
       if (!position.canGoOnline) {
         throw new ForbiddenException(
           `You owe Tk ${paisaToTk(-position.netPaisa)}, above the limit of Tk ${paisaToTk(position.duesLimitPaisa)}: ` +
-            'settle your dues (POST /drivers/me/dues/settle) to go online',
+            'settle your dues to go online',
         );
       }
     }

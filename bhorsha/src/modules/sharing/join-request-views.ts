@@ -33,6 +33,13 @@ export interface JoinRequestRow {
   match_info?: MatchInfo | null;
 }
 
+/** What the two sides may know of each other before they answer (FR-SH-8). */
+export interface PersonRow {
+  id: number;
+  first_name: string;
+  rating: number | null;
+}
+
 /** What both sides see of a match (README §12 "Consent"): minutes, rounded up. */
 export interface MatchView {
   added_minutes: number;
@@ -48,6 +55,11 @@ export interface JoinRequestView {
   route_offer_id: number | null;
   rider_id: number;
   driver_id: number;
+  /** In GET /join-requests/my: who asks and who drives, with their average stars. Never a phone number. */
+  rider_first_name?: string;
+  rider_rating?: number | null;
+  driver_first_name?: string;
+  driver_rating?: number | null;
   initiated_by: string;
   seats: number;
   pickup: Point;
@@ -67,14 +79,22 @@ export interface JoinRequestView {
 const minutes = (seconds: number) => Math.ceil(seconds / 60);
 
 /** A PENDING request past its expires_at is shown as EXPIRED (expiry is computed on read). */
-export function toJoinRequestView(row: JoinRequestRow, now: Date = new Date()): JoinRequestView {
+export function toJoinRequestView(
+  row: JoinRequestRow,
+  now: Date = new Date(),
+  people?: Map<number, PersonRow>,
+): JoinRequestView {
   const expired = row.status === 'PENDING' && new Date(row.expires_at) <= now;
+  const rider = people?.get(row.rider_id);
+  const driver = people?.get(row.driver_id);
   return {
     id: row.id,
     ride_id: row.ride_id,
     route_offer_id: row.route_offer_id,
     rider_id: row.rider_id,
     driver_id: row.driver_id,
+    ...(rider ? { rider_first_name: rider.first_name, rider_rating: rider.rating } : {}),
+    ...(driver ? { driver_first_name: driver.first_name, driver_rating: driver.rating } : {}),
     initiated_by: row.initiated_by,
     seats: row.seats,
     pickup: point(row.pickup_lat, row.pickup_lng),

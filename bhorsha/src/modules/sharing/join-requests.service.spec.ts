@@ -50,6 +50,36 @@ function setup(rideStatus: string | null) {
   return { service, findLiveSeat };
 }
 
+describe('JoinRequestsService.findMyJoinRequests', () => {
+  const at = new Date('2026-12-24T06:00:00Z');
+  const row = {
+    id: 5, ride_id: 31, route_offer_id: null, rider_id: 12, driver_id: 20, initiated_by: 'RIDER', seats: 1,
+    pickup_lat: '23.78', pickup_lng: '90.40', drop_lat: '23.79', drop_lng: '90.41', distance_m: 4000,
+    quoted_fare_paisa: 12_000, ceiling_paisa: 20_000, pricing_snapshot: {}, status: 'ACCEPTED',
+    expires_at: at, decided_at: at, created_at: at,
+  };
+
+  it('says who asks and who drives, by first name and stars only', async () => {
+    const query = vi.fn(async (sql: string) =>
+      sql.includes('FROM users')
+        ? [{ id: 12, first_name: 'Nusrat', rating: 4.5 }, { id: 20, first_name: 'Karim', rating: null }]
+        : [row],
+    );
+    const service = new JoinRequestsService(
+      {} as RidesService, {} as PricingService, { query } as unknown as DataSource,
+      { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
+      {} as never, {} as never, {} as never,
+    );
+
+    const [request] = await service.findMyJoinRequests(rider);
+
+    expect(request).toMatchObject({
+      rider_first_name: 'Nusrat', rider_rating: 4.5, driver_first_name: 'Karim', driver_rating: null,
+    });
+    expect(query).toHaveBeenLastCalledWith(expect.not.stringContaining('phone'), [[12, 20]]);
+  });
+});
+
 describe('JoinRequestsService.createJoinRequest for a route offer', () => {
   it.each(['COMPLETED', 'CANCELLED'])('refuses an offer whose ride is %s', async (status) => {
     const { service, findLiveSeat } = setup(status);

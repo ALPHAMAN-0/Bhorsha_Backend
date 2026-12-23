@@ -181,6 +181,15 @@ export class RealtimeService {
   }
 
   /**
+   * `join:updated` to the rider and the driver of a join request or invite: it was made or answered,
+   * and one of them has only seconds to answer. A hint: GET /join-requests/my has the rest.
+   */
+  joinRequestChanged(requestId: number, riderId: number, driverId: number): void {
+    this.emit('rider', riderRoom(riderId), 'join:updated', { requestId });
+    this.emit('driver', driverRoom(driverId), 'join:updated', { requestId });
+  }
+
+  /**
    * `chat:message` to the two people of a chat thread (R14): the rider's own room and the driver's.
    * Never to the ride's room, so co-riders on a shared ride do not see it. A hint: GET
    * /rides/:id/chat is the record.

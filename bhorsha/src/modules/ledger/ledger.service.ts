@@ -86,6 +86,13 @@ export interface Settlement {
   overpaidPaisa: number;
 }
 
+/** What paid a finished seat besides cash, read back from the ledger. */
+export interface SeatPayment {
+  paidByBkashPaisa: number;
+  creditUsedPaisa: number;
+  feesCollectedPaisa: number;
+}
+
 export interface DriverPosition {
   /** What the driver owes the platform (commission on cash fares, fees collected). */
   duesPaisa: number;
@@ -117,6 +124,15 @@ export interface EntryRow {
   memo: string | null;
   created_at: Date;
 }
+
+/** Every transfer moves money from one account to another, so its positive lines add up to the amount. */
+const SEAT_PAYMENTS_SQL = `
+SELECT t.ride_passenger_id AS "passengerId", t.kind,
+       sum(e.amount_paisa) FILTER (WHERE e.amount_paisa > 0)::bigint AS "amountPaisa"
+  FROM ledger_transfers t
+  JOIN ledger_entries e ON e.transfer_id = t.id
+ WHERE t.ride_passenger_id = ANY($1::int[]) AND t.kind IN ('DIGITAL_FARE', 'CREDIT_USED', 'FEES_COLLECTED')
+ GROUP BY t.ride_passenger_id, t.kind`;
 
 const ENSURE_ACCOUNT_SQL = `
 INSERT INTO ledger_accounts (kind, owner_user_id)
@@ -581,6 +597,33 @@ export class LedgerService {
       [`change:${passengerId}`],
     );
     return row ? Number(row.amount) : null;
+  }
+
+  /**
+   * What paid these finished seats besides cash. The answer to a drop-off can get lost on the way, so
+   * the driver and the rider read the same amounts again here. A seat without a transfer was paid
+   * in cash alone.
+   */
+  async seatPayments(passengerIds: number[]): Promise<Map<number, SeatPayment>> {
+    const payments = new Map<number, SeatPayment>(
+      passengerIds.map((id) => [id, { paidByBkashPaisa: 0, creditUsedPaisa: 0, feesCollectedPaisa: 0 }]),
+    );
+    if (passengerIds.length === 0) {
+      return payments;
+    }
+    const rows: { passengerId: number; kind: TransferKind; amountPaisa: number }[] =
+      await this.dataSource.query(SEAT_PAYMENTS_SQL, [passengerIds]);
+    for (const { passengerId, kind, amountPaisa } of rows) {
+      const payment = payments.get(passengerId)!;
+      if (kind === TransferKind.DIGITAL_FARE) {
+        payment.paidByBkashPaisa = Number(amountPaisa);
+      } else if (kind === TransferKind.CREDIT_USED) {
+        payment.creditUsedPaisa = Number(amountPaisa);
+      } else {
+        payment.feesCollectedPaisa = Number(amountPaisa);
+      }
+    }
+    return payments;
   }
 
   async driverPosition(driverId: number, tx?: Tx): Promise<DriverPosition> {
