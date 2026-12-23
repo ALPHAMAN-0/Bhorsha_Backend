@@ -2,8 +2,10 @@ import type { AuthUser } from '../../common/guards/auth-user.js';
 import { Role } from '../identity/entities/user.entity.js';
 import {
   type PassengerRow,
+  type RideRow,
   straightLineMeters,
   toPassengerView,
+  toRideView,
   tripMeters,
 } from './trip-views.js';
 
@@ -91,6 +93,30 @@ describe('toPassengerView', () => {
     expect(view).not.toHaveProperty('rider_first_name');
     expect(view).not.toHaveProperty('rider_rating');
     expect([rider_first_name, rider_rating]).toEqual(['Nusrat', 4.5]);
+  });
+});
+
+describe('toRideView', () => {
+  const shared = { id: 8, driver_id: 20, vehicle_id: 5, status: 'ACCEPTED' } as RideRow;
+  const karim = { ride_id: 8, first_name: 'Karim', rating: 4.8, reg_no: 'DHAKA METRO-GA-11-2233' };
+
+  it('tells everyone on the ride who drives it and in what', () => {
+    const other = { ...karim, ride_id: 9, first_name: 'Someone' };
+
+    expect(toRideView(shared, [seatOfC], rider(12), [other, karim])).toMatchObject({
+      driver_first_name: 'Karim',
+      driver_rating: 4.8,
+      vehicle_reg_no: 'DHAKA METRO-GA-11-2233',
+      passengers: [{ id: 31 }],
+    });
+  });
+
+  it('has no driver details while nobody drives it', () => {
+    expect(toRideView({ ...shared, driver_id: null }, [seatOfC], rider(12))).toMatchObject({
+      driver_first_name: null,
+      driver_rating: null,
+      vehicle_reg_no: null,
+    });
   });
 });
 

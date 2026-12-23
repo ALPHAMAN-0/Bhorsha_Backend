@@ -101,6 +101,7 @@ export const REQUEST_ACTIONS: Readonly<Record<string, string>> = {
   // safety
   'POST /rides/:id/sos': 'Pressed SOS on the ride',
   'POST /sos': 'Pressed SOS',
+  'GET /sos': 'Looked at the SOS alerts',
 
   // trust
   'POST /cases': 'Reported a problem',

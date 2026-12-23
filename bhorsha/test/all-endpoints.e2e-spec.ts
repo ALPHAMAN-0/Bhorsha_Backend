@@ -47,6 +47,8 @@ type Body = any;
 
 const SEED_ADMIN_PHONE = '+8801700000001';
 const PASSWORD = 'Bhorsha@123';
+/** Made up for this run: the web app's server would share it with the API. */
+const GATEWAY_SECRET = randomUUID();
 
 let app: INestApplication<App>;
 
@@ -208,6 +210,7 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
     // Every request comes from this machine: the per-network limits are for the real world.
     process.env.OTP_SENDS_PER_IP_HOUR = '100000';
     process.env.LOGIN_FAILURES_PER_IP = '100000';
+    process.env.WEB_GATEWAY_SECRET = GATEWAY_SECRET;
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(SMS_PROVIDER)
       .useValue(recordingSms)
@@ -1150,6 +1153,12 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       for (const hidden of ['phone', 'pickup', 'drop', 'fare_bdt', 'pickup_pin']) {
         expect(coRider).not.toHaveProperty(hidden);
       }
+
+      // The riders look for the right vehicle: the driver's first name, stars and number plate.
+      const car = (await expectCall(200, 'get', `/vehicles/${carId}`, driver)).data;
+      const listed = (await expectCall(200, 'get', '/rides/my?limit=50', riderB)).data.find((r: Body) => r.id === sharedRideId);
+      expect(listed).toMatchObject({ driver_first_name: 'E2E', vehicle_reg_no: car.regNo ?? car.reg_no });
+      expect(listed.vehicle_reg_no).toEqual(expect.any(String));
     });
   });
 
@@ -1700,6 +1709,21 @@ describe('Core endpoints (e2e)', { timeout: 30_000 }, () => {
       await expectCall(403, 'get', '/request-logs', riderA);
       await expectCall(400, 'get', '/request-logs?requestId=1b56', admin);
       await expectCall(400, 'get', '/request-logs?errors=yes', admin);
+    });
+
+    it("(flow) the web app's server names its visitor; nobody else can", async () => {
+      const visitor = '203.0.113.7';
+      const addressLoggedFor = async (secret: string) => {
+        const { headers } = await call('get', '/rides/my', riderA, undefined, { 'X-Gateway-Secret': secret, 'X-Client-Ip': visitor });
+        await app.get(RequestLogsService).flush();
+        const [row] = await app
+          .get(DataSource)
+          .query('SELECT host(ip_address) AS ip FROM request_logs WHERE request_id = $1', [headers['x-request-id']]);
+        return row.ip as string;
+      };
+
+      expect(await addressLoggedFor(GATEWAY_SECRET)).toBe(visitor);
+      expect(await addressLoggedFor(randomUUID())).not.toBe(visitor);
     });
   });
 

@@ -13,22 +13,27 @@ interface Fake {
   emailed?: boolean;
   smsFails?: boolean;
   track?: Record<string, unknown> | null;
+  list?: Record<string, unknown>[];
   live?: { lat: number; lng: number; at: number } | null;
 }
 
 function setup(fake: Fake = {}) {
   const outcome: unknown[][] = [];
+  const saved: unknown[][] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     const text = sql.trim();
     if (text.startsWith('SELECT split_part(full_name')) {
       return [{ first_name: 'Nusrat', contact_phone: fake.contactPhone === undefined ? '01712345678' : fake.contactPhone }];
     }
+    if (text.startsWith('INSERT INTO sos_events')) saved.push(params);
     if (text.startsWith('INSERT INTO sos_events')) return [{ id: 77, tracking_expires_at: new Date('2026-12-16T12:00:00Z') }];
     if (text.startsWith('UPDATE sos_events')) {
       outcome.push(params);
       return [];
     }
     if (text.startsWith('SELECT s.ride_id')) return fake.track ? [fake.track] : [];
+    if (text.startsWith('SELECT s.id')) return fake.list ?? [];
+    if (text.startsWith('SELECT count(*)')) return [{ total: fake.list?.length ?? 0 }];
     throw new Error(`unexpected SQL: ${text.slice(0, 50)}`);
   });
   const notify = { sendEmail: vi.fn(async () => fake.emailed ?? true) } as unknown as NotifyService;
@@ -41,10 +46,10 @@ function setup(fake: Fake = {}) {
   const locations = { stateOf: vi.fn(async () => fake.live ?? null) } as unknown as LocationService;
   const config = { get: (key: string) => (key === 'PUBLIC_API_URL' ? 'https://api.bhorsha.test' : undefined) } as unknown as ConfigService;
   const service = new SafetyService(notify, { query } as unknown as DataSource, sms, realtime, locations, config);
-  return { service, outcome, send, sosAlert };
+  return { service, outcome, saved, send, sosAlert };
 }
 
-const ride = { id: 42, status: 'IN_PROGRESS', driver_id: 4 };
+const ride = { id: 42, status: 'IN_PROGRESS', driver_id: 4, vehicle_id: 9 };
 const MASKED = maskPhone('01712345678');
 
 describe('SafetyService.triggerSos (R15)', () => {
@@ -58,6 +63,12 @@ describe('SafetyService.triggerSos (R15)', () => {
     expect(send).toHaveBeenCalledWith('01712345678', expect.stringContaining(alert.tracking_url));
     expect(sosAlert).toHaveBeenCalledWith(expect.objectContaining({ id: 77, userId: 30, rideId: 42, lat: 23.81 }));
     expect(outcome[0]).toEqual([77, 'SENT', 'SENT', MASKED]);
+  });
+
+  it('keeps who drove and in what: the ride may lose that driver later', async () => {
+    const { service, saved } = setup();
+    await service.triggerSos(30, ride);
+    expect(saved[0]).toEqual([30, 42, null, null, expect.any(String), 4, 9, expect.any(Number)]);
   });
 
   it('still sends when the user saved no emergency contact', async () => {
@@ -105,5 +116,51 @@ describe('SafetyService.track (R15)', () => {
     await expect(setup().service.track('nope')).rejects.toBeInstanceOf(NotFoundException);
     await expect(setup({ track: null }).service.track(newTrackingToken())).rejects.toBeInstanceOf(NotFoundException);
     await expect(setup({ track: { ...row, expired: true } }).service.track(newTrackingToken())).rejects.toBeInstanceOf(GoneException);
+  });
+});
+
+describe('SafetyService.list', () => {
+  const alert = {
+    id: 77, ride_id: 42, lat: 23.81, lng: 90.41, created_at: new Date('2026-12-16T10:00:00Z'),
+    email_status: 'SENT', sms_status: 'SENT', sms_to_masked: MASKED,
+    person_id: 30, person_name: 'Nusrat Jahan', person_role: 'RIDER', person_phone: '+8801711000003',
+    ride_status: 'IN_PROGRESS', vehicle_type: 'CAR', driver_id: 4,
+    sos_driver_id: 4, vehicle_reg_no: 'DHAKA METRO-GA 11-2345', driver_name: 'Karim Uddin',
+  };
+
+  it('says who needs help, how to reach them and where the driver is now', async () => {
+    const { service } = setup({ list: [alert], live: { lat: 23.9, lng: 90.5, at: 1_765_000_000_000 } });
+
+    expect(await service.list(1, 10)).toEqual({
+      data: [
+        {
+          id: 77,
+          sent_at: alert.created_at,
+          person: { id: 30, full_name: 'Nusrat Jahan', role: 'RIDER', phone: '+8801711000003' },
+          ride: { id: 42, status: 'IN_PROGRESS', vehicle_type: 'CAR', vehicle_reg_no: 'DHAKA METRO-GA 11-2345', driver_id: 4, driver_name: 'Karim Uddin' },
+          position: { lat: 23.9, lng: 90.5, at: new Date(1_765_000_000_000), source: 'DRIVER_LIVE' },
+          email_status: 'SENT',
+          sms_status: 'SENT',
+          sms_to: MASKED,
+        },
+      ],
+      meta: { page: 1, limit: 10, total: 1 },
+    });
+  });
+
+  it('still names the driver who has left the ride since', async () => {
+    const { service } = setup({ list: [{ ...alert, ride_status: 'REQUESTED', driver_id: null }], live: { lat: 23.9, lng: 90.5, at: 1 } });
+
+    expect((await service.list(1, 10)).data[0]).toMatchObject({
+      ride: { status: 'REQUESTED', driver_id: 4, driver_name: 'Karim Uddin', vehicle_reg_no: 'DHAKA METRO-GA 11-2345' },
+      position: { lat: 23.81, lng: 90.41, source: 'SOS' },
+    });
+  });
+
+  it('keeps an alert without a ride and without a place', async () => {
+    const general = { ...alert, ride_id: null, ride_status: null, vehicle_type: null, driver_id: null, sos_driver_id: null, vehicle_reg_no: null, driver_name: null, lat: null, lng: null };
+    const { service } = setup({ list: [general], live: { lat: 23.9, lng: 90.5, at: 1 } });
+
+    expect((await service.list(1, 10)).data[0]).toMatchObject({ ride: null, position: null });
   });
 });

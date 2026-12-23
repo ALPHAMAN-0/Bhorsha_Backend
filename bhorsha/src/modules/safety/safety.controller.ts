@@ -1,8 +1,11 @@
-import { Body, Controller, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { Roles } from '../../common/decorators/roles.decorator.js';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 import type { AuthUser } from '../../common/guards/auth-user.js';
 import { RateLimiter } from '../../common/rate-limit/rate-limiter.js';
+import { Role } from '../identity/entities/user.entity.js';
 import { RidesService } from '../trips/rides.service.js';
 import { SOS_EXAMPLES, SosLocationDto, TriggerSosDto } from './dto/trigger-sos.dto.js';
 import { SafetyService, type SosAlert } from './safety.service.js';
@@ -62,6 +65,19 @@ export class SafetyController {
   async triggerGeneralSos(@CurrentUser() user: AuthUser, @Body() dto: TriggerSosDto) {
     const ride = dto.ride_id ? await this.ridesService.findOne(user, dto.ride_id) : null;
     return this.limited(user.id, () => this.safetyService.triggerSos(user.id, ride, dto.lat, dto.lng));
+  }
+
+  @Get('sos')
+  @Roles(Role.ADMIN, Role.SUPPORT)
+  @ApiOperation({
+    summary: 'SOS alerts, newest first (Support, Admin)',
+    description:
+      'Who sent each alert with their phone number, the ride with its driver and plate at that moment, whether the email and the SMS ' +
+      "went out, and the position: the driver's live one while the ride is under way (DRIVER_LIVE), else where the SOS " +
+      'was sent (SOS), or null. New ones arrive on the ops socket as sos:alert.',
+  })
+  list(@Query() query: PaginationQueryDto) {
+    return this.safetyService.list(query.page, query.limit);
   }
 
   private limited(userId: number, send: () => Promise<SosAlert>): Promise<SosAlert> {

@@ -53,6 +53,12 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('TRUST_PROXY must be the number of proxies in front of the API, 0 to 9 (0: none)');
   }
 
+  // Anyone who knows it can pretend to be any address, so a short one is refused.
+  const gateway = config.WEB_GATEWAY_SECRET;
+  if (gateway !== undefined && gateway !== '' && !(typeof gateway === 'string' && gateway.length >= 32)) {
+    errors.push('WEB_GATEWAY_SECRET must have at least 32 characters, e.g. from: openssl rand -hex 32');
+  }
+
   // --- Money (S3, README §14): commission, the dues limit and change kept as ride credit ---
   const set = (key: string) => config[key] !== undefined && config[key] !== '';
   const tk = (value: unknown) => typeof value === 'string' && /^\d{1,7}(\.\d{1,2})?$/.test(value);
