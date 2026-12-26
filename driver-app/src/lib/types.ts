@@ -334,11 +334,20 @@ export interface PaperItem {
   review_note: string | null;
 }
 
+/** What was sent for a paper. */
+export interface PaperFile {
+  id: number;
+  file_name: string;
+  content_type: string;
+  uploaded_at: string;
+  reviewed_at: string | null;
+}
+
 export interface Papers {
   approved: number;
   required: number;
   checklist: PaperItem[];
-  documents: { id: number; file_name: string; content_type: string }[];
+  documents: PaperFile[];
 }
 
 export interface Vehicle {

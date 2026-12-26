@@ -123,24 +123,3 @@ export function ConfirmButton({
     </div>
   );
 }
-
-/** A page under Account: its heading and the way back. */
-export function SubPage({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <div>
-        <Link href="/account/" className="back">
-          ‹ Account
-        </Link>
-        <h1>{title}</h1>
-      </div>
-      {children}
-    </>
-  );
-}

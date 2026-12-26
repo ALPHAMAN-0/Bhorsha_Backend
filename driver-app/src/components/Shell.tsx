@@ -28,6 +28,18 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function TopBar() {
   const { profile, online } = useDriver();
+  const title = SUB_PAGES[plain(usePathname())];
+  if (title) {
+    return (
+      <header className="topbar sub">
+        <Link href="/account/" className="back" aria-label="Back to Account">
+          <Icon name="back" />
+        </Link>
+        <h1>{title}</h1>
+        <Sos />
+      </header>
+    );
+  }
   return (
     <header className="topbar">
       <span className="brand">Bhorsha Driver</span>
@@ -75,6 +87,14 @@ function Notices() {
   );
 }
 
+/** The pages under Account: the top bar shows their name and the way back. */
+const SUB_PAGES: Record<string, string> = {
+  '/papers': 'Documents',
+  '/vehicles': 'Your vehicles',
+  '/strikes': 'Strikes',
+  '/trips': 'Past rides',
+};
+
 const TABS: {
   href: string;
   label: string;
@@ -94,7 +114,7 @@ const TABS: {
     href: '/account/',
     label: 'Account',
     icon: 'person',
-    under: ['/papers', '/vehicles', '/strikes', '/trips'],
+    under: Object.keys(SUB_PAGES),
   },
 ];
 

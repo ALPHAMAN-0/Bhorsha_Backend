@@ -10,7 +10,13 @@ import {
   signedTk,
 } from './money';
 import { heldOffer, minutesWords, splitOpenRides } from './offers';
-import { fitWithin, paperGroups } from './papers';
+import {
+  fitWithin,
+  nextPaper,
+  paperDetail,
+  paperGroups,
+  rejectedNews,
+} from './papers';
 import {
   areaInSentence,
   areaWords,
@@ -33,6 +39,7 @@ import type {
   DropOff,
   JoinRequest,
   OpenRide,
+  PaperItem,
   Passenger,
   Payment,
   RouteOffer,
@@ -309,6 +316,63 @@ describe('places', () => {
 });
 
 describe('papers', () => {
+  const paper = (over: Partial<PaperItem> = {}): PaperItem => ({
+    type: 'TAX_TOKEN',
+    vehicle_id: 1,
+    status: 'APPROVED',
+    document_id: 5,
+    review_note: null,
+    ...over,
+  });
+  const document = {
+    id: 5,
+    file_name: 'tax.jpg',
+    content_type: 'image/jpeg',
+    uploaded_at: '2026-12-10T06:00:00Z',
+    reviewed_at: '2026-12-12T06:00:00Z',
+  };
+
+  it('say when each was sent or checked', () => {
+    expect(paperDetail(paper(), [document])).toBe('Checked 12 Dec');
+    expect(paperDetail(paper({ status: 'REJECTED' }), [document])).toBe(
+      'Checked 12 Dec',
+    );
+    expect(
+      paperDetail(paper({ status: 'PENDING' }), [
+        { ...document, reviewed_at: null },
+      ]),
+    ).toBe('Sent 10 Dec');
+  });
+
+  it('say so when one was not sent, and nothing when the file is not listed', () => {
+    const missing = paper({ status: 'MISSING', document_id: null });
+    expect(paperDetail(missing, [document])).toBe('Not sent yet');
+    expect(paperDetail(paper(), [])).toBeNull();
+  });
+
+  it('ask first for a rejected one, then for a missing one', () => {
+    const missing = paper({ status: 'MISSING', type: 'NATIONAL_ID' });
+    const rejected = paper({ status: 'REJECTED' });
+    expect(nextPaper([paper(), missing, rejected])).toBe(rejected);
+    expect(nextPaper([paper(), missing])).toBe(missing);
+    expect(nextPaper([paper(), paper({ status: 'PENDING' })])).toBeNull();
+  });
+
+  it('tell why one was rejected, or how many were', () => {
+    const rejected = paper({ status: 'REJECTED', review_note: 'Blurry' });
+    expect(rejectedNews([paper()])).toBeNull();
+    expect(rejectedNews([paper(), rejected])).toEqual({
+      title: 'Tax token rejected',
+      text: 'Blurry',
+    });
+    expect(rejectedNews([paper({ status: 'REJECTED' })])?.text).toBe(
+      'Send a clear new photo.',
+    );
+    expect(rejectedNews([rejected, rejected])?.title).toBe(
+      '2 documents rejected',
+    );
+  });
+
   it("puts the driver's papers first, then each vehicle's under its plate", () => {
     const item = (vehicle_id: number | null) => ({
       type: 'TAX_TOKEN' as const,
