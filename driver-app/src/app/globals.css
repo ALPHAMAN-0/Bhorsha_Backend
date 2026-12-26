@@ -1,19 +1,21 @@
 :root {
-  --brand: #0f766e;
+  --brand: #0b7266;
   --brand-dark: #115e59;
   --brand-pale: #ccfbf1;
   --danger: #b91c1c;
   --warn: #92400e;
   --warn-pale: #fef3c7;
-  --text: #1f2937;
-  --muted: #4b5563;
-  --line: #e5e7eb;
+  --text: #131a1a;
+  --muted: #4d5757;
+  --line: #eaeeee;
   /* The edge of a field must be seen in sunlight, so it is darker than a line. */
-  --field: #6b7280;
+  --field: #687373;
   --card: #ffffff;
   --page: #f3f4f6;
   --tap: 48px;
   font-family:
+    var(--font-latin),
+    var(--font-bangla),
     system-ui,
     -apple-system,
     'Segoe UI',
@@ -212,6 +214,188 @@ a {
 .banner.bad {
   background: #fee2e2;
   color: var(--danger);
+}
+
+/* ---------------------------------------- signing in, signing up, reset */
+
+/* Lighter than --field, and still 3:1 on white. */
+.auth {
+  --edge: #8a9595;
+  width: 100%;
+  max-width: 480px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 40px 24px 34px;
+  padding-top: calc(40px + env(safe-area-inset-top));
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  background: var(--card);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--brand);
+}
+
+.logo-name {
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.logo-name [lang='bn'] {
+  display: block;
+  color: var(--brand);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.auth label:has(input) {
+  margin-bottom: 0;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.auth h1 {
+  font-size: 1.5rem;
+  line-height: 1.3;
+}
+
+.auth h1 + p {
+  margin-top: 4px;
+}
+
+.auth-form > div:first-child {
+  margin-bottom: 16px;
+}
+
+.auth .lead {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.auth label {
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.auth .muted {
+  font-weight: 400;
+}
+
+.auth .hint {
+  margin-top: 8px;
+  color: var(--field);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.auth input {
+  min-height: 56px;
+  padding: 0 16px;
+  border-color: var(--edge);
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.auth input::placeholder {
+  color: var(--field);
+}
+
+.auth input:focus-visible,
+.auth .field:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px rgb(11 114 102 / 0.16);
+}
+
+/* A field with something beside what is typed: +880, or the eye. */
+.auth .field {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.auth .field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 54px;
+  border: none;
+}
+
+.auth .field input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.auth .prefix {
+  padding: 0 4px 0 16px;
+  border-right: 1px solid var(--line);
+  font-size: 1rem;
+  line-height: 24px;
+}
+
+.auth .prefix + input {
+  padding-left: 13px;
+}
+
+.auth button,
+.auth .button {
+  min-height: 56px;
+  border-radius: 28px;
+}
+
+.auth button.plain {
+  min-height: var(--tap);
+  border-radius: 8px;
+}
+
+.auth .field .eye {
+  min-width: 54px;
+  min-height: 54px;
+  padding: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--field);
+}
+
+.auth .outline {
+  background: var(--card);
+  border: 1.5px solid var(--edge);
+  color: var(--text);
+}
+
+.auth .forgot {
+  align-self: flex-end;
+  margin: -12px 0 -4px;
+  padding: 12px 0;
+  color: var(--brand);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.auth .other {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  text-align: center;
 }
 
 /* ---------------------------------------------------------------- blocks */

@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react';
+import { Logo } from '@/components/Logo';
 
-/** Logging in, signing up and a new password: nothing around the form but the name. */
+/** Signing in, signing up and a new password: nothing around the form but the logo. */
 export default function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <>
-      <header className="topbar">
-        <span className="brand">Bhorsha Driver</span>
-      </header>
-      <main className="shell">{children}</main>
-    </>
+    <main className="auth">
+      <Logo />
+      {children}
+    </main>
   );
 }
