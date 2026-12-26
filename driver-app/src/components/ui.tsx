@@ -40,6 +40,30 @@ export function TimeLeft({ seconds }: { seconds: number }) {
   );
 }
 
+const RING = 2 * Math.PI * 30;
+
+/** The same time left as a ring that empties, for a question that waits only seconds. */
+export function TimeRing({ seconds, of }: { seconds: number; of: number }) {
+  const left = of > 0 ? Math.min(1, Math.max(0, seconds / of)) : 0;
+  return (
+    <span className="ring" role="timer" aria-label={`${seconds} seconds left`}>
+      <svg viewBox="0 0 68 68" aria-hidden="true">
+        <circle cx="34" cy="34" r="30" />
+        <circle
+          cx="34"
+          cy="34"
+          r="30"
+          className="left"
+          strokeDasharray={`${left * RING} ${RING}`}
+        />
+      </svg>
+      <span aria-hidden="true">
+        {seconds < 60 ? seconds : formatWait(seconds)}
+      </span>
+    </span>
+  );
+}
+
 interface ConfirmProps {
   children: ReactNode;
   question: string;

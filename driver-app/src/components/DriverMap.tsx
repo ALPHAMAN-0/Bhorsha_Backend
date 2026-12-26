@@ -16,6 +16,8 @@ const CREDIT =
 const DHAKA: Point = { lat: 23.7806, lng: 90.407 };
 const CITY_ZOOM = 12;
 const STREET_ZOOM = 16;
+/** A drop-off is known only to about 1 km until the driver accepts. */
+const AREA_METRES = 750;
 
 const CAR = `<svg viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
   <circle cx="22" cy="22" r="22" fill="#0b7266" fill-opacity=".2"/>
@@ -29,8 +31,17 @@ interface Shown {
   map: Leaflet.Map;
 }
 
-/** Where the driver is. The map follows them until they drag it; the round button follows again. */
-export function DriverMap({ point }: { point: Point | null }) {
+/**
+ * Where the driver is. The map follows them until they drag it; the round button follows again.
+ * While a ride is offered it shows the area of the drop-off too.
+ */
+export function DriverMap({
+  point,
+  area,
+}: {
+  point: Point | null;
+  area: Point | null;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const car = useRef<Leaflet.Marker | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -91,10 +102,44 @@ export function DriverMap({ point }: { point: Point | null }) {
         })
         .addTo(map);
     }
-    if (following) {
-      map.setView([lat, lng], Math.max(map.getZoom(), STREET_ZOOM));
+    if (following && !area) {
+      map.setView([lat, lng], Math.max(map.getZoom(), STREET_ZOOM), {
+        animate: false,
+      });
     }
-  }, [shown, lat, lng, following]);
+  }, [shown, lat, lng, following, area]);
+
+  useEffect(() => {
+    if (!shown || !area) {
+      return;
+    }
+    const { leaflet, map } = shown;
+    const centre = leaflet.latLng(area.lat, area.lng);
+    const circle = leaflet
+      .circle(centre, {
+        radius: AREA_METRES,
+        color: '#131a1a',
+        weight: 2,
+        dashArray: '6 6',
+        fillOpacity: 0.12,
+        interactive: false,
+      })
+      .addTo(map);
+    const bounds = centre.toBounds(2 * AREA_METRES);
+    if (car.current) {
+      bounds.extend(car.current.getLatLng());
+    }
+    // The driver's name is over the top of the map, the offer over the lower half.
+    map.fitBounds(bounds, {
+      paddingTopLeft: [32, 88],
+      paddingBottomRight: [32, map.getSize().y * 0.45],
+      maxZoom: STREET_ZOOM,
+      animate: false, // seconds count: show it at once
+    });
+    return () => {
+      circle.remove();
+    };
+  }, [shown, area]);
 
   return (
     <div className="map">

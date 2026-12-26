@@ -11,7 +11,7 @@ import {
   signedTk,
   wholeTk,
 } from './money';
-import { heldOffer, minutesWords, splitOpenRides } from './offers';
+import { heldOffer, minutesWords, rideKind, splitOpenRides } from './offers';
 import {
   fitWithin,
   nextPaper,
@@ -86,6 +86,10 @@ describe('dispatch offers', () => {
   });
 
   it('show the pickup time in whole minutes', () => {
+    expect(rideKind({ isShared: false, seatsFree: 0 })).toBe('Solo ride');
+    expect(rideKind({ isShared: true, seatsFree: 1 })).toBe(
+      'Shared ride · 1 seat left',
+    );
     expect([10, 60, 170].map(minutesWords)).toEqual([
       '1 min',
       '1 min',

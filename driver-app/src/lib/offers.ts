@@ -1,3 +1,4 @@
+import { seatWords } from './rides';
 import type { Offer, OfferEnd, OpenRide } from './types';
 
 /** An offer and when it ends by this phone's clock. */
@@ -46,6 +47,16 @@ const END_WORDS: Record<OfferEnd, string> = {
 
 export function offerEndWords(reason: OfferEnd): string {
   return END_WORDS[reason] ?? END_WORDS.NO_DRIVERS;
+}
+
+/** "Solo ride", or "Shared ride · 2 seats left". */
+export function rideKind(ride: {
+  isShared: boolean;
+  seatsFree: number;
+}): string {
+  return ride.isShared
+    ? `Shared ride · ${seatWords(ride.seatsFree)} left`
+    : 'Solo ride';
 }
 
 /** "4 min" for 220 seconds: rounded up, at least 1. */

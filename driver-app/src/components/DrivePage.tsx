@@ -21,8 +21,16 @@ import { TodayStats } from './TodayStats';
 
 /** The driver's main page: the ride they are on, or the wait for the next one. */
 export function DrivePage() {
-  const { session, profile, ride, online, heartbeat, error, wantLocation } =
-    useDriver();
+  const {
+    session,
+    profile,
+    ride,
+    online,
+    heartbeat,
+    offers,
+    error,
+    wantLocation,
+  } = useDriver();
   const driverId = session.userId;
   const [finished, changeFinished] = useKept<FinishedSeat[]>(
     'finished',
@@ -104,7 +112,10 @@ export function DrivePage() {
       : null;
   return (
     <div className={online ? 'home online' : 'home'}>
-      <DriverMap point={heartbeat.point ?? lastSeen} />
+      <DriverMap
+        point={heartbeat.point ?? lastSeen}
+        area={offers.held?.offer.destinationArea ?? null}
+      />
       <div className="home-sheet">{page}</div>
     </div>
   );
