@@ -118,7 +118,17 @@ export function DrivePage() {
   // Riders of a ride taken over wait where it broke down, not at a stop: their card says where.
   const stop = ride && taken?.rideId !== ride.id ? nextStop(ride) : null;
   return (
-    <div className={ride ? 'home riding' : online ? 'home online' : 'home'}>
+    <div
+      className={
+        ride
+          ? stop?.isHere
+            ? 'home riding here'
+            : 'home riding'
+          : online
+            ? 'home online'
+            : 'home'
+      }
+    >
       <DriverMap
         point={heartbeat.point ?? lastSeen}
         area={offers.held?.offer.destinationArea}

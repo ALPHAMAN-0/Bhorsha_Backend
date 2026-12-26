@@ -54,7 +54,7 @@ export function DriverMap({
 }: {
   point: Point | null;
   area?: Point | null;
-  stop?: Pick<Stop, 'kind' | 'point'> | null;
+  stop?: Omit<Stop, 'passenger'> | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const car = useRef<Leaflet.Marker | null>(null);
@@ -144,6 +144,7 @@ export function DriverMap({
 
   // The ride is read again every few seconds: compare the place, not the object.
   const stopKind = stop?.kind;
+  const isHere = stop?.isHere;
   const stopLat = stop?.point.lat;
   const stopLng = stop?.point.lng;
   useEffect(() => {
@@ -189,6 +190,10 @@ export function DriverMap({
       });
     } else if (stopLat !== undefined && stopLng !== undefined) {
       const there = leaflet.latLng(stopLat, stopLng);
+      if (isHere) {
+        map.setView(there, STREET_ZOOM, { animate: false });
+        return;
+      }
       // Below: the link to directions.
       map.fitBounds(leaflet.latLngBounds(there, here ?? there), {
         paddingTopLeft: [40, 124],
@@ -201,7 +206,7 @@ export function DriverMap({
         animate: false,
       });
     }
-  }, [shown, height, lat, lng, following, area, stopLat, stopLng]);
+  }, [shown, height, lat, lng, following, area, isHere, stopLat, stopLng]);
 
   return (
     <div className="map">

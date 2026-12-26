@@ -1,11 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useAction } from '@/hooks/useAction';
-import { useNow } from '@/hooks/useNow';
 import { api } from '@/lib/client';
-import { formatWait, serverClock } from '@/lib/clock';
 import { dropOff, type FinishedSeat } from '@/lib/finished';
 import { areaInSentence, areaWords, distanceKm, kmWords } from '@/lib/places';
 import {
@@ -20,7 +18,6 @@ import {
   mapLink,
   nextPickup,
   nextStop,
-  noShowSecondsLeft,
   passengerWords,
   riderName,
   riderStars,
@@ -39,6 +36,7 @@ import {
   type TakenOver,
 } from './Handovers';
 import { Icon } from './Icon';
+import { NoShowButton, PinForm } from './PickupPin';
 import { ConfirmButton, ErrorText } from './ui';
 
 interface Props {
@@ -86,6 +84,7 @@ export function ActiveRide({
     if (ok && done) {
       say(done);
     }
+    return ok;
   }
 
   return (
@@ -184,7 +183,8 @@ interface ItemProps {
   busy: boolean;
   /** Why the last tap on this passenger's buttons was refused. */
   error: string | null;
-  act: (action: () => Promise<unknown>, done?: string) => Promise<void>;
+  /** Resolves to false when the API refused. */
+  act: (action: () => Promise<unknown>, done?: string) => Promise<boolean>;
   onDropped: (seat: FinishedSeat) => void;
   children: ReactNode;
 }
@@ -265,15 +265,18 @@ function PassengerItem({
         <>
           <PinForm
             name={name}
+            label={
+              ride.status === 'IN_PROGRESS' ? `Pick up ${name}` : 'Start trip'
+            }
             busy={busy}
+            error={error}
             onPin={(pin) =>
-              void act(
+              act(
                 () => api.pickup(ride.id, passenger.id, pin),
                 `${name} is on board.`,
               )
             }
           />
-          <ErrorText>{error}</ErrorText>
           <NoShowButton
             name={name}
             arrivedAt={passenger.arrived_at as string}
@@ -336,77 +339,5 @@ function Stops({ passenger }: { passenger: Passenger }) {
         </span>
       </li>
     </ul>
-  );
-}
-
-function PinForm({
-  name,
-  busy,
-  onPin,
-}: {
-  name: string;
-  busy: boolean;
-  onPin: (pin: string) => void;
-}) {
-  const [pin, setPin] = useState('');
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onPin(pin.trim());
-  }
-
-  return (
-    <form className="inline pin" onSubmit={submit}>
-      <label>
-        Ask {name} for the 4-digit PIN
-        <input
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={4}
-          pattern="\d{4}"
-          title="4 digits"
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          required
-        />
-      </label>
-      <button type="submit" disabled={busy}>
-        Pick up
-      </button>
-    </form>
-  );
-}
-
-/** The API allows it 5 minutes after "I have arrived" (R5). */
-function NoShowButton({
-  name,
-  arrivedAt,
-  busy,
-  onNoShow,
-}: {
-  name: string;
-  arrivedAt: string;
-  busy: boolean;
-  onNoShow: () => void;
-}) {
-  const now = useNow(serverClock.now);
-  const left = noShowSecondsLeft(arrivedAt, now);
-  if (left > 0) {
-    return (
-      <p className="muted">
-        If {name} does not come, you can leave in {formatWait(left)}.
-      </p>
-    );
-  }
-  return (
-    <ConfirmButton
-      question={`Leave without ${name}?`}
-      yes="Yes, leave"
-      no="No, wait"
-      disabled={busy}
-      onConfirm={onNoShow}
-    >
-      {name} did not come
-    </ConfirmButton>
   );
 }

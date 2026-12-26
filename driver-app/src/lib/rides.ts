@@ -115,6 +115,17 @@ export function isWaitingAtPickup(passenger: Passenger): boolean {
   return passenger.status === 'CONFIRMED' && Boolean(passenger.arrived_at);
 }
 
+export const PIN_LENGTH = 4;
+const BANGLA_ZERO = '০'.charCodeAt(0);
+
+/** The PIN in what the driver typed. A Bangla keyboard gives ০-৯. */
+export function pinDigits(typed: string): string {
+  return typed
+    .replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - BANGLA_ZERO))
+    .replace(/\D/g, '')
+    .slice(0, PIN_LENGTH);
+}
+
 /** Seconds until a no-show is allowed; 0 when it is allowed now. */
 export function noShowSecondsLeft(arrivedAt: string, now: number): number {
   return secondsUntil(Date.parse(arrivedAt) + NO_SHOW_WAIT_MS, now);

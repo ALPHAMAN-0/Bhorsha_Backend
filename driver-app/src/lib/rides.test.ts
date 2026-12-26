@@ -11,6 +11,7 @@ import {
   nextPickup,
   nextStop,
   noShowSecondsLeft,
+  pinDigits,
   rideNews,
   riderLabel,
   seatWords,
@@ -66,6 +67,17 @@ describe('nextStop', () => {
       'https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=23.78,90.42;23.8,90.41',
     );
     expect(directionsLink(null, pickup)).toBe(mapLink(pickup));
+  });
+});
+
+describe('pinDigits', () => {
+  it('keeps the first four digits, whatever else is typed or pasted', () => {
+    expect(pinDigits('4 7-1a29')).toBe('4712');
+    expect(pinDigits('PIN')).toBe('');
+  });
+
+  it('reads the digits of a Bangla keyboard', () => {
+    expect(pinDigits('৪৭১০')).toBe('4710');
   });
 });
 

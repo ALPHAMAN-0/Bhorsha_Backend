@@ -635,6 +635,12 @@ button.decline {
   height: 48dvh;
 }
 
+/* At the pickup: the PIN matters more than the map. */
+.here .map {
+  height: 26dvh;
+  min-height: 200px;
+}
+
 .map-box {
   height: 100%;
 }
@@ -1387,9 +1393,63 @@ button.plain {
   flex: 1;
 }
 
-.pin input {
+.pin {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  text-align: center;
+}
+
+.pin h3 {
   font-size: 1.25rem;
-  letter-spacing: 0.4em;
+}
+
+.pin .muted {
+  margin-top: -8px;
+}
+
+.pin-boxes {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* Over the boxes, which show its digits. */
+.pin-boxes input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  height: 100%;
+  opacity: 0;
+}
+
+.pin-boxes span {
+  width: 60px;
+  height: 68px;
+  border: 1px solid var(--field);
+  border-radius: 12px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 66px;
+}
+
+.pin-boxes input:focus ~ .next {
+  border: 2px solid var(--brand);
+  line-height: 64px;
+}
+
+.pin-boxes .empty {
+  color: var(--field);
+  font-weight: 400;
+}
+
+.pin-boxes.wrong span {
+  border-color: var(--danger);
+}
+
+.pin details .muted {
+  margin-top: 8px;
 }
 
 .chips {
