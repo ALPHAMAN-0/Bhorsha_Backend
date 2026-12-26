@@ -27,7 +27,7 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 function TopBar() {
-  const { session, profile, online, ride } = useDriver();
+  const { session, profile, online } = useDriver();
   const path = plain(usePathname());
   const title = SUB_PAGES[path];
   if (title) {
@@ -42,7 +42,7 @@ function TopBar() {
     );
   }
   // Over the map of the Drive page: who is driving, and SOS.
-  if (path === '' && !ride) {
+  if (path === '') {
     return (
       <header className="topbar over-map">
         <Link href="/account/" className="who">

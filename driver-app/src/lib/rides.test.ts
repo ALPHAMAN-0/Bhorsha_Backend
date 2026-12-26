@@ -4,21 +4,70 @@ import {
   canAskToShare,
   canCancel,
   canReportBreakdown,
+  directionsLink,
   formatTk,
   isWaitingAtPickup,
   mapLink,
   nextPickup,
+  nextStop,
   noShowSecondsLeft,
   rideNews,
   riderLabel,
   seatWords,
   statusNews,
+  stopFirst,
   takesJoinRequests,
 } from './rides';
 import { passenger, ride } from './testing';
 
 const ARRIVED = '2026-12-06T10:00:00Z';
 const onBoard = passenger({ status: 'PICKED_UP', arrived_at: ARRIVED });
+
+describe('nextStop', () => {
+  const pickup = { lat: 23.8, lng: 90.41 };
+  const drop = { lat: 23.78, lng: 90.42 };
+  const waiting = passenger({ id: 1, pickup, drop });
+
+  it('is the pickup until the rider is on board, then the drop-off', () => {
+    expect(nextStop(ride({ passengers: [waiting] }))).toEqual({
+      passenger: waiting,
+      kind: 'pickup',
+      point: pickup,
+      isHere: false,
+    });
+    const here = { ...waiting, arrived_at: ARRIVED };
+    expect(nextStop(ride({ passengers: [here] }))?.isHere).toBe(true);
+    const riding = { ...here, status: 'PICKED_UP' as const };
+    expect(nextStop(ride({ passengers: [riding] }))).toMatchObject({
+      kind: 'drop',
+      point: drop,
+    });
+  });
+
+  it('stays with the rider the driver has reached, then goes to who still waits', () => {
+    const riding = passenger({ id: 1, status: 'PICKED_UP', pickup, drop });
+    const far = passenger({ id: 2, pickup, drop });
+    const here = passenger({ id: 3, arrived_at: ARRIVED, pickup, drop });
+    const all = ride({ passengers: [riding, far, here] });
+    expect(nextStop(all)?.passenger.id).toBe(3);
+    expect(stopFirst(all).map((p) => p.id)).toEqual([3, 1, 2]);
+    expect(nextStop(ride({ passengers: [riding, far] }))?.passenger.id).toBe(2);
+  });
+
+  it('is nothing for a broken-down ride or when nobody is left', () => {
+    expect(
+      nextStop(ride({ status: 'AWAITING_HANDOVER', passengers: [waiting] })),
+    ).toBeNull();
+    expect(nextStop(ride({ passengers: [] }))).toBeNull();
+  });
+
+  it('links to directions from the driver, or to the place alone', () => {
+    expect(directionsLink(drop, pickup)).toBe(
+      'https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=23.78,90.42;23.8,90.41',
+    );
+    expect(directionsLink(null, pickup)).toBe(mapLink(pickup));
+  });
+});
 
 describe('activeRideOf', () => {
   it('finds the running ride this driver drives', () => {

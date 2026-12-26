@@ -631,6 +631,10 @@ button.decline {
   height: 64dvh;
 }
 
+.riding .map {
+  height: 48dvh;
+}
+
 .map-box {
   height: 100%;
 }
@@ -660,6 +664,134 @@ button.decline {
   background: var(--card);
   box-shadow: 0 4px 12px rgb(19 26 26 / 0.16);
   color: var(--text);
+}
+
+/* Over the map, just above the sheet: the way to the next stop. */
+.way {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 64px;
+  margin: -112px 16px 48px;
+  padding: 8px 20px;
+  border-radius: 16px;
+  background: #0b5a51;
+  box-shadow: 0 4px 12px rgb(19 26 26 / 0.24);
+  color: #fff;
+  text-decoration: none;
+}
+
+.way svg {
+  flex: none;
+}
+
+.way > span {
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.way strong,
+.way span span {
+  display: block;
+}
+
+.way strong {
+  font-size: 1.125rem;
+}
+
+.way span span {
+  overflow: hidden;
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.riding .round {
+  bottom: 124px;
+}
+
+.ride,
+.riders > li {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ride h2 {
+  font-size: 1.25rem;
+}
+
+.riders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.riders > li + li {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.rider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rider .avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 1.125rem;
+}
+
+.rider .doc-text .badge {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+}
+
+.chat-button {
+  position: relative;
+  flex: none;
+  width: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: #f3f5f5;
+  color: var(--text);
+}
+
+.count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 22px;
+}
+
+.said {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #edf4fe;
+  overflow-wrap: anywhere;
+}
+
+.said strong {
+  display: block;
+  color: #1c4490;
+  font-weight: 600;
+}
+
+.said span {
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 .home-sheet {
@@ -1073,21 +1205,6 @@ button.wide {
   border: 1px solid var(--line);
   border-radius: 8px;
   text-decoration: none;
-}
-
-.stops {
-  margin: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 8px;
-}
-
-.stops dt {
-  color: var(--muted);
-}
-
-.stops dd {
-  margin: 0;
 }
 
 .sums {

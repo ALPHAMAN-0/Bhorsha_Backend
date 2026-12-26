@@ -45,6 +45,42 @@ export function nextPickup(ride: Ride): Passenger | undefined {
     : ride.passengers.find((p) => p.status === 'CONFIRMED' && !p.arrived_at);
 }
 
+export interface Stop {
+  passenger: Passenger;
+  kind: 'pickup' | 'drop';
+  point: Point;
+  /** The driver said "I have arrived" here. */
+  isHere: boolean;
+}
+
+/** Where to drive now: the rider at the door, then who still waits, then the first drop-off. */
+export function nextStop(ride: Ride): Stop | null {
+  if (isBrokenDown(ride)) {
+    return null;
+  }
+  const here = ride.passengers.find(isWaitingAtPickup);
+  const waiting = here ?? nextPickup(ride);
+  const passenger =
+    waiting ?? ride.passengers.find((p) => p.status === 'PICKED_UP');
+  const point = waiting ? waiting.pickup : passenger?.drop;
+  return passenger && point
+    ? {
+        passenger,
+        kind: waiting ? 'pickup' : 'drop',
+        point,
+        isHere: here !== undefined,
+      }
+    : null;
+}
+
+/** The ride's riders, the one of the next stop on top. */
+export function stopFirst(ride: Ride): Passenger[] {
+  const first = nextStop(ride)?.passenger;
+  return first
+    ? [first, ...ride.passengers.filter((p) => p !== first)]
+    : ride.passengers;
+}
+
 /** The driver can cancel the whole ride only before anyone is on board. */
 export function canCancel(ride: Ride): boolean {
   return (
@@ -212,7 +248,14 @@ export function riderLabel(rider: Rider): string {
   return `${riderName(rider)} · ${riderStars(rider)}`;
 }
 
-/** A map of the stop, for turn-by-turn in the phone's map app. */
+/** A map of the stop. */
 export function mapLink(point: Point): string {
   return `https://www.openstreetmap.org/?mlat=${point.lat}&mlon=${point.lng}#map=17/${point.lat}/${point.lng}`;
+}
+
+/** The way there by road, turn by turn; only the place while the driver's own is not known. */
+export function directionsLink(from: Point | null, to: Point): string {
+  return from
+    ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${from.lat},${from.lng};${to.lat},${to.lng}`
+    : mapLink(to);
 }

@@ -123,8 +123,8 @@ src/
 - The Android build with Capacitor, and with it: location and offers while the
   phone is locked, push messages, and the login in the phone's secure storage
   (now `localStorage`). Until then the page must stay open.
-- The ride on the map: the Drive page shows only the driver, and each stop opens
-  in OpenStreetMap. The map uses OpenStreetMap's own free tiles, which are for
+- The route on the map: it shows the driver and the next stop, and the way there
+  opens in OpenStreetMap. The map uses OpenStreetMap's own free tiles, which are for
   light use only: a real launch needs a paid map or our own tile server.
 - Address search: places come from a list of known areas in Dhaka, or a typed
   latitude and longitude.
