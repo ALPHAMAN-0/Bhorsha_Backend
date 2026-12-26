@@ -16,7 +16,7 @@ who wants to join comes up on any page, with the seconds left to answer.
 | Screen | What a driver does there | API |
 |---|---|---|
 | `/login` `/signup` `/reset` | Log in. Sign up, or set a new password, with a code sent by text. Riders and staff are turned away. | `POST /auth/login`, `/auth/otp`, `/auth/register`, `/auth/password/reset` |
-| **Drive** `/` | Go online or offline. The location goes out every 10 s, and every 4 s on a ride. | `PATCH /drivers/me/status`, `PUT /drivers/me/location` |
+| **Drive** `/` | A map with the driver on it, today's cash and what is owed. Go online or offline. The location goes out every 10 s, and every 4 s on a ride. | `PATCH /drivers/me/status`, `PUT /drivers/me/location` |
 | ↳ ride offer | Fare, trip, time to the pickup, rough destination, 12 s to **Accept** or **Decline**. With dispatch off in the API, a list of the open rides nearby instead. | `GET /rides/open`, `POST /rides/:id/accept`, `POST /dispatch/offers/:id/decline` |
 | ↳ on a ride | **I have arrived**, pick up with the rider's 4-digit PIN, drop off, no-show after 5 minutes, cancel before anyone is on board, a chat with each rider, map links. | `GET /rides/my`, `POST /rides/:id/arrive`, `…/passengers/:pid/pickup`, `…/dropoff`, `…/no-show`, `/rides/:id/cancel`, `/rides/:id/chat` |
 | ↳ after a drop-off | The cash to take, change that could not be given, stars for the rider. | `POST …/passengers/:pid/change`, `POST /ratings` |
@@ -123,7 +123,9 @@ src/
 - The Android build with Capacitor, and with it: location and offers while the
   phone is locked, push messages, and the login in the phone's secure storage
   (now `localStorage`). Until then the page must stay open.
-- A map inside the app: each stop opens in OpenStreetMap.
+- The ride on the map: the Drive page shows only the driver, and each stop opens
+  in OpenStreetMap. The map uses OpenStreetMap's own free tiles, which are for
+  light use only: a real launch needs a paid map or our own tile server.
 - Address search: places come from a list of known areas in Dhaka, or a typed
   latitude and longitude.
 - Bangla: the app is in English only.

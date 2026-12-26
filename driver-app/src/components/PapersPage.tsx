@@ -28,6 +28,7 @@ import type {
   PaperType,
   Vehicle,
 } from '@/lib/types';
+import { useDriver } from './DriverProvider';
 import { Icon, type IconName } from './Icon';
 import { ErrorText } from './ui';
 
@@ -65,6 +66,7 @@ function Checklist({
   vehicles: Vehicle[];
   onSent: () => Promise<void>;
 }) {
+  const { profile } = useDriver();
   const { approved, required, checklist, documents } = papers;
   const rejected = rejectedNews(checklist);
   const next = nextPaper(checklist);
@@ -81,9 +83,11 @@ function Checklist({
           max={required}
         />
         <p>
-          {approved < required
-            ? `You can go online once all ${required} are approved.`
-            : 'All your documents are approved.'}
+          {approved >= required
+            ? 'All your documents are approved.'
+            : profile?.verification === 'VERIFIED'
+              ? 'You can go online. Send a clear photo or a PDF of what is left.'
+              : `You can go online once all ${required} are approved.`}
         </p>
       </section>
       {rejected && (

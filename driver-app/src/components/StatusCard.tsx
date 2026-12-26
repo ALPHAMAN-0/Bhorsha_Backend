@@ -5,6 +5,7 @@ import { useAction } from '@/hooks/useAction';
 import type { Heartbeat } from '@/hooks/useHeartbeat';
 import { areaWords } from '@/lib/places';
 import { useDriver } from './DriverProvider';
+import { Icon } from './Icon';
 import { PlacePicker } from './PlacePicker';
 import { ErrorText } from './ui';
 
@@ -18,7 +19,7 @@ export function StatusCard() {
   const verified = profile.verification === 'VERIFIED';
 
   return (
-    <section className="card">
+    <section className={ride ? 'card' : 'status'}>
       <h2>{online ? 'You are online' : 'You are offline'}</h2>
       {!verified && (
         <p className="notice">
@@ -29,19 +30,24 @@ export function StatusCard() {
         </p>
       )}
       {!online && verified && (
-        <p className="muted">Go online to get rides near you.</p>
+        <p className="muted">Go online to start getting ride requests.</p>
       )}
       <button
         type="button"
-        className={online ? 'secondary' : undefined}
+        className={online ? 'secondary wide' : 'wide'}
         disabled={busy || (!online && !verified)}
         onClick={() => void run(() => setStatus(online ? 'OFFLINE' : 'ONLINE'))}
       >
+        <Icon name="power" />
         {online ? 'Go offline' : 'Go online'}
       </button>
       <ErrorText>{error}</ErrorText>
-      {(online || ride) && <LocationLine heartbeat={heartbeat} />}
-      <DemoLocation />
+      {online || ride ? (
+        <LocationLine heartbeat={heartbeat} />
+      ) : (
+        verified &&
+        heartbeat.gpsError && <p className="notice">{heartbeat.gpsError}</p>
+      )}
     </section>
   );
 }
@@ -78,7 +84,7 @@ function LocationLine({ heartbeat }: { heartbeat: Heartbeat }) {
 }
 
 /** For a laptop with no GPS: choose where the "car" is. */
-function DemoLocation() {
+export function DemoLocation() {
   const { demoPlace, setDemoPlace } = useDriver();
   return (
     <details>

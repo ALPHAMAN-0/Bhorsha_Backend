@@ -165,22 +165,32 @@ a {
   position: relative;
   flex: 1;
   max-width: 96px;
-  min-height: 60px;
+  min-height: 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  border-top: 3px solid transparent;
+  gap: 4px;
   color: var(--muted);
   font-size: 0.75rem;
+  font-weight: 600;
   text-decoration: none;
 }
 
 .tabs a.here {
-  border-top-color: var(--brand);
-  color: var(--brand-dark);
-  font-weight: 700;
+  color: var(--brand);
+}
+
+.tab-icon {
+  width: 56px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+}
+
+.here .tab-icon {
+  background: #eef8f6;
 }
 
 .tabs a:focus-visible {
@@ -416,6 +426,244 @@ a {
   text-align: center;
 }
 
+/* -------------------------------------------------- the map and the sheet */
+
+.topbar.over-map {
+  margin-bottom: calc(-72px - env(safe-area-inset-top));
+  height: calc(72px + env(safe-area-inset-top));
+  background: none;
+  border: none;
+  pointer-events: none;
+}
+
+.over-map > * {
+  pointer-events: auto;
+}
+
+.over-map .sos {
+  border-radius: 28px;
+  box-shadow: 0 4px 12px rgb(19 26 26 / 0.16);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 70%;
+  min-height: 56px;
+  padding: 8px 24px 8px 8px;
+  border-radius: 28px;
+  background: var(--card);
+  box-shadow: 0 4px 12px rgb(19 26 26 / 0.12);
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.who > :last-child {
+  min-width: 0;
+}
+
+.who strong {
+  display: block;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #d4efea;
+  color: #0b4b45;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.shell:has(.home) {
+  position: relative;
+  padding: 0;
+  gap: 0;
+}
+
+/* News lies over the map, under the driver's name. */
+.shell:has(.home) .notices {
+  position: absolute;
+  inset: calc(80px + env(safe-area-inset-top)) 16px auto;
+  z-index: 1;
+  margin: 0;
+}
+
+.home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Leaflet stacks its own parts up to 1000: isolation keeps them under the page's. */
+.map {
+  position: relative;
+  isolation: isolate;
+  height: 52dvh;
+  min-height: 260px;
+  background: #eff2ef;
+}
+
+.map-box {
+  height: 100%;
+}
+
+/* Softer than OpenStreetMap's own colours, so the car stands out. */
+.map .leaflet-tile-pane {
+  filter: saturate(0.55) brightness(1.04);
+}
+
+/* The sheet covers the last 24px of the map. */
+.map .leaflet-bottom {
+  bottom: 24px;
+}
+
+.map .leaflet-control-attribution {
+  font: 0.6875rem/1.5 inherit;
+}
+
+.round {
+  position: absolute;
+  right: 16px;
+  bottom: 40px;
+  z-index: 1000;
+  width: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 4px 12px rgb(19 26 26 / 0.16);
+  color: var(--text);
+}
+
+.home-sheet {
+  position: relative;
+  flex: 1;
+  margin-top: -24px;
+  padding: 28px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-radius: 24px 24px 0 0;
+  background: var(--card);
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.status h2 {
+  font-size: 1.25rem;
+}
+
+.status h2 + .muted {
+  margin-top: -8px;
+  font-size: 0.9375rem;
+}
+
+button.wide {
+  min-height: 56px;
+  gap: 8px;
+  border-radius: 28px;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.heading .plain {
+  align-self: flex-start;
+  margin: -12px 0 -8px 48px;
+  color: var(--brand);
+  font-size: 0.8125rem;
+}
+
+/* The track is 52 by 32; the part that can be tapped is taller. */
+.switch {
+  flex: none;
+  width: 52px;
+  padding: 0;
+  justify-content: flex-start;
+  background: linear-gradient(var(--field), var(--field)) center / 52px 32px
+    no-repeat;
+  border-radius: 16px;
+  clip-path: inset(8px 0 round 16px);
+}
+
+.switch::before {
+  content: '';
+  width: 26px;
+  height: 26px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 0.15s;
+}
+
+.switch[aria-checked='true'] {
+  background-image: linear-gradient(var(--brand), var(--brand));
+}
+
+.switch[aria-checked='true']::before {
+  translate: 20px;
+}
+
+.stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f3f5f5;
+}
+
+.stats dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.stats dd {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
 /* ------------------------------------------------------------- documents */
 
 .shell:has(.docs) {
@@ -568,7 +816,7 @@ a {
 /* What to send next, in reach of the thumb just above the tabs. */
 .docs-next {
   position: sticky;
-  bottom: calc(61px + env(safe-area-inset-bottom));
+  bottom: calc(65px + env(safe-area-inset-bottom));
   margin-top: auto;
   padding: 12px 0;
   background: var(--card);

@@ -6,6 +6,7 @@ import { type FinishedSeat, withSeat } from '@/lib/finished';
 import { isBrokenDown } from '@/lib/rides';
 import { ActiveRide } from './ActiveRide';
 import { useDriver } from './DriverProvider';
+import { DriverMap } from './DriverMap';
 import { FinishedSeats } from './FinishedSeats';
 import {
   HandoverWatch,
@@ -15,11 +16,13 @@ import {
 } from './Handovers';
 import { HeadingHomeCard } from './HeadingHomeCard';
 import { OpenRequests } from './OpenRequests';
-import { StatusCard } from './StatusCard';
+import { DemoLocation, StatusCard } from './StatusCard';
+import { TodayStats } from './TodayStats';
 
 /** The driver's main page: the ride they are on, or the wait for the next one. */
 export function DrivePage() {
-  const { session, profile, ride, online, heartbeat, error } = useDriver();
+  const { session, profile, ride, online, heartbeat, error, wantLocation } =
+    useDriver();
   const driverId = session.userId;
   const [finished, changeFinished] = useKept<FinishedSeat[]>(
     'finished',
@@ -47,9 +50,14 @@ export function DrivePage() {
     }
   }, [brokenRideId, changeBreakdown]);
 
-  return (
+  // The map shows the driver before they go online too; only then does the location go out.
+  useEffect(() => wantLocation(), [wantLocation]);
+
+  const page = (
     <>
-      <h1>Hi, {session.name.split(' ')[0]}</h1>
+      <h1 className={ride ? undefined : 'sr-only'}>
+        Hi, {session.name.split(' ')[0]}
+      </h1>
       {!profile && !error && <p className="muted">Loading…</p>}
 
       <FinishedSeats
@@ -82,7 +90,22 @@ export function DrivePage() {
       )}
       {isWaiting && <OpenRequests />}
       <StatusCard />
-      {online && !ride && <HeadingHomeCard />}
+      {profile && !ride && <HeadingHomeCard />}
+      {profile && !ride && <TodayStats />}
+      {profile && <DemoLocation />}
     </>
+  );
+  if (ride) {
+    return page;
+  }
+  const lastSeen =
+    profile?.lastLat != null && profile.lastLng != null
+      ? { lat: profile.lastLat, lng: profile.lastLng }
+      : null;
+  return (
+    <div className="home">
+      <DriverMap point={heartbeat.point ?? lastSeen} />
+      <div className="home-sheet">{page}</div>
+    </div>
   );
 }

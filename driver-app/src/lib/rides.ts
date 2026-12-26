@@ -182,6 +182,13 @@ export function formatTk(amount: number): string {
   return `Tk ${amount.toFixed(2)}`;
 }
 
+/** "KH" for Karim Hossain. */
+export function initials(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean);
+  const ends = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return ends.map((word) => word[0].toUpperCase()).join('');
+}
+
 /** "1 seat", "2 seats". */
 export function seatWords(seats: number): string {
   return `${seats} ${seats === 1 ? 'seat' : 'seats'}`;

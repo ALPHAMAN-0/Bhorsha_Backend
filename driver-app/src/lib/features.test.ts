@@ -3,11 +3,13 @@ import { lastId, mergeMessages, unreadCount } from './chat';
 import { ApiError } from './api';
 import { dropOff, finishedSeat, seatsEndedSince, withSeat } from './finished';
 import {
+  balanceWords,
   checkoutStatus,
   entryWords,
   periodStart,
   returnedPayment,
   signedTk,
+  wholeTk,
 } from './money';
 import { heldOffer, minutesWords, splitOpenRides } from './offers';
 import {
@@ -32,6 +34,7 @@ import {
   requestsToAnswer,
 } from './sharing';
 import { appealWords, strikeWords } from './strikes';
+import { initials } from './rides';
 import { joinRequest, offer, passenger, ride } from './testing';
 import type {
   Appeal,
@@ -395,6 +398,29 @@ describe('papers', () => {
   it('shrinks a big photo and never enlarges a small one', () => {
     expect(fitWithin(4000, 3000, 1600)).toEqual({ width: 1600, height: 1200 });
     expect(fitWithin(800, 600, 1600)).toEqual({ width: 800, height: 600 });
+  });
+});
+
+describe('the home page', () => {
+  it('shows whole taka, short enough for a small box', () => {
+    expect([0, 1240.4, 25999.5, -30].map(wholeTk)).toEqual([
+      'Tk 0',
+      'Tk 1,240',
+      'Tk 26,000',
+      '−Tk 30',
+    ]);
+  });
+
+  it('says who owes whom', () => {
+    expect(balanceWords(-120)).toEqual({ label: 'You owe', amountTk: 120 });
+    expect(balanceWords(80)).toEqual({ label: 'We owe you', amountTk: 80 });
+    expect(balanceWords(0)).toEqual({ label: 'You owe', amountTk: 0 });
+  });
+
+  it('makes initials from any name', () => {
+    expect(
+      ['Karim Hossain', ' karim ', 'Md. Abdul Karim', ''].map(initials),
+    ).toEqual(['KH', 'K', 'MK', '']);
   });
 });
 
