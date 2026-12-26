@@ -39,6 +39,7 @@ export function DriverMap({ point }: { point: Point | null }) {
   // Leaflet needs a browser, so it is not part of the page that the build writes.
   useEffect(() => {
     let map: Leaflet.Map | null = null;
+    let resized: ResizeObserver | null = null;
     let gone = false;
     void import('leaflet').then((leaflet) => {
       if (gone || !box.current) {
@@ -54,10 +55,15 @@ export function DriverMap({ point }: { point: Point | null }) {
       map.attributionControl.setPosition('bottomleft').setPrefix(false);
       leaflet.tileLayer(TILES, { attribution: CREDIT, maxZoom: 19 }).addTo(map);
       map.on('dragstart', () => setFollowing(false));
+      // The map is taller while online. Leaflet only notices when the window changes.
+      const made = map;
+      resized = new ResizeObserver(() => made.invalidateSize());
+      resized.observe(box.current);
       setShown({ leaflet, map });
     });
     return () => {
       gone = true;
+      resized?.disconnect();
       map?.remove();
       car.current = null;
     };

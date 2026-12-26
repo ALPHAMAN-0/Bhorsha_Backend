@@ -516,6 +516,10 @@ a {
   background: #eff2ef;
 }
 
+.online .map {
+  height: 64dvh;
+}
+
 .map-box {
   height: 100%;
 }
@@ -572,6 +576,36 @@ a {
 .status h2 + .muted {
   margin-top: -8px;
   font-size: 0.9375rem;
+}
+
+/* We are looking: a bar that runs, since nobody knows how long it takes. */
+.looking {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.looking::before {
+  content: '';
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--brand);
+  animation: looking 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes looking {
+  to {
+    translate: 186%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .looking::before {
+    animation: none;
+  }
 }
 
 button.wide {
@@ -1075,6 +1109,12 @@ button:disabled {
 
 .secondary {
   background: var(--line);
+  color: var(--text);
+}
+
+.outline {
+  border: 1.5px solid var(--field);
+  background: var(--card);
   color: var(--text);
 }
 

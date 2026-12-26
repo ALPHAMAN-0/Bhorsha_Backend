@@ -103,7 +103,7 @@ export function DrivePage() {
       ? { lat: profile.lastLat, lng: profile.lastLng }
       : null;
   return (
-    <div className="home">
+    <div className={online ? 'home online' : 'home'}>
       <DriverMap point={heartbeat.point ?? lastSeen} />
       <div className="home-sheet">{page}</div>
     </div>

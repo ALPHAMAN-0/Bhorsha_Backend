@@ -9,7 +9,8 @@ import { ErrorText } from './ui';
 
 /**
  * While the driver waits. With dispatch on, a ride comes up as an offer at the bottom of the
- * screen; with it off, the open rides nearby are listed here to choose from.
+ * screen; with it off, the open rides nearby are listed here to choose from. With none, the
+ * status below already says that we are looking.
  */
 export function OpenRequests() {
   const { offers, refresh, say } = useDriver();
@@ -27,40 +28,37 @@ export function OpenRequests() {
     }
   }
 
+  const problem = <ErrorText>{error ?? offers.error}</ErrorText>;
+  if (offers.list.length === 0) {
+    return problem;
+  }
   return (
     <section className="card">
       <h2>Rides near you</h2>
-      <ErrorText>{error ?? offers.error}</ErrorText>
-      {offers.list.length === 0 ? (
-        <p className="muted">
-          No ride yet. When there is one, it comes up here with a few seconds to
-          answer.
-        </p>
-      ) : (
-        <ul className="list">
-          {offers.list.map((ride) => (
-            <li key={ride.rideId}>
-              <div className="row">
-                <strong>{formatTk(ride.fareTk)}</strong>
-                <span>Pickup {kmWords(ride.distanceKm)} away</span>
-              </div>
-              <span className="muted">
-                {vehicleWords(ride.vehicleType)} ·{' '}
-                {ride.isShared
-                  ? `shared, ${seatWords(ride.seatsFree)} left`
-                  : 'one rider only'}
-              </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void accept(ride.rideId)}
-              >
-                Accept
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {problem}
+      <ul className="list">
+        {offers.list.map((ride) => (
+          <li key={ride.rideId}>
+            <div className="row">
+              <strong>{formatTk(ride.fareTk)}</strong>
+              <span>Pickup {kmWords(ride.distanceKm)} away</span>
+            </div>
+            <span className="muted">
+              {vehicleWords(ride.vehicleType)} ·{' '}
+              {ride.isShared
+                ? `shared, ${seatWords(ride.seatsFree)} left`
+                : 'one rider only'}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void accept(ride.rideId)}
+            >
+              Accept
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

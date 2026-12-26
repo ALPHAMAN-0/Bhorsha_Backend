@@ -11,16 +11,31 @@ import { ErrorText } from './ui';
 
 /** The online/offline switch, and where the app says the driver is. */
 export function StatusCard() {
-  const { profile, online, setStatus, heartbeat, ride } = useDriver();
+  const { profile, online, setStatus, heartbeat, ride, offers } = useDriver();
   const { busy, error, run } = useAction();
   if (!profile) {
     return null;
   }
   const verified = profile.verification === 'VERIFIED';
+  // Rides come only to a driver whose location went out.
+  const looking =
+    online &&
+    !ride &&
+    heartbeat.lastSentAt !== null &&
+    !heartbeat.sendError &&
+    !offers.error;
 
   return (
     <section className={ride ? 'card' : 'status'}>
-      <h2>{online ? 'You are online' : 'You are offline'}</h2>
+      <h2>
+        {looking
+          ? 'Looking for rides nearby'
+          : online
+            ? 'You are online'
+            : 'You are offline'}
+      </h2>
+      {(online || ride) && <LocationLine heartbeat={heartbeat} />}
+      {looking && <div className="looking" aria-hidden="true" />}
       {!verified && (
         <p className="notice">
           {profile.verification === 'REJECTED'
@@ -34,7 +49,7 @@ export function StatusCard() {
       )}
       <button
         type="button"
-        className={online ? 'secondary wide' : 'wide'}
+        className={online ? 'outline wide' : 'wide'}
         disabled={busy || (!online && !verified)}
         onClick={() => void run(() => setStatus(online ? 'OFFLINE' : 'ONLINE'))}
       >
@@ -42,11 +57,8 @@ export function StatusCard() {
         {online ? 'Go offline' : 'Go online'}
       </button>
       <ErrorText>{error}</ErrorText>
-      {online || ride ? (
-        <LocationLine heartbeat={heartbeat} />
-      ) : (
-        verified &&
-        heartbeat.gpsError && <p className="notice">{heartbeat.gpsError}</p>
+      {!online && !ride && verified && heartbeat.gpsError && (
+        <p className="notice">{heartbeat.gpsError}</p>
       )}
     </section>
   );
