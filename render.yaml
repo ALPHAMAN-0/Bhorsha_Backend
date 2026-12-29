@@ -54,8 +54,9 @@ services:
         value: "12"
       # The request log and the per-network login limits read the client IP through Render's proxy.
       # Production refuses to start without it. Check the value: bhorsha/doc/DEPLOY.md, "Client IP addresses".
+      # With 1, the API saw an address inside Render (10.x) for every client.
       - key: TRUST_PROXY
-        value: "1"
+        value: "3"
       # Optional: the same value as WEB_GATEWAY_SECRET in the web app's settings (openssl rand -hex 32).
       # With it, the limits per network count the web app's visitors one by one, not its server.
       - key: WEB_GATEWAY_SECRET
