@@ -2,7 +2,8 @@
 # The database is not here. It runs on Neon (free Postgres); see bhorsha/doc/DEPLOY.md.
 #
 # Render dashboard -> New -> Blueprint -> pick this repo. Render asks for every
-# value marked `sync: false` (the Neon connection details).
+# value marked `sync: false` (the Neon connection details). After a change here:
+# bhorsha/doc/DEPLOY.md, "Change a setting".
 services:
   - type: web
     name: bhorsha-api
@@ -52,9 +53,9 @@ services:
       # The design value is 12. Raise it (e.g. 600) for Swagger demos.
       - key: RIDER_REQUEST_TTL_SECONDS
         value: "12"
-      # The request log and the per-network login limits read the client IP through Render's proxy.
-      # Production refuses to start without it. Check the value: bhorsha/doc/DEPLOY.md, "Client IP addresses".
-      # With 1, the API saw an address inside Render (10.x) for every client.
+      # The request log and the per-network login limits read the client IP through the proxies of
+      # Cloudflare and Render. Production refuses to start without it. 3 was measured, and a forged
+      # address is not believed: bhorsha/doc/DEPLOY.md, "Client IP addresses".
       - key: TRUST_PROXY
         value: "3"
       # Optional: the same value as WEB_GATEWAY_SECRET in the web app's settings (openssl rand -hex 32).
