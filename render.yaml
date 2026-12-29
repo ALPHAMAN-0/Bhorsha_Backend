@@ -105,8 +105,8 @@ services:
       # (rediss://default:<password>@<host>:6379).
       - key: REDIS_URL
         sync: false
-      # Browser origins allowed to call the API (CORS), separated by commas: the web app (its live
-      # connection) and the driver app (every call), both on Vercel.
+      # Browser origins allowed to call the API (CORS), separated by commas: the web app and the support
+      # app (their live connection) and the driver app (every call), all on Vercel.
       # Required in production: the API refuses to start without it (there is no localhost fallback).
       - key: CORS_ORIGINS
-        value: https://bhorsha-frontend.vercel.app,https://bhorsha-driver-app.vercel.app
+        value: https://bhorsha-frontend.vercel.app,https://bhorsha-driver-app.vercel.app,https://bhorsha-support-app.vercel.app

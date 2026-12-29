@@ -72,7 +72,7 @@ Values in the shell win over your local `.env`, so this goes to Neon, not to Doc
    | `WEB_GATEWAY_SECRET` | The same value as in the settings of the web app's server (`openssl rand -hex 32`). With it, the limits per network count each visitor of the web app, not its server |
    | `REDIS_URL` | The `rediss://` address of a Redis. Without it, live locations stay in the API's memory, which is right for one instance |
 
-   `render.yaml` sets everything else, also the addresses of the web app and the driver app on Vercel (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`): they are public, so they are no secrets. Render generates `JWT_ACCESS_SECRET` itself.
+   `render.yaml` sets everything else, also the addresses of the web app, the driver app and the support app on Vercel (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`): they are public, so they are no secrets. Render generates `JWT_ACCESS_SECRET` itself.
 
    Render asks only when it creates the service. In a service that already exists it [ignores new `sync: false` values](https://render.com/docs/blueprint-spec), so add those by hand under **Environment**.
 4. Click **Apply**. The first build takes a few minutes.
