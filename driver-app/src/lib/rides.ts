@@ -45,6 +45,42 @@ export function nextPickup(ride: Ride): Passenger | undefined {
     : ride.passengers.find((p) => p.status === 'CONFIRMED' && !p.arrived_at);
 }
 
+export interface Stop {
+  passenger: Passenger;
+  kind: 'pickup' | 'drop';
+  point: Point;
+  /** The driver said "I have arrived" here. */
+  isHere: boolean;
+}
+
+/** Where to drive now: the rider at the door, then who still waits, then the first drop-off. */
+export function nextStop(ride: Ride): Stop | null {
+  if (isBrokenDown(ride)) {
+    return null;
+  }
+  const here = ride.passengers.find(isWaitingAtPickup);
+  const waiting = here ?? nextPickup(ride);
+  const passenger =
+    waiting ?? ride.passengers.find((p) => p.status === 'PICKED_UP');
+  const point = waiting ? waiting.pickup : passenger?.drop;
+  return passenger && point
+    ? {
+        passenger,
+        kind: waiting ? 'pickup' : 'drop',
+        point,
+        isHere: here !== undefined,
+      }
+    : null;
+}
+
+/** The ride's riders, the one of the next stop on top. */
+export function stopFirst(ride: Ride): Passenger[] {
+  const first = nextStop(ride)?.passenger;
+  return first
+    ? [first, ...ride.passengers.filter((p) => p !== first)]
+    : ride.passengers;
+}
+
 /** The driver can cancel the whole ride only before anyone is on board. */
 export function canCancel(ride: Ride): boolean {
   return (
@@ -77,6 +113,17 @@ export function takesJoinRequests(ride: Ride): boolean {
 /** The driver is at this rider's pickup and can take the PIN. */
 export function isWaitingAtPickup(passenger: Passenger): boolean {
   return passenger.status === 'CONFIRMED' && Boolean(passenger.arrived_at);
+}
+
+export const PIN_LENGTH = 4;
+const BANGLA_ZERO = '০'.charCodeAt(0);
+
+/** The PIN in what the driver typed. A Bangla keyboard gives ০-৯. */
+export function pinDigits(typed: string): string {
+  return typed
+    .replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - BANGLA_ZERO))
+    .replace(/\D/g, '')
+    .slice(0, PIN_LENGTH);
 }
 
 /** Seconds until a no-show is allowed; 0 when it is allowed now. */
@@ -182,6 +229,13 @@ export function formatTk(amount: number): string {
   return `Tk ${amount.toFixed(2)}`;
 }
 
+/** "KH" for Karim Hossain. */
+export function initials(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean);
+  const ends = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return ends.map((word) => word[0].toUpperCase()).join('');
+}
+
 /** "1 seat", "2 seats". */
 export function seatWords(seats: number): string {
   return `${seats} ${seats === 1 ? 'seat' : 'seats'}`;
@@ -205,7 +259,14 @@ export function riderLabel(rider: Rider): string {
   return `${riderName(rider)} · ${riderStars(rider)}`;
 }
 
-/** A map of the stop, for turn-by-turn in the phone's map app. */
+/** A map of the stop. */
 export function mapLink(point: Point): string {
   return `https://www.openstreetmap.org/?mlat=${point.lat}&mlon=${point.lng}#map=17/${point.lat}/${point.lng}`;
+}
+
+/** The way there by road, turn by turn; only the place while the driver's own is not known. */
+export function directionsLink(from: Point | null, to: Point): string {
+  return from
+    ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${from.lat},${from.lng};${to.lat},${to.lng}`
+    : mapLink(to);
 }

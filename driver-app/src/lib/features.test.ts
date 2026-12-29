@@ -3,14 +3,22 @@ import { lastId, mergeMessages, unreadCount } from './chat';
 import { ApiError } from './api';
 import { dropOff, finishedSeat, seatsEndedSince, withSeat } from './finished';
 import {
+  balanceWords,
   checkoutStatus,
   entryWords,
   periodStart,
   returnedPayment,
   signedTk,
+  wholeTk,
 } from './money';
-import { heldOffer, minutesWords, splitOpenRides } from './offers';
-import { fitWithin, paperGroups } from './papers';
+import { heldOffer, minutesWords, rideKind, splitOpenRides } from './offers';
+import {
+  fitWithin,
+  nextPaper,
+  paperDetail,
+  paperGroups,
+  rejectedNews,
+} from './papers';
 import {
   areaInSentence,
   areaWords,
@@ -26,6 +34,7 @@ import {
   requestsToAnswer,
 } from './sharing';
 import { appealWords, strikeWords } from './strikes';
+import { initials } from './rides';
 import { joinRequest, offer, passenger, ride } from './testing';
 import type {
   Appeal,
@@ -33,6 +42,7 @@ import type {
   DropOff,
   JoinRequest,
   OpenRide,
+  PaperItem,
   Passenger,
   Payment,
   RouteOffer,
@@ -76,6 +86,10 @@ describe('dispatch offers', () => {
   });
 
   it('show the pickup time in whole minutes', () => {
+    expect(rideKind({ isShared: false, seatsFree: 0 })).toBe('Solo ride');
+    expect(rideKind({ isShared: true, seatsFree: 1 })).toBe(
+      'Shared ride · 1 seat left',
+    );
     expect([10, 60, 170].map(minutesWords)).toEqual([
       '1 min',
       '1 min',
@@ -309,6 +323,63 @@ describe('places', () => {
 });
 
 describe('papers', () => {
+  const paper = (over: Partial<PaperItem> = {}): PaperItem => ({
+    type: 'TAX_TOKEN',
+    vehicle_id: 1,
+    status: 'APPROVED',
+    document_id: 5,
+    review_note: null,
+    ...over,
+  });
+  const document = {
+    id: 5,
+    file_name: 'tax.jpg',
+    content_type: 'image/jpeg',
+    uploaded_at: '2026-12-10T06:00:00Z',
+    reviewed_at: '2026-12-12T06:00:00Z',
+  };
+
+  it('say when each was sent or checked', () => {
+    expect(paperDetail(paper(), [document])).toBe('Checked 12 Dec');
+    expect(paperDetail(paper({ status: 'REJECTED' }), [document])).toBe(
+      'Checked 12 Dec',
+    );
+    expect(
+      paperDetail(paper({ status: 'PENDING' }), [
+        { ...document, reviewed_at: null },
+      ]),
+    ).toBe('Sent 10 Dec');
+  });
+
+  it('say so when one was not sent, and nothing when the file is not listed', () => {
+    const missing = paper({ status: 'MISSING', document_id: null });
+    expect(paperDetail(missing, [document])).toBe('Not sent yet');
+    expect(paperDetail(paper(), [])).toBeNull();
+  });
+
+  it('ask first for a rejected one, then for a missing one', () => {
+    const missing = paper({ status: 'MISSING', type: 'NATIONAL_ID' });
+    const rejected = paper({ status: 'REJECTED' });
+    expect(nextPaper([paper(), missing, rejected])).toBe(rejected);
+    expect(nextPaper([paper(), missing])).toBe(missing);
+    expect(nextPaper([paper(), paper({ status: 'PENDING' })])).toBeNull();
+  });
+
+  it('tell why one was rejected, or how many were', () => {
+    const rejected = paper({ status: 'REJECTED', review_note: 'Blurry' });
+    expect(rejectedNews([paper()])).toBeNull();
+    expect(rejectedNews([paper(), rejected])).toEqual({
+      title: 'Tax token rejected',
+      text: 'Blurry',
+    });
+    expect(rejectedNews([paper({ status: 'REJECTED' })])?.text).toBe(
+      'Send a clear new photo.',
+    );
+    expect(rejectedNews([rejected, rejected])?.title).toBe(
+      '2 documents rejected',
+    );
+  });
+
   it("puts the driver's papers first, then each vehicle's under its plate", () => {
     const item = (vehicle_id: number | null) => ({
       type: 'TAX_TOKEN' as const,
@@ -331,6 +402,29 @@ describe('papers', () => {
   it('shrinks a big photo and never enlarges a small one', () => {
     expect(fitWithin(4000, 3000, 1600)).toEqual({ width: 1600, height: 1200 });
     expect(fitWithin(800, 600, 1600)).toEqual({ width: 800, height: 600 });
+  });
+});
+
+describe('the home page', () => {
+  it('shows whole taka, short enough for a small box', () => {
+    expect([0, 1240.4, 25999.5, -30].map(wholeTk)).toEqual([
+      'Tk 0',
+      'Tk 1,240',
+      'Tk 26,000',
+      '−Tk 30',
+    ]);
+  });
+
+  it('says who owes whom', () => {
+    expect(balanceWords(-120)).toEqual({ label: 'You owe', amountTk: 120 });
+    expect(balanceWords(80)).toEqual({ label: 'We owe you', amountTk: 80 });
+    expect(balanceWords(0)).toEqual({ label: 'You owe', amountTk: 0 });
+  });
+
+  it('makes initials from any name', () => {
+    expect(
+      ['Karim Hossain', ' karim ', 'Md. Abdul Karim', ''].map(initials),
+    ).toEqual(['KH', 'K', 'MK', '']);
   });
 });
 

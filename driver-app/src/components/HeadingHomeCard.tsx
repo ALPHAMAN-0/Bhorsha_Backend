@@ -8,6 +8,7 @@ import { api } from '@/lib/client';
 import { formatTime } from '@/lib/messages';
 import type { Place } from '@/lib/types';
 import { useDriver } from './DriverProvider';
+import { Icon } from './Icon';
 import { PlacePicker } from './PlacePicker';
 import { ErrorText } from './ui';
 
@@ -17,12 +18,14 @@ export function HeadingHomeCard() {
   const { data, error: loadError, reload } = useLoad(api.headingHome);
   const [home, keepHome] = useKept<Place>('home', session.userId);
   const [place, setPlace] = useState(home);
+  const [choosing, setChoosing] = useState(false);
   const { busy, error, run } = useAction();
 
   function start(to: Place) {
     void run(async () => {
       await api.startHeadingHome(to);
       keepHome(() => to);
+      setChoosing(false);
       await reload();
     });
   }
@@ -35,58 +38,71 @@ export function HeadingHomeCard() {
   }
 
   if (!data) {
-    return loadError ? (
-      <section className="card">
-        <h2>Going home?</h2>
-        <ErrorText>{loadError}</ErrorText>
-      </section>
-    ) : null;
+    return <ErrorText>{loadError}</ErrorText>;
   }
   const { active, uses_left } = data;
+  const canStart = uses_left > 0;
+
+  function flip() {
+    if (active) {
+      stop();
+    } else if (home) {
+      start(home);
+    } else {
+      setChoosing(!choosing);
+    }
+  }
+
   return (
-    <section className="card">
-      <h2>Going home?</h2>
-      {active ? (
+    <section className="heading">
+      <div className="heading-row">
+        <span className="tile">
+          <Icon name="home" />
+        </span>
+        <div className="doc-text">
+          <h3 id="heading-home">Heading home</h3>
+          <span>
+            {active
+              ? `Only rides towards ${active.label ?? 'your home'}, until ${formatTime(active.expires_at)}`
+              : canStart
+                ? `Only rides towards ${home?.label ?? 'your home'} · ${uses_left} left today`
+                : 'Used up for today'}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          className="switch"
+          aria-checked={active !== null}
+          aria-labelledby="heading-home"
+          disabled={busy || (!active && !canStart)}
+          onClick={flip}
+        />
+      </div>
+      {!active && canStart && home && !choosing && (
+        <button
+          type="button"
+          className="plain"
+          onClick={() => setChoosing(true)}
+        >
+          Change where home is
+        </button>
+      )}
+      {!active && canStart && choosing && (
         <>
-          <p>
-            You get only rides towards{' '}
-            <strong>{active.label ?? 'your home'}</strong>, until{' '}
-            {formatTime(active.expires_at)}.
-          </p>
+          <PlacePicker
+            label="Where is home?"
+            initial={home}
+            onChange={setPlace}
+          />
           <button
             type="button"
             className="secondary"
-            disabled={busy}
-            onClick={stop}
+            disabled={busy || !place}
+            onClick={() => place && start(place)}
           >
-            Get all rides again
+            Start heading home
           </button>
-        </>
-      ) : (
-        <>
-          <p className="muted">
-            Get only rides towards your home.{' '}
-            {uses_left === 0
-              ? 'You have used it up for today.'
-              : `You can do this ${uses_left} more ${uses_left === 1 ? 'time' : 'times'} today.`}
-          </p>
-          {uses_left > 0 && (
-            <>
-              <PlacePicker
-                label="Where is home?"
-                initial={home}
-                onChange={setPlace}
-              />
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy || !place}
-                onClick={() => place && start(place)}
-              >
-                Start going home
-              </button>
-            </>
-          )}
         </>
       )}
       <ErrorText>{error}</ErrorText>

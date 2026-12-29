@@ -13,7 +13,7 @@ import {
 } from '@/lib/rides';
 import type { Passenger, Ride } from '@/lib/types';
 import { RateRider } from './RateRider';
-import { ErrorText, SubPage } from './ui';
+import { ErrorText } from './ui';
 
 const PER_PAGE = 10;
 
@@ -25,7 +25,7 @@ export function TripsPage() {
   const pages = data ? Math.max(1, Math.ceil(data.total / PER_PAGE)) : 1;
 
   return (
-    <SubPage title="Past rides">
+    <>
       <ErrorText>{error}</ErrorText>
       {!data && !error && <p className="muted">Loading…</p>}
       {data?.total === 0 && <p>You have no rides yet.</p>}
@@ -52,7 +52,7 @@ export function TripsPage() {
           </button>
         </nav>
       )}
-    </SubPage>
+    </>
   );
 }
 

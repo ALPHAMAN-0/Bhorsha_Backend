@@ -54,6 +54,14 @@ export function formatDateTime(iso: string): string {
   });
 }
 
+/** "30 Dec". */
+export function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
 /** "4:00 pm". */
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-GB', {

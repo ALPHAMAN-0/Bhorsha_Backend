@@ -1,33 +1,33 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useAction } from '@/hooks/useAction';
-import { useNow } from '@/hooks/useNow';
 import { api } from '@/lib/client';
-import { formatWait, serverClock } from '@/lib/clock';
 import { dropOff, type FinishedSeat } from '@/lib/finished';
-import { areaInSentence, areaWords } from '@/lib/places';
+import { areaInSentence, areaWords, distanceKm, kmWords } from '@/lib/places';
 import {
   canAskToShare,
   canCancel,
   canReportBreakdown,
   formatTk,
+  initials,
   isBrokenDown,
   isWaitingAtPickup,
   livePassengers,
   mapLink,
   nextPickup,
-  noShowSecondsLeft,
+  nextStop,
   passengerWords,
-  riderLabel,
   riderName,
+  riderStars,
   rideWords,
   seatWords,
+  stopFirst,
   takesJoinRequests,
   vehicleWords,
 } from '@/lib/rides';
-import type { Passenger, Ride } from '@/lib/types';
+import type { Passenger, Point, Ride } from '@/lib/types';
 import { ChatPanel } from './ChatPanel';
 import { useDriver } from './DriverProvider';
 import {
@@ -35,10 +35,14 @@ import {
   type ReportedBreakdown,
   type TakenOver,
 } from './Handovers';
+import { Icon } from './Icon';
+import { NoShowButton, PinForm } from './PickupPin';
 import { ConfirmButton, ErrorText } from './ui';
 
 interface Props {
   ride: Ride;
+  /** Where the driver is. */
+  point: Point | null;
   /** Set when this driver took the ride over from one whose vehicle broke down. */
   taken: TakenOver | null;
   onDropped: (seat: FinishedSeat) => void;
@@ -49,11 +53,19 @@ interface Props {
 type Spot = number | 'arrive' | 'cancel';
 
 /** The ride the driver is running: arrive, take the PIN, drop off. */
-export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
+export function ActiveRide({
+  ride,
+  point,
+  taken,
+  onDropped,
+  onBrokenDown,
+}: Props) {
   const { refresh, say, clearNews } = useDriver();
   const { busy, error, run } = useAction();
   const [tapped, setTapped] = useState<Spot>('arrive');
   const pickup = nextPickup(ride);
+  const stop = taken ? null : nextStop(ride);
+  const awayKm = point && stop ? distanceKm(point, stop.point) : null;
   /** A refusal shows where the driver tapped: the top of the card may be scrolled out of sight. */
   const errorAt = (spot: Spot) => (spot === tapped ? error : null);
 
@@ -72,32 +84,26 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
     if (ok && done) {
       say(done);
     }
+    return ok;
   }
 
   return (
-    <section className="card">
-      <div className="row">
+    <section className="ride">
+      <div>
         <h2>{rideWords(ride.status)}</h2>
-        <span className="muted">
+        <p className="muted">
+          {stop &&
+            !stop.isHere &&
+            awayKm !== null &&
+            `${kmWords(awayKm)} to ${riderName(stop.passenger)}’s ${stop.kind === 'pickup' ? 'pickup' : 'drop-off'} in a straight line · `}
           Ride {ride.id} · {vehicleWords(ride.vehicle_type)}
           {ride.is_shared && ' · shared'}
-        </span>
+        </p>
       </div>
       {taken && <WhereRidersWait taken={taken} />}
 
-      {pickup && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void act('arrive', () => api.arrive(ride.id))}
-        >
-          I have arrived for {riderName(pickup)}
-        </button>
-      )}
-      <ErrorText>{errorAt('arrive')}</ErrorText>
-
-      <ul className="list">
-        {ride.passengers.map((passenger) => (
+      <ul className="riders">
+        {stopFirst(ride).map((passenger) => (
           <PassengerItem
             key={passenger.id}
             ride={ride}
@@ -106,7 +112,22 @@ export function ActiveRide({ ride, taken, onDropped, onBrokenDown }: Props) {
             error={errorAt(passenger.id)}
             act={(action, done) => act(passenger.id, action, done)}
             onDropped={onDropped}
-          />
+          >
+            {passenger === pickup && (
+              <>
+                <button
+                  type="button"
+                  className="wide"
+                  disabled={busy}
+                  onClick={() => void act('arrive', () => api.arrive(ride.id))}
+                >
+                  I have arrived
+                  <span className="sr-only"> for {riderName(passenger)}</span>
+                </button>
+                <ErrorText>{errorAt('arrive')}</ErrorText>
+              </>
+            )}
+          </PassengerItem>
         ))}
       </ul>
 
@@ -162,8 +183,10 @@ interface ItemProps {
   busy: boolean;
   /** Why the last tap on this passenger's buttons was refused. */
   error: string | null;
-  act: (action: () => Promise<unknown>, done?: string) => Promise<void>;
+  /** Resolves to false when the API refused. */
+  act: (action: () => Promise<unknown>, done?: string) => Promise<boolean>;
   onDropped: (seat: FinishedSeat) => void;
+  children: ReactNode;
 }
 
 function PassengerItem({
@@ -173,41 +196,87 @@ function PassengerItem({
   error,
   act,
   onDropped,
+  children,
 }: ItemProps) {
   const { chats } = useDriver();
   const [chatting, setChatting] = useState(false);
   const isLive = livePassengers(ride).includes(passenger);
   const unread = chats.unreadOf(passenger.rider_id);
   const name = riderName(passenger);
+  const said = chats.messagesOf(passenger.rider_id).at(-1);
+  const isHere = isWaitingAtPickup(passenger) && !isBrokenDown(ride);
+  /** Where they wait matters until they are on board; later, only what is new. */
+  const showsSaid =
+    isLive &&
+    !chatting &&
+    said?.from === 'RIDER' &&
+    (passenger.status === 'CONFIRMED' || unread > 0);
 
   return (
     <li>
-      <div className="row">
-        <strong>{riderLabel(passenger)}</strong>
-        <span className={isLive ? 'badge online' : 'badge'}>
-          {passengerWords(passenger)}
+      <div className="rider">
+        <span className="avatar" aria-hidden="true">
+          {initials(name)}
         </span>
+        <div className="doc-text">
+          <strong>{name}</strong>
+          <span>
+            {riderStars(passenger)}
+            {passenger.fare_bdt !== undefined &&
+              ` · ${formatTk(passenger.fare_bdt)}`}
+            {` · ${seatWords(passenger.seats).replace(' ', '\u00a0')}`}
+          </span>
+          {(!isLive || livePassengers(ride).length > 1) && (
+            <span className={isLive ? 'badge online' : 'badge'}>
+              {passengerWords(passenger)}
+            </span>
+          )}
+        </div>
+        {isLive && (
+          <button
+            type="button"
+            className="chat-button"
+            aria-expanded={chatting}
+            aria-label={
+              unread > 0 ? `Message ${name}, ${unread} new` : `Message ${name}`
+            }
+            onClick={() => setChatting(!chatting)}
+          >
+            <Icon name="chat" />
+            {unread > 0 && !chatting && (
+              <span className="count" aria-hidden="true">
+                {unread}
+              </span>
+            )}
+          </button>
+        )}
       </div>
-      <Stops passenger={passenger} />
-      <span className="muted">
-        {passenger.fare_bdt !== undefined &&
-          `${formatTk(passenger.fare_bdt)} · `}
-        {seatWords(passenger.seats)}
-      </span>
+      {isLive && chatting && <ChatPanel passenger={passenger} />}
+      {showsSaid && (
+        <p className="said">
+          <strong>{said.text}</strong>
+          <span>Message from {name}</span>
+        </p>
+      )}
+      {isLive && !isHere && <Stops passenger={passenger} />}
+      {children}
 
-      {isWaitingAtPickup(passenger) && !isBrokenDown(ride) && (
+      {isHere && (
         <>
           <PinForm
             name={name}
+            label={
+              ride.status === 'IN_PROGRESS' ? `Pick up ${name}` : 'Start trip'
+            }
             busy={busy}
+            error={error}
             onPin={(pin) =>
-              void act(
+              act(
                 () => api.pickup(ride.id, passenger.id, pin),
                 `${name} is on board.`,
               )
             }
           />
-          <ErrorText>{error}</ErrorText>
           <NoShowButton
             name={name}
             arrivedAt={passenger.arrived_at as string}
@@ -219,6 +288,7 @@ function PassengerItem({
               )
             }
           />
+          <Stops passenger={passenger} />
         </>
       )}
 
@@ -238,19 +308,6 @@ function PassengerItem({
           <ErrorText>{error}</ErrorText>
         </>
       )}
-
-      {isLive && (
-        <button
-          type="button"
-          className="secondary"
-          aria-expanded={chatting}
-          onClick={() => setChatting(!chatting)}
-        >
-          {chatting ? 'Close chat' : `Message ${name}`}
-          {unread > 0 && !chatting && ` (${unread} new)`}
-        </button>
-      )}
-      {isLive && chatting && <ChatPanel passenger={passenger} />}
     </li>
   );
 }
@@ -262,93 +319,25 @@ function Stops({ passenger }: { passenger: Passenger }) {
     return null;
   }
   return (
-    <dl className="stops">
-      <dt>From</dt>
-      <dd>
-        {origin ?? areaWords(pickup) ?? 'Pickup'}{' '}
-        <a href={mapLink(pickup)} target="_blank" rel="noreferrer">
-          Map<span className="sr-only"> of the pickup</span>
-        </a>
-      </dd>
-      <dt>To</dt>
-      <dd>
-        {destination ?? areaWords(drop) ?? 'Drop-off'}{' '}
-        <a href={mapLink(drop)} target="_blank" rel="noreferrer">
-          Map<span className="sr-only"> of the drop-off</span>
-        </a>
-      </dd>
-    </dl>
-  );
-}
-
-function PinForm({
-  name,
-  busy,
-  onPin,
-}: {
-  name: string;
-  busy: boolean;
-  onPin: (pin: string) => void;
-}) {
-  const [pin, setPin] = useState('');
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onPin(pin.trim());
-  }
-
-  return (
-    <form className="inline pin" onSubmit={submit}>
-      <label>
-        Ask {name} for the 4-digit PIN
-        <input
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={4}
-          pattern="\d{4}"
-          title="4 digits"
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          required
-        />
-      </label>
-      <button type="submit" disabled={busy}>
-        Pick up
-      </button>
-    </form>
-  );
-}
-
-/** The API allows it 5 minutes after "I have arrived" (R5). */
-function NoShowButton({
-  name,
-  arrivedAt,
-  busy,
-  onNoShow,
-}: {
-  name: string;
-  arrivedAt: string;
-  busy: boolean;
-  onNoShow: () => void;
-}) {
-  const now = useNow(serverClock.now);
-  const left = noShowSecondsLeft(arrivedAt, now);
-  if (left > 0) {
-    return (
-      <p className="muted">
-        If {name} does not come, you can leave in {formatWait(left)}.
-      </p>
-    );
-  }
-  return (
-    <ConfirmButton
-      question={`Leave without ${name}?`}
-      yes="Yes, leave"
-      no="No, wait"
-      disabled={busy}
-      onConfirm={onNoShow}
-    >
-      {name} did not come
-    </ConfirmButton>
+    <ul className="ask-stops">
+      <li>
+        <strong>{origin ?? areaWords(pickup) ?? 'Pickup'}</strong>
+        <span>
+          Pickup ·{' '}
+          <a href={mapLink(pickup)} target="_blank" rel="noreferrer">
+            Map<span className="sr-only"> of the pickup</span>
+          </a>
+        </span>
+      </li>
+      <li>
+        <strong>{destination ?? areaWords(drop) ?? 'Drop-off'}</strong>
+        <span>
+          Drop-off ·{' '}
+          <a href={mapLink(drop)} target="_blank" rel="noreferrer">
+            Map<span className="sr-only"> of the drop-off</span>
+          </a>
+        </span>
+      </li>
+    </ul>
   );
 }

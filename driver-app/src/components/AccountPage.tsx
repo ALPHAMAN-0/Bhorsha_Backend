@@ -14,7 +14,7 @@ import { ConfirmButton, ErrorText } from './ui';
 const PAGES = [
   {
     href: '/papers/',
-    label: 'Your papers',
+    label: 'Documents',
     about: 'Licence, ID, vehicle papers',
   },
   {

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useAction } from '@/hooks/useAction';
 import { useNow } from '@/hooks/useNow';
 import { api } from '@/lib/client';
@@ -14,6 +14,7 @@ import {
   takeLoginNote,
 } from '@/lib/session';
 import type { OtpPurpose } from '@/lib/types';
+import { Icon } from './Icon';
 import { ErrorText } from './ui';
 
 /** Logs the driver in on this browser and opens a page of the app. */
@@ -56,57 +57,111 @@ export function LoginPage() {
   }
 
   return (
-    <form className="card" onSubmit={submit}>
-      <h1>Log in</h1>
+    <form className="auth-form" onSubmit={submit}>
+      <div>
+        <h1>Welcome back</h1>
+        <p className="lead">Sign in to start driving and see your earnings.</p>
+      </div>
       {note && (
         <p className="notice" role="status">
           {note}
         </p>
       )}
-      <PhoneInput value={phone} onChange={setPhone} />
-      <label>
-        Password
-        <input
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-      </label>
+      <PhoneInput
+        value={phone}
+        onChange={setPhone}
+        hint="Use the number you registered with"
+      />
+      <PasswordInput value={password} onChange={setPassword} />
+      <Link href="/reset/" className="forgot">
+        Forgot password?
+      </Link>
       <ErrorText>{error}</ErrorText>
       <button type="submit" disabled={busy}>
-        {busy ? 'Logging in…' : 'Log in'}
+        {busy ? 'Signing in…' : 'Sign in'}
       </button>
-      <p>
-        <Link href="/reset/">Forgot your password?</Link>
-      </p>
-      <p>
-        New driver? <Link href="/signup/">Sign up</Link>
-      </p>
+      <div className="other">
+        <p className="lead">New to Bhorsha?</p>
+        <Link href="/signup/" className="button outline">
+          Create a driver account
+        </Link>
+      </div>
     </form>
   );
 }
 
+/** Takes the number with or without +880 or the first 0: toBdPhone sorts it out. */
 function PhoneInput({
+  value,
+  onChange,
+  hint,
+}: {
+  value: string;
+  onChange: (phone: string) => void;
+  hint?: string;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id}>Phone number</label>
+      <div className="field">
+        <span className="prefix" aria-hidden="true">
+          +880
+        </span>
+        <input
+          id={id}
+          type="tel"
+          autoComplete="tel"
+          placeholder="1XXX XXXXXX"
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          required
+        />
+      </div>
+      {hint && (
+        <p id={`${id}-hint`} className="hint">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The password to sign in with, and an eye to check what was typed. */
+function PasswordInput({
   value,
   onChange,
 }: {
   value: string;
-  onChange: (phone: string) => void;
+  onChange: (password: string) => void;
 }) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
   return (
-    <label>
-      Phone
-      <input
-        type="tel"
-        autoComplete="tel"
-        placeholder="01XXXXXXXXX"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        required
-      />
-    </label>
+    <div>
+      <label htmlFor={id}>Password</label>
+      <div className="field">
+        <input
+          id={id}
+          type={shown ? 'text' : 'password'}
+          autoComplete="current-password"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          required
+        />
+        <button
+          type="button"
+          className="eye"
+          aria-label={shown ? 'Hide password' : 'Show password'}
+          onClick={() => setShown(!shown)}
+        >
+          <Icon name={shown ? 'eyeOff' : 'eye'} />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -236,7 +291,7 @@ function NewPasswordInput({
 export function SignUpPage() {
   const code = useTextedCode('SIGN_UP');
   return (
-    <div className="card">
+    <div className="auth-form">
       <h1>Drive with Bhorsha</h1>
       {code.phone === null ? (
         <>
@@ -249,7 +304,7 @@ export function SignUpPage() {
         <SignUpForm code={code} phone={code.phone} />
       )}
       <p>
-        Have an account? <Link href="/login/">Log in</Link>
+        Have an account? <Link href="/login/">Sign in</Link>
       </p>
     </div>
   );
@@ -326,7 +381,7 @@ function SignUpForm({ code, phone }: { code: TextedCode; phone: string }) {
 export function ResetPage() {
   const code = useTextedCode('PASSWORD_RESET');
   return (
-    <div className="card">
+    <div className="auth-form">
       <h1>New password</h1>
       {code.phone === null ? (
         <PhoneStep code={code} submit="Text me a code" />
@@ -334,7 +389,7 @@ export function ResetPage() {
         <ResetForm code={code} phone={code.phone} />
       )}
       <p>
-        <Link href="/login/">Back to log in</Link>
+        <Link href="/login/">Back to sign in</Link>
       </p>
     </div>
   );
@@ -349,7 +404,7 @@ function ResetForm({ code, phone }: { code: TextedCode; phone: string }) {
     event.preventDefault();
     void run(async () => {
       await api.resetPassword(phone, otp.trim(), password);
-      keepLoginNote('Your password is changed. Log in with the new one.');
+      keepLoginNote('Your password is changed. Sign in with the new one.');
       window.location.replace('/login/');
     });
   }

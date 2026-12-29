@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useEffect } from 'react';
-import { livePassengers } from '@/lib/rides';
+import { initials, livePassengers } from '@/lib/rides';
 import { AskSheet } from './AskSheet';
 import { DriverProvider, useDriver } from './DriverProvider';
 import { Icon, type IconName } from './Icon';
@@ -27,7 +27,37 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 function TopBar() {
-  const { profile, online } = useDriver();
+  const { session, profile, online } = useDriver();
+  const path = plain(usePathname());
+  const title = SUB_PAGES[path];
+  if (title) {
+    return (
+      <header className="topbar sub">
+        <Link href="/account/" className="back" aria-label="Back to Account">
+          <Icon name="back" />
+        </Link>
+        <h1>{title}</h1>
+        <Sos />
+      </header>
+    );
+  }
+  // Over the map of the Drive page: who is driving, and SOS.
+  if (path === '') {
+    return (
+      <header className="topbar over-map">
+        <Link href="/account/" className="who">
+          <span className="avatar" aria-hidden="true">
+            {initials(session.name)}
+          </span>
+          <span>
+            <strong>{session.name}</strong>
+            {profile && <span>{online ? 'Online' : 'Offline'}</span>}
+          </span>
+        </Link>
+        <Sos />
+      </header>
+    );
+  }
   return (
     <header className="topbar">
       <span className="brand">Bhorsha Driver</span>
@@ -75,6 +105,14 @@ function Notices() {
   );
 }
 
+/** The pages under Account: the top bar shows their name and the way back. */
+const SUB_PAGES: Record<string, string> = {
+  '/papers': 'Documents',
+  '/vehicles': 'Your vehicles',
+  '/strikes': 'Strikes',
+  '/trips': 'Past rides',
+};
+
 const TABS: {
   href: string;
   label: string;
@@ -94,7 +132,7 @@ const TABS: {
     href: '/account/',
     label: 'Account',
     icon: 'person',
-    under: ['/papers', '/vehicles', '/strikes', '/trips'],
+    under: Object.keys(SUB_PAGES),
   },
 ];
 
@@ -120,7 +158,9 @@ function BottomNav() {
             className={isHere || isUnder ? 'here' : undefined}
             aria-current={isHere ? 'page' : isUnder ? 'true' : undefined}
           >
-            <Icon name={icon} />
+            <span className="tab-icon">
+              <Icon name={icon} />
+            </span>
             {label}
             {href === '/' && unread > 0 && (
               <span className="dot">

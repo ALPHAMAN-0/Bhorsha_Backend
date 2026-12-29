@@ -41,6 +41,23 @@ export function entryWords(entry: LedgerEntry): string {
   return ENTRY_WORDS[entry.kind] ?? entry.kind.toLowerCase().replace(/_/g, ' ');
 }
 
+/** "Tk 1,240", for a small box: the Earnings page has the paisa. */
+export function wholeTk(amount: number): string {
+  const whole = Math.round(amount);
+  return `${whole < 0 ? '−' : ''}Tk ${Math.abs(whole).toLocaleString('en-US')}`;
+}
+
+/** Who owes whom, from the API's netTk (negative: the driver owes Bhorsha). */
+export function balanceWords(netTk: number): {
+  label: string;
+  amountTk: number;
+} {
+  return {
+    label: netTk > 0 ? 'We owe you' : 'You owe',
+    amountTk: Math.abs(netTk),
+  };
+}
+
 /** "+Tk 30.00" or "−Tk 12.50". */
 export function signedTk(amount: number): string {
   return `${amount < 0 ? '−' : '+'}Tk ${Math.abs(amount).toFixed(2)}`;

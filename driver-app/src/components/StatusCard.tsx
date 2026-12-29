@@ -5,21 +5,37 @@ import { useAction } from '@/hooks/useAction';
 import type { Heartbeat } from '@/hooks/useHeartbeat';
 import { areaWords } from '@/lib/places';
 import { useDriver } from './DriverProvider';
+import { Icon } from './Icon';
 import { PlacePicker } from './PlacePicker';
 import { ErrorText } from './ui';
 
 /** The online/offline switch, and where the app says the driver is. */
 export function StatusCard() {
-  const { profile, online, setStatus, heartbeat, ride } = useDriver();
+  const { profile, online, setStatus, heartbeat, ride, offers } = useDriver();
   const { busy, error, run } = useAction();
   if (!profile) {
     return null;
   }
   const verified = profile.verification === 'VERIFIED';
+  // Rides come only to a driver whose location went out.
+  const looking =
+    online &&
+    !ride &&
+    heartbeat.lastSentAt !== null &&
+    !heartbeat.sendError &&
+    !offers.error;
 
   return (
-    <section className="card">
-      <h2>{online ? 'You are online' : 'You are offline'}</h2>
+    <section className={ride ? 'card' : 'status'}>
+      <h2>
+        {looking
+          ? 'Looking for rides nearby'
+          : online
+            ? 'You are online'
+            : 'You are offline'}
+      </h2>
+      {(online || ride) && <LocationLine heartbeat={heartbeat} />}
+      {looking && <div className="looking" aria-hidden="true" />}
       {!verified && (
         <p className="notice">
           {profile.verification === 'REJECTED'
@@ -29,19 +45,21 @@ export function StatusCard() {
         </p>
       )}
       {!online && verified && (
-        <p className="muted">Go online to get rides near you.</p>
+        <p className="muted">Go online to start getting ride requests.</p>
       )}
       <button
         type="button"
-        className={online ? 'secondary' : undefined}
+        className={online ? 'outline wide' : 'wide'}
         disabled={busy || (!online && !verified)}
         onClick={() => void run(() => setStatus(online ? 'OFFLINE' : 'ONLINE'))}
       >
+        <Icon name="power" />
         {online ? 'Go offline' : 'Go online'}
       </button>
       <ErrorText>{error}</ErrorText>
-      {(online || ride) && <LocationLine heartbeat={heartbeat} />}
-      <DemoLocation />
+      {!online && !ride && verified && heartbeat.gpsError && (
+        <p className="notice">{heartbeat.gpsError}</p>
+      )}
     </section>
   );
 }
@@ -78,7 +96,7 @@ function LocationLine({ heartbeat }: { heartbeat: Heartbeat }) {
 }
 
 /** For a laptop with no GPS: choose where the "car" is. */
-function DemoLocation() {
+export function DemoLocation() {
   const { demoPlace, setDemoPlace } = useDriver();
   return (
     <details>

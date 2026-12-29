@@ -7,7 +7,7 @@ import { useLoad } from '@/hooks/useLoad';
 import { api } from '@/lib/client';
 import { seatWords, vehicleWords } from '@/lib/rides';
 import type { Vehicle, VehicleType } from '@/lib/types';
-import { ConfirmButton, ErrorText, SubPage } from './ui';
+import { ConfirmButton, ErrorText } from './ui';
 
 const TYPES: VehicleType[] = ['CAR', 'CNG', 'BIKE'];
 const PLATE_EXAMPLE = 'DHAKA METRO-GA 11-2345';
@@ -16,7 +16,7 @@ export function VehiclesPage() {
   const { data: vehicles, error, reload } = useLoad(api.vehicles);
 
   return (
-    <SubPage title="Your vehicles">
+    <>
       <ErrorText>{error}</ErrorText>
       {vehicles?.length === 0 && (
         <p>You have no vehicle yet. Add the one you drive.</p>
@@ -33,7 +33,7 @@ export function VehiclesPage() {
         </ul>
       )}
       {vehicles && <AddVehicle onAdded={reload} />}
-    </SubPage>
+    </>
   );
 }
 

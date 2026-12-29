@@ -9,7 +9,7 @@ import { formatDateTime } from '@/lib/messages';
 import { appealWords, strikeWords } from '@/lib/strikes';
 import type { Strike, Suspension } from '@/lib/types';
 import { useDriver } from './DriverProvider';
-import { ErrorText, SubPage } from './ui';
+import { ErrorText } from './ui';
 
 /** The driver's strikes, an appeal against one, and the suspensions they led to. */
 export function StrikesPage() {
@@ -19,7 +19,7 @@ export function StrikesPage() {
   const [strikes, suspensions] = data ?? [];
   const past = suspensions?.filter((suspension) => !suspension.active);
   return (
-    <SubPage title="Strikes">
+    <>
       <ErrorText>{error}</ErrorText>
       {!data && !error && <p className="muted">Loading…</p>}
       {suspensions
@@ -58,7 +58,7 @@ export function StrikesPage() {
           </ul>
         </section>
       )}
-    </SubPage>
+    </>
   );
 }
 
