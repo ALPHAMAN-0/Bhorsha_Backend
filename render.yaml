@@ -2,13 +2,15 @@
 # The database is not here. It runs on Neon (free Postgres); see bhorsha/doc/DEPLOY.md.
 #
 # Render dashboard -> New -> Blueprint -> pick this repo. Render asks for every
-# value marked `sync: false` (the Neon connection details).
+# value marked `sync: false` (the Neon connection details). After a change here:
+# bhorsha/doc/DEPLOY.md, "Change a setting".
 services:
   - type: web
     name: bhorsha-api
     runtime: node
     plan: free
     region: singapore # closest Render region to Dhaka; create the Neon project in Singapore too
+    branch: main
     rootDir: bhorsha
     # --prod=false: NODE_ENV=production would otherwise skip devDependencies, and the
     # Nest CLI and TypeScript that `build` needs are devDependencies.
@@ -51,10 +53,11 @@ services:
       # The design value is 12. Raise it (e.g. 600) for Swagger demos.
       - key: RIDER_REQUEST_TTL_SECONDS
         value: "12"
-      # The request log and the per-network login limits read the client IP through Render's proxy.
-      # Production refuses to start without it. Check the value: bhorsha/doc/DEPLOY.md, "Client IP addresses".
+      # The request log and the per-network login limits read the client IP through the proxies of
+      # Cloudflare and Render. Production refuses to start without it. 3 was measured, and a forged
+      # address is not believed: bhorsha/doc/DEPLOY.md, "Client IP addresses".
       - key: TRUST_PROXY
-        value: "1"
+        value: "3"
       # Optional: the same value as WEB_GATEWAY_SECRET in the web app's settings (openssl rand -hex 32).
       # With it, the limits per network count the web app's visitors one by one, not its server.
       - key: WEB_GATEWAY_SECRET
@@ -70,21 +73,23 @@ services:
         value: https://bhorsha-api.onrender.com
       # The web app page the payer comes back to (https): https://<web app>/payments/return
       - key: PAYMENT_RETURN_URL
-        sync: false
-      # Optional: the driver app's return page (https): https://<driver app>/payments/return
+        value: https://bhorsha-frontend.vercel.app/payments/return
+      # The driver app's return page (https), for the dues a driver pays: https://<driver app>/payments/return
       - key: DRIVER_PAYMENT_RETURN_URL
-        sync: false
+        value: https://bhorsha-driver-app.vercel.app/payments/return
       # Console is the only SMS provider so far: sign-up codes go to the log. Production refuses it
       # unless ALLOW_CONSOLE_SMS=true (a closed demo). Remove this once an SMS gateway is added.
       - key: SMS_PROVIDER
         value: console
       - key: ALLOW_CONSOLE_SMS
         value: "true"
-      # Email (welcome, receipts, SOS) through Resend's HTTP API: Render's free plan blocks SMTP ports.
+      # Email (welcome, receipts, SOS). There is no Resend key yet, so no email leaves the API: smtp
+      # starts without one, and Render's free plan blocks the SMTP ports. To send email, change this to
+      # resend and add both values below under Environment first, or the API refuses to start.
       # RESEND_API_KEY: Resend dashboard -> API Keys. MAIL_FROM: an address on a domain verified in
       # Resend, e.g. no-reply@bhorsha.com. Without a verified domain Resend delivers only to your own address.
       - key: MAIL_PROVIDER
-        value: resend
+        value: smtp
       - key: RESEND_API_KEY
         sync: false
       - key: MAIL_FROM
@@ -98,7 +103,8 @@ services:
       # (rediss://default:<password>@<host>:6379).
       - key: REDIS_URL
         sync: false
-      # Browser origins allowed to call the API (CORS), separated by commas, e.g. https://app.bhorsha.com.
+      # Browser origins allowed to call the API (CORS), separated by commas: the web app (its live
+      # connection) and the driver app (every call), both on Vercel.
       # Required in production: the API refuses to start without it (there is no localhost fallback).
       - key: CORS_ORIGINS
-        sync: false
+        value: https://bhorsha-frontend.vercel.app,https://bhorsha-driver-app.vercel.app

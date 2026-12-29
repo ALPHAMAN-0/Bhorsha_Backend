@@ -64,25 +64,17 @@ Values in the shell win over your local `.env`, so this goes to Neon, not to Doc
    | `DB_PASSWORD` | after `:`, up to `@` | `PASSWORD` |
    | `DB_NAME` | after the last `/`, up to `?` | `neondb` |
 
-   In production the API refuses to start without these four:
+   The API also runs without these four, so leave them empty until you need them:
 
    | Render asks for | Value |
    |---|---|
-   | `RESEND_API_KEY`, `MAIL_FROM` | From [Email (Resend)](#email-resend) below |
-   | `PAYMENT_RETURN_URL` | The page the payer comes back to: `https://<web app>/payments/return` |
-   | `CORS_ORIGINS` | The addresses of the web app and the driver app, separated by a comma |
-
-   The API also runs without these three:
-
-   | Render asks for | Value |
-   |---|---|
-   | `DRIVER_PAYMENT_RETURN_URL` | `https://<driver app>/payments/return`, for dues that a driver pays. Without it, drivers come back to the web app's page |
+   | `RESEND_API_KEY`, `MAIL_FROM` | From [Email (Resend)](#email-resend) below. Without them no email leaves the API |
    | `WEB_GATEWAY_SECRET` | The same value as in the settings of the web app's server (`openssl rand -hex 32`). With it, the limits per network count each visitor of the web app, not its server |
    | `REDIS_URL` | The `rediss://` address of a Redis. Without it, live locations stay in the API's memory, which is right for one instance |
 
-   `render.yaml` sets everything else, and Render generates `JWT_ACCESS_SECRET` itself.
+   `render.yaml` sets everything else, also the addresses of the web app and the driver app on Vercel (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`): they are public, so they are no secrets. Render generates `JWT_ACCESS_SECRET` itself.
 
-   Render asks only when it creates the Blueprint. In a service that already exists it [ignores new `sync: false` values](https://render.com/docs/blueprint-spec), so add the missing ones by hand under **Environment** before the next deploy.
+   Render asks only when it creates the service. In a service that already exists it [ignores new `sync: false` values](https://render.com/docs/blueprint-spec), so add those by hand under **Environment**.
 4. Click **Apply**. The first build takes a few minutes.
 
 When it's live, the URLs are (the name may differ if `bhorsha-api` is taken):
@@ -95,6 +87,22 @@ If the name differs, set `PUBLIC_API_URL` to your address (`https://…`, withou
 Log in with `POST /auth/login` as the seed admin: phone `+8801700000001`, password `Bhorsha@123`.
 
 From then on, every push to that branch deploys again on its own.
+
+### Change a setting
+
+`bhorsha-api` belongs to the Blueprint `bhorsha` since 29 December 2026. It was made by hand before that, so it missed six settings the new code needs, and it started without the migrations: five deploys failed while Render kept the build of 30 November online.
+
+After a change of `render.yaml` is merged into `main`, let the Blueprint apply it, in the dashboard (**Blueprints → bhorsha → Manual Sync**) or with the Render CLI:
+
+```bash
+render ea blueprints list                       # the id of the Blueprint: exs-…
+render ea blueprints plan <blueprint id>        # shows what would change, and changes nothing
+render ea blueprints approve <blueprint id>     # applies the plan and deploys
+```
+
+A value that is not in the file, such as the Neon login, stays as it is. Never write a secret into the file: add it by hand under **Environment**.
+
+To take over another service that was made by hand, give it the same `name` in `render.yaml` and run `render ea blueprints create --existing-resources adopt`. Without `adopt`, Render makes a second service.
 
 ### Without the Blueprint
 
@@ -120,12 +128,12 @@ Render should deploy from `main`. Auto-deploy only works when Render is linked t
 
 The request log saves each client's IP address, and the login and phone-code limits count failures per network (README §18). On Render, requests reach the API through Render's proxies, so without help every request seems to come from a proxy's address: the request log shows the proxy, and one attacker's failed logins would lock everyone out together. `TRUST_PROXY` tells Express how many proxies to look through in the `X-Forwarded-For` header, and production refuses to start without it.
 
-Render doesn't document how many proxies there are (one [community report](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981) found 3), and it adds to `X-Forwarded-For` without clearing what the client sent. A number that is too high lets a client write any address it likes, so find the smallest one that works:
+On Render the number is **3**, measured on 29 December 2026 (Cloudflare stands in front of Render's own proxies). Render doesn't document it, so check it again when something about the hosting changes. A number that is too low shows a proxy; one that is too high lets a client write any address it likes:
 
-1. `render.yaml` sets `TRUST_PROXY` to `1`. For a service made by hand, add it under **Environment** and let it redeploy.
-2. Call any endpoint from your phone or laptop and copy the `X-Request-Id` response header (Swagger shows it).
-3. As the admin, call `GET /request-logs?requestId=` with its first 8 characters, and compare `ip_address` with your public IP (search "what is my IP").
-4. If it shows another address (a `10.x` one, or a proxy's), raise `TRUST_PROXY` by one and repeat. Stop at the first value that shows your own IP.
+1. Open `https://bhorsha-api.onrender.com/cdn-cgi/trace`. The line `ip=` is your address as Cloudflare sees it. Another "what is my IP" page can show a different one, because many providers use several addresses.
+2. Call any endpoint and copy the `X-Request-Id` response header (Swagger shows it).
+3. As the admin, call `GET /request-logs?requestId=` with its first 8 characters, and compare `ip_address` with your address. If it shows another one (a `10.x` one, or a proxy's), raise `TRUST_PROXY` in `render.yaml` by one and [apply it](#change-a-setting).
+4. Call the endpoint once more with a forged address: `curl -H 'X-Forwarded-For: 203.0.113.9' …`. The log must still show your own. If it shows `203.0.113.9`, the number is too high.
 
 Locally, leave it at `0`. [Express behind proxies](https://expressjs.com/en/guide/behind-proxies.html) explains the setting.
 
@@ -133,10 +141,13 @@ Locally, leave it at `0`. [Express behind proxies](https://expressjs.com/en/guid
 
 The API sends a welcome email after sign-up (only to users who give an email address), trip receipts, suspension notices and SOS alerts. Render's free plan blocks the SMTP ports (25, 465, 587), so on Render the API sends through Resend's HTTP API instead (`MAIL_PROVIDER=resend`). Locally it keeps using Mailpit (`MAIL_PROVIDER=smtp`, the default).
 
+**There is no Resend key yet**, so `render.yaml` sets `smtp`: the API starts, but no email leaves it. An SOS then answers `503` ("could not be sent, call 999"), although the ops console shows it. To switch email on:
+
 1. Make an account at https://resend.com (free plan: 3,000 emails a month, 100 a day).
 2. **Domains → Add Domain**, e.g. `bhorsha.com` (or a subdomain such as `mail.bhorsha.com`), and add the DNS records it shows at your domain's DNS host. Wait until it says Verified. Without a verified domain, Resend only delivers to your own Resend account's address, which is enough for a first test with `onboarding@resend.dev` as `MAIL_FROM`.
 3. **API Keys → Create API Key** with "Sending access". Copy it once: it starts with `re_`.
-4. In the Render dashboard, **Environment**: `MAIL_PROVIDER` = `resend`, `RESEND_API_KEY` = the key, `MAIL_FROM` = an address on the verified domain, e.g. `no-reply@bhorsha.com` (a bare address: the API adds the sender name).
+4. In the Render dashboard, **Environment**: `RESEND_API_KEY` = the key, `MAIL_FROM` = an address on the verified domain, e.g. `no-reply@bhorsha.com` (a bare address: the API adds the sender name).
+5. In `render.yaml`, set `MAIL_PROVIDER` to `resend` and [apply it](#change-a-setting).
 
 The API refuses to start with `MAIL_PROVIDER=resend` and no key or `MAIL_FROM`, so a missing value shows in the deploy log instead of silently dropping emails. A failed email never fails the sign-up: it is logged as `The welcome email for user #N was not delivered`. Resend's dashboard (**Emails**) shows every email it accepted and whether it was delivered.
 
@@ -147,5 +158,5 @@ The API refuses to start with `MAIL_PROVIDER=resend` and no key or `MAIL_FROM`, 
 - **The demo passwords are public.** Every seed account uses `Bhorsha@123`, including the admin, and the README says so. Anyone who finds the URL can log in as admin. Don't put real data in this database.
 - **Swagger is public too**, the same as locally.
 - **The request log grows with every request.** If Neon's free storage fills up, lower `REQUEST_LOG_RETENTION_DAYS` (for example to `30`) in the Render dashboard. `SELECT pg_size_pretty(pg_total_relation_size('request_logs'));` shows its size.
-- **CORS allows only `CORS_ORIGINS`.** Browser apps may call the API only from the origins listed there, comma-separated (in development the default is the web app on `http://localhost:3001` and the driver app on `http://localhost:3003`; in production it must be set, or the API refuses to start). Add each hosted frontend's URL in the Render dashboard. The Capacitor build of the driver app calls from `capacitor://localhost` (iOS) and `http://localhost` (Android), so add those too when you ship it.
+- **CORS allows only `CORS_ORIGINS`.** Browser apps may call the API only from the origins listed there, comma-separated (in development the default is the web app on `http://localhost:3001` and the driver app on `http://localhost:3003`; in production it must be set, or the API refuses to start). Add the address of each new app to `CORS_ORIGINS` in `render.yaml` and [apply it](#change-a-setting). The Capacitor build of the driver app calls from `capacitor://localhost` (iOS) and `http://localhost` (Android), so add those too when you ship it.
 - **Local development doesn't change.** `.env` keeps `DB_SSL=false` (or leaves it out), and `docker compose` works as before.

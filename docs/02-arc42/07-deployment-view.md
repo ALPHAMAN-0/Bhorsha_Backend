@@ -39,10 +39,12 @@ CI does not deploy, does not measure test coverage and does not check these docs
 - The start command first runs the open migrations and then the compiled entry point with Node. If a migration fails, the new version does not start.
 - The health check path is the API root under the prefix.
 - Render generates `JWT_ACCESS_SECRET` on the first deploy.
-- The Neon connection values (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`), the mail settings (`RESEND_API_KEY`, `MAIL_FROM`), `PAYMENT_RETURN_URL` and `CORS_ORIGINS` are entered in the Render settings. `DRIVER_PAYMENT_RETURN_URL`, `WEB_GATEWAY_SECRET` and `REDIS_URL` are optional. Their values are not stored in the repository.
+- The Neon connection values (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) are entered in the Render settings. `RESEND_API_KEY` with `MAIL_FROM`, `WEB_GATEWAY_SECRET` and `REDIS_URL` are optional and entered there too. Their values are not stored in the repository.
+- The web app and the driver app run on Vercel. `render.yaml` holds their public addresses (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`). The browser calls the API from the driver app; the web app's own server calls it for the web app, and only its live connection comes from the browser.
+- The service belongs to the Render Blueprint `bhorsha` since 29 December 2026. A change of `render.yaml` is planned and approved (`bhorsha/doc/DEPLOY.md`, "Change a setting").
 - The demo uses the fake payment provider and the console SMS provider. No money moves and no SMS is sent.
 
-The limits of the free plan are in `bhorsha/doc/DEPLOY.md`. The service sleeps when idle, and then no timed job runs ([R24](11-risks-and-technical-debt.md)). Emails go through Resend, because the plan blocks the SMTP ports. The demo accounts use a public password, so the hosted database must hold no real data. See [risk R1](11-risks-and-technical-debt.md).
+The limits of the free plan are in `bhorsha/doc/DEPLOY.md`. The service sleeps when idle, and then no timed job runs ([R24](11-risks-and-technical-debt.md)). The plan blocks the SMTP ports, so emails need Resend. There is no Resend key yet: no email leaves the hosted API, and an SOS answers 503 although the ops console shows it. The demo accounts use a public password, so the hosted database must hold no real data. See [risk R1](11-risks-and-technical-debt.md).
 
 ## Environments
 
