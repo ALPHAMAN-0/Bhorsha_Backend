@@ -1,8 +1,8 @@
 # 7. Deployment view
 
-This section describes where the backend runs: on a developer machine with Docker, and on the free hosted demo (Render for the API, Neon for PostgreSQL). The diagrams are in [C4 Deployment](../03-c4-model/05-deployment.md).
+This section describes where the backend runs: on a developer machine, and on the free hosted demo (Render for the API, Neon for PostgreSQL). The diagrams are in [C4 Deployment](../03-c4-model/05-deployment.md).
 
-No Dockerfile is in this repository. The API is run in two ways: on a laptop, or on Render with Neon as the database. CI tests each push. The driver app is a static web page. `pnpm build` in `driver-app/` writes its files into a folder `out`, and any static web host can serve them. The repository has no deployment file for it. This page describes the files in the repository, not which version is live.
+The API is run in three ways: with pnpm on a laptop, in a container together with the web app and the database, or on Render with Neon as the database. CI tests each push, and Render deploys `main` when every check has passed. The driver app is a static web page. `pnpm build` in `driver-app/` writes its files into a folder `out`, and any static web host can serve them. The repository has no deployment file for it. This page describes the files in the repository, not which version is live.
 
 ## Local development
 
@@ -21,15 +21,30 @@ The database and the mail catcher run in Docker. The API runs on the host with p
 
 Source: `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `bhorsha/package.json`, `bhorsha/README.md`.
 
-## Continuous integration
+## Everything in containers
 
-`.github/workflows/ci.yml` runs on every push and pull request. It has three jobs:
+`docker compose --profile app up -d --build` in `bhorsha/` starts the web app, the API, the database and Mailpit. Without the profile, only the database and Mailpit start.
+
+| Container | Image | Notes |
+|---|---|---|
+| `bhorsha-api` | Built from `bhorsha/Dockerfile`, in stages: the last one holds only the compiled code and the packages it needs, and runs without root rights | Runs the open migrations, then the API. Its health check asks for the API root |
+| `bhorsha-web` | Built from the `main` branch of the repository Bhorsha_Frontend, or from the folder in `WEB_SOURCE` | Its server calls the API as `http://api:3000`. The browser opens the live connection on `API_PORT` |
+| `bhorsha-db`, `bhorsha-mailpit` | The same as for development | |
+
+- The API and the web app answer only on this computer (`127.0.0.1`).
+- The API runs in development mode, because production mode refuses addresses with http.
+- No `.env` is in an image. The values come from `bhorsha/.env` when the containers start, or from the defaults in the compose file.
+
+## Continuous integration and deployment
+
+`.github/workflows/ci.yml` runs on every push and pull request. It has four jobs:
 
 - **API:** lint, type check, unit tests and build.
 - **API end-to-end:** starts the database image and Mailpit, runs the migrations, then the end-to-end tests.
 - **Driver app:** type check, lint, tests and build.
+- **API image:** after the other three. It builds the image, starts it with the database, and waits for its health check. On `main` it then publishes this image to the registry of GitHub, `ghcr.io/alphaman-0/bhorsha-api`.
 
-CI does not deploy, does not measure test coverage and does not check these docs.
+Render waits for all checks of a commit on `main`, and then builds and deploys it (`autoDeployTrigger: checksPass` in `render.yaml`). A failed check keeps the version before online. CI does not measure test coverage and does not check these docs.
 
 ## Free hosting: Render and Neon
 
@@ -51,6 +66,7 @@ The limits of the free plan are in `bhorsha/doc/DEPLOY.md`. The service sleeps w
 | Environment | Where it runs | How it is reached |
 |---|---|---|
 | Local development | Developer machine: API on the host, database and Mailpit in Docker | `http://localhost:<PORT>/api/docs` |
+| Local, in containers | Developer machine: web app, API, database and Mailpit in Docker | `http://localhost:<WEB_PORT>`, and `http://localhost:<API_PORT>/api/docs` |
 | CI | GitHub Actions: the API with the database image and Mailpit as services | Not reachable from outside |
 | Hosted demo | Render web service, with a Neon Postgres database | The Render service URL under the `api/v1` prefix |
 
@@ -97,7 +113,8 @@ Names only. Values are in `.env` (not committed), in the Render settings, or in 
 | `REQUEST_LOG_RETENTION_DAYS`, `BREADCRUMB_RETENTION_DAYS` | `bhorsha/src/modules/audit/request-logs.service.ts`, `bhorsha/src/modules/realtime/breadcrumb-retention.service.ts` | How long request logs and trip positions are kept (default 90 days) | No |
 | `NEXT_PUBLIC_API_URL` | `driver-app/src/lib/client.ts` | Address of the API for the driver app. It is built into the pages, so everybody can read it (default: the local API) | For a hosted driver app |
 | `DB_IMAGE`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `bhorsha/docker-compose.yml` | Compose only: which database image to run and how to create the database | Compose only |
+| `API_PORT`, `WEB_PORT`, `WEB_SOURCE` | `bhorsha/docker-compose.yml` | Compose with the profile `app`: the ports on the computer, and where the web app comes from | Compose only |
 | `REDIS_HOST`, `REDIS_PORT` | Listed in `bhorsha/.env.example` | Not read by any code | Not used |
 | `DATABASE_URL` | Listed in `bhorsha/.env.example` | Not read by the API. Used by database tools | Not used |
 
-**Evidence:** `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `bhorsha/doc/DEPLOY.md`, `bhorsha/src/config/env.validation.ts`, `bhorsha/src/app.module.ts`, `bhorsha/src/modules/identity/identity.module.ts`, `bhorsha/src/modules/notify/notify.service.ts`
+**Evidence:** `bhorsha/Dockerfile`, `bhorsha/.dockerignore`, `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `bhorsha/doc/DEPLOY.md`, `bhorsha/src/config/env.validation.ts`, `bhorsha/src/app.module.ts`, `bhorsha/src/modules/identity/identity.module.ts`, `bhorsha/src/modules/notify/notify.service.ts`

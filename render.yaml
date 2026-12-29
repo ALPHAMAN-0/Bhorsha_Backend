@@ -11,6 +11,8 @@ services:
     plan: free
     region: singapore # closest Render region to Dhaka; create the Neon project in Singapore too
     branch: main
+    # Deploy by itself, but only after every check of the commit has passed (.github/workflows/ci.yml).
+    autoDeployTrigger: checksPass
     rootDir: bhorsha
     # --prod=false: NODE_ENV=production would otherwise skip devDependencies, and the
     # Nest CLI and TypeScript that `build` needs are devDependencies.

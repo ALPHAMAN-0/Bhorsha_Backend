@@ -86,7 +86,7 @@ If the name differs, set `PUBLIC_API_URL` to your address (`https://…`, withou
 
 Log in with `POST /auth/login` as the seed admin: phone `+8801700000001`, password `Bhorsha@123`.
 
-From then on, every push to that branch deploys again on its own.
+From then on, every push to that branch deploys again on its own, as soon as all checks of CI have passed.
 
 ### Change a setting
 
@@ -112,6 +112,7 @@ If you'd rather create the service by hand (**New → Web Service**), use the sa
 - **Build Command:** `npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false && npx --yes pnpm@12.16.1 run build`
 - **Start Command:** `npx --yes pnpm@12.16.1 run migration:run:prod && node dist/main`
 - **Health Check Path:** `/api/v1`
+- **Auto-Deploy:** After CI Checks Pass
 - **Environment:** every variable listed under `envVars` in `render.yaml`. For `JWT_ACCESS_SECRET`, use a long random value, such as the output of `openssl rand -base64 32`.
 
 Don't set `PORT`. Render sets it, and `main.ts` reads it.
@@ -122,7 +123,15 @@ Don't set `PORT`. Render sets it, and `main.ts` reads it.
 
 ## Which branch, and CI
 
-Render should deploy from `main`. Auto-deploy only works when Render is linked to the repo through its GitHub App: a service made from the public repo URL never hears about a push and keeps its first build (no webhook shows under the repo's Settings → Webhooks, and no Render check appears on commits). To fix it, in the Render dashboard open the service → Settings → Repository and connect `ALPHAMAN-0/Bhorsha_Backend` through GitHub (give the Render app access to the repo). Until then, deploy by hand: `render deploys create <service-id> --wait`. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build and the end-to-end tests against the database image on every pull request and push; it must be green before a pull request is merged into `main`, so Render never deploys a red build.
+What happens after a merge into `main`:
+
+1. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests, build, and the end-to-end tests against the database image. It also runs on every pull request.
+2. When they pass, CI builds the image of the API (`bhorsha/Dockerfile`), starts it with the database, and waits until it answers. Then it publishes that image as `ghcr.io/alphaman-0/bhorsha-api`, with the tags `latest` and the commit.
+3. When every check has passed, Render builds the same commit from the source and deploys it (`autoDeployTrigger: checksPass` in `render.yaml`). If one check fails, nothing is deployed, and the version before stays online.
+
+A commit with `[skip render]` in its message is not deployed. A new package on GitHub can be private at first: to let others pull the image, make it public under **Packages → bhorsha-api → Package settings**.
+
+Render should deploy from `main`. Auto-deploy only works when Render is linked to the repo through its GitHub App: a service made from the public repo URL never hears about a push and keeps its first build (no webhook shows under the repo's Settings → Webhooks, and no Render check appears on commits). To fix it, in the Render dashboard open the service → Settings → Repository and connect `ALPHAMAN-0/Bhorsha_Backend` through GitHub (give the Render app access to the repo). Until then, deploy by hand: `render deploys create <service-id> --wait`.
 
 ## Client IP addresses
 

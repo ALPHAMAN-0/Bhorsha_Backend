@@ -77,6 +77,22 @@ To start over with fresh demo data, delete the database volume and start again. 
 docker compose down -v
 ```
 
+### Everything with Docker
+
+To see the whole system without Node or pnpm, start the web app, the API and the database together:
+
+```bash
+docker compose --profile app up -d --build
+```
+
+The first time takes a few minutes. After that, the web app is on http://localhost:3001 (the demo accounts are on its login page), and the API, Swagger and Mailpit are at the addresses above. The API applies new migrations by itself. Sign-up codes are in Mailpit.
+
+- The web app comes from the `main` branch of [Bhorsha_Frontend](https://github.com/ALPHAMAN-0/Bhorsha_Frontend). To use your own copy, set `WEB_SOURCE` to its folder.
+- If a port is taken, for example because the API already runs with pnpm, set `API_PORT` or `WEB_PORT`, and start with `--build` again.
+- `docker compose --profile app down` stops all of it. The data is kept.
+
+`docker compose up -d` without the profile starts only the database and Mailpit, as before.
+
 ## Environment variables
 
 `.env.example` lists every variable with a working local value. Only `JWT_ACCESS_SECRET` must be changed.
@@ -86,6 +102,7 @@ docker compose down -v
 | `PORT` | `3000` | Port the API listens on |
 | `DB_IMAGE` | `siam001/bhorsha-db:2.0.0` | Database image that `docker compose` runs |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `bhorsha`, `bhorsha`, `bhorsha123` | Database that `docker compose` creates |
+| `API_PORT`, `WEB_PORT`, `WEB_SOURCE` | `3000`, `3001`, empty | Only for `docker compose --profile app`: the ports on your computer, and the folder of your own copy of the web app |
 | `DB_HOST`, `DB_PORT` | `localhost`, `5433` | Where the API finds the database. **Required** |
 | `DB_USER`, `DB_PASSWORD`, `DB_NAME` | `bhorsha`, `bhorsha123`, `bhorsha` | The API's database login. `DB_USER` and `DB_NAME` are **required** |
 | `DB_POOL_MAX`, `DB_LOGGING` | `10`, `false` | Connection pool size; `true` logs every SQL query |
@@ -596,7 +613,8 @@ bhorsha/
 │       └── dispatch/            dispatch_attempts: offers to nearby drivers, one by one then a wave (Siam, S10)
 ├── test/                        end-to-end tests (Vitest + Supertest)
 ├── doc/                         databaseSQL.md, draw.io diagrams, setup photos
-├── docker-compose.yml           PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit
+├── Dockerfile                   the API as an image
+├── docker-compose.yml           PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit; with --profile app also the API and the web app
 └── .env.example                 copy to .env
 ```
 

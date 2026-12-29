@@ -382,7 +382,7 @@ The course release is backend only (§26). This repository holds the `apps/api` 
 Bhorsha_Backend/
 ├── README.md                    this file (Architecture v3.1)
 ├── render.yaml                  free hosting of the API on Render
-├── .github/workflows/ci.yml     lint, types, tests and builds on every push and pull request
+├── .github/workflows/ci.yml     lint, types, tests and builds on every push and pull request; on main also the API image
 ├── docs/                        architecture documentation: arc42, C4, ADRs, traceability matrix
 ├── driver-app/                  Next.js driver app: "apps/driver" in the tree above
 └── bhorsha/                     NestJS 12 API: "apps/api" in the tree above
@@ -409,7 +409,8 @@ Bhorsha_Backend/
     │       └── notify/          email over SMTP (Mailpit) or Resend, SMS (written to the log)
     ├── test/                    end-to-end tests (Vitest + Supertest)
     ├── doc/                     databaseSQL.md (database reference), DEPLOY.md, draw.io diagrams, setup photos
-    ├── docker-compose.yml       PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit
+    ├── Dockerfile               the API as an image
+    ├── docker-compose.yml       PostgreSQL 16 (siam001/bhorsha-db:2.0.0) and Mailpit; with --profile app also the API and the web app
     ├── .env.example             copy to .env
     └── package.json             scripts (pnpm)
 ```
@@ -718,6 +719,8 @@ docker compose up -d       # PostgreSQL 16 with the 13 tables and demo data, plu
 pnpm migration:run         # the tables and columns that the image does not have
 pnpm start:dev             # the API on http://localhost:3000
 ```
+
+Only want to see it run? `docker compose --profile app up -d --build` in `bhorsha/` starts the web app, the API and the database together, without Node or pnpm ([how](bhorsha/README.md#everything-with-docker)).
 
 Wait until `docker compose ps` shows `bhorsha-db` as `(healthy)` before you run the migrations. If your machine ran the older v1 database image, run `docker compose down -v` once first, because the tables are created only when the data volume is empty. Step-by-step setup, the Windows commands and fixes for common errors are in [bhorsha/README.md](bhorsha/README.md#quick-start).
 

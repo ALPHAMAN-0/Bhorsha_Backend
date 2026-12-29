@@ -11,7 +11,7 @@ This section gives the main technology and structure choices, how each one meets
 | Money | Whole paisa in the database, Tk in the API. Fare locked at booking. One module moves money, in a double-entry ledger, and the payment provider sits behind an interface | [ADR-0006](../04-adr/0006-money-in-integer-paisa.md), [ADR-0010](../04-adr/0010-double-entry-ledger-with-a-provider-interface.md) |
 | Finding a driver, live updates | A ride is offered to one driver at a time, then to three. Socket.IO sends the events, and REST keeps all commands. Redis is optional | [ADR-0011](../04-adr/0011-pushed-offers-over-sockets-with-optional-redis.md) |
 | Errors and responses | One success envelope and one error filter for every route. Database rule violations become 409 | [ADR-0007](../04-adr/0007-one-response-envelope-and-error-shape.md), [§8](08-crosscutting-concepts.md) |
-| Hosting | Docker for the database and the mail catcher locally. GitHub Actions for CI. Render and Neon for the free demo | [C4 deployment view](../03-c4-model/05-deployment.md), [§7](07-deployment-view.md) |
+| Hosting | Docker for the database and the mail catcher locally, or for everything. GitHub Actions for CI and for the image of the API. Render and Neon for the free demo, deployed when every check has passed | [C4 deployment view](../03-c4-model/05-deployment.md), [§7](07-deployment-view.md) |
 
 ## How the strategy meets the quality goals
 
