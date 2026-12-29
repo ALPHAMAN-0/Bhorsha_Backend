@@ -55,7 +55,7 @@ flowchart TB
 - On Render the emails go through Resend (`MAIL_PROVIDER=resend`), because the free plan blocks the SMTP ports. On 29 December 2026 there was no key for it yet, so no email left the hosted API. The text of an SMS goes only to the log ([R21](../02-arc42/11-risks-and-technical-debt.md)).
 - The free service on Render sleeps after 15 minutes without requests, and then no timed job runs ([R24](../02-arc42/11-risks-and-technical-debt.md)).
 - The demo uses the fake payment provider, so no Payment provider is drawn. Redis is not drawn either: the compose file does not start one, and `REDIS_URL` is optional.
-- The driver app is a folder of static files after `pnpm build`, and any static web host can serve it. The web app and the newest driver app are hosted on Vercel from the repository Bhorsha_Frontend. This repository has no deployment file for either.
+- The driver app is a folder of static files after `pnpm build`, and any static web host can serve it. The web app, the support app and the newest driver app are hosted on Vercel from the repository Bhorsha_Frontend. This repository has no deployment file for them.
 - The Render service is defined in `render.yaml` at the repository root. Its root directory is `bhorsha`, its plan is free and its region is Singapore.
 - The database is a separate Neon project in the same region. Its connection values are set in the Render settings, not in the repository.
 

@@ -28,7 +28,7 @@ Source: `bhorsha/docker-compose.yml`, `bhorsha/.env.example`, `bhorsha/package.j
 | Container | Image | Notes |
 |---|---|---|
 | `bhorsha-api` | Built from `bhorsha/Dockerfile`, in stages: the last one holds only the compiled code and the packages it needs, and runs without root rights | Runs the open migrations, then the API. Its health check asks for the API root |
-| `bhorsha-web` | Built from the `main` branch of the repository Bhorsha_Frontend, or from the folder in `WEB_SOURCE` | Its server calls the API as `http://api:3000`. The browser opens the live connection on `API_PORT` |
+| `bhorsha-web` | Built with the Dockerfile of the web app, from the `main` branch of the repository Bhorsha_Frontend or from the folder in `WEB_SOURCE` | Its server calls the API as `http://api:3000`. The browser opens the live connection on `API_PORT` |
 | `bhorsha-db`, `bhorsha-mailpit` | The same as for development | |
 
 - The API and the web app answer only on this computer (`127.0.0.1`).
@@ -55,7 +55,7 @@ Render waits for all checks of a commit on `main`, and then builds and deploys i
 - The health check path is the API root under the prefix.
 - Render generates `JWT_ACCESS_SECRET` on the first deploy.
 - The Neon connection values (`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) are entered in the Render settings. `RESEND_API_KEY` with `MAIL_FROM`, `WEB_GATEWAY_SECRET` and `REDIS_URL` are optional and entered there too. Their values are not stored in the repository.
-- The web app and the driver app run on Vercel. `render.yaml` holds their public addresses (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`). The browser calls the API from the driver app; the web app's own server calls it for the web app, and only its live connection comes from the browser.
+- The web app, the driver app and the support app run on Vercel. `render.yaml` holds their public addresses (`CORS_ORIGINS`, `PAYMENT_RETURN_URL`, `DRIVER_PAYMENT_RETURN_URL`). The browser calls the API from the driver app; the web app and the support app have their own server, which calls the API for them, and only their live connection comes from the browser.
 - The service belongs to the Render Blueprint `bhorsha` since 29 December 2026. A change of `render.yaml` is planned and approved (`bhorsha/doc/DEPLOY.md`, "Change a setting").
 - The demo uses the fake payment provider and the console SMS provider. No money moves and no SMS is sent.
 
